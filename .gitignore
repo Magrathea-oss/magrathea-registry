@@ -1,0 +1,14 @@
+# Build outputs
+target/
+**/target/
+
+# Logs and temp files
+*.log
+*.tmp
+*.swp
+
+# IDE / editor
+.idea/
+.vscode/
+*.iml
+.DS_Store

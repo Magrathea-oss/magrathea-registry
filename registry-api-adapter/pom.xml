@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>dev.magrathea.registry</groupId>
+    <artifactId>magrathea-registry-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>registry-api-adapter</artifactId>
+  <name>Magrathea Registry :: registry-api-adapter</name>
+  <description>
+    Inbound HTTP adapter: thin WebFlux 3.x handlers that extract -> delegate to
+    the application layer -> respond. Contains no domain rules or repository
+    logic.
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>dev.magrathea.registry</groupId>
+      <artifactId>registry-domain</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.magrathea.registry</groupId>
+      <artifactId>registry-repository-application</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.magrathea.registry</groupId>
+      <artifactId>registry-application</artifactId>
+    </dependency>
+    <!-- Spring WebFlux 3.x stack (Spring Boot 3.5.x / WebFlux). -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-webflux</artifactId>
+    </dependency>
+  </dependencies>
+</project>

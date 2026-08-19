@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>dev.magrathea.registry</groupId>
+    <artifactId>magrathea-registry-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>acceptance-tests</artifactId>
+  <name>Magrathea Registry :: acceptance-tests</name>
+  <description>
+    Story BDD acceptance tests (Cucumber JVM on JUnit Platform). Features live at
+    the repository root in features/; glue lives under
+    dev.magrathea.registry.acceptance. The runner is a JUnit Platform suite that
+    selects the feature classpath resources.
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>dev.magrathea.registry</groupId>
+      <artifactId>bootstrap-application</artifactId>
+    </dependency>
+    <!-- Story BDD execution infrastructure: Cucumber + JUnit Platform. -->
+    <dependency>
+      <groupId>io.cucumber</groupId>
+      <artifactId>cucumber-java</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.cucumber</groupId>
+      <artifactId>cucumber-junit-platform-engine</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.platform</groupId>
+      <artifactId>junit-platform-suite</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <testResources>
+      <testResource>
+        <directory>${maven.multiModuleProjectDirectory}/features</directory>
+        <filtering>false</filtering>
+      </testResource>
+      <testResource>
+        <directory>${project.basedir}/src/test/resources</directory>
+        <filtering>false</filtering>
+      </testResource>
+    </testResources>
+  </build>
+</project>

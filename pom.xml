@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>dev.magrathea.registry</groupId>
+  <artifactId>magrathea-registry-parent</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>Magrathea Registry</name>
+  <description>
+    Package-manager-agnostic registry. The code never names a package manager
+    (Maven, Docker, Git LFS); protocol behavior is carried by YAML profiles,
+    structurally similar to ds4-launcher. Bundled abstract profiles define
+    behavior; user-defined concrete profiles are actual repository instances.
+  </description>
+
+  <modules>
+    <module>registry-domain</module>
+    <module>registry-repository-application</module>
+    <module>registry-application</module>
+    <module>registry-infrastructure</module>
+    <module>registry-api-adapter</module>
+    <module>bootstrap-application</module>
+    <module>acceptance-tests</module>
+  </modules>
+
+  <properties>
+    <java.version>21</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+    <maven.compiler.release>${java.version}</maven.compiler.release>
+    <spring-boot.version>3.5.14</spring-boot.version>
+    <cucumber.version>7.34.4</cucumber.version>
+    <javaspec.version>1.0.0-RC4</javaspec.version>
+    <jacoco.version>0.8.15</jacoco.version>
+    <surefire.version>3.5.4</surefire.version>
+    <compiler-plugin.version>3.13.0</compiler-plugin.version>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <!-- Spring Boot 3.x: the WebFlux 3.x stack for every non-domain module. -->
+      <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-dependencies</artifactId>
+        <version>${spring-boot.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- Story BDD execution infrastructure for acceptance-tests. -->
+      <dependency>
+        <groupId>io.cucumber</groupId>
+        <artifactId>cucumber-bom</artifactId>
+        <version>${cucumber.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- Spec BDD execution infrastructure for registry-domain. -->
+      <dependency>
+        <groupId>io.github.jvmspec</groupId>
+        <artifactId>javaspec</artifactId>
+        <version>${javaspec.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.jvmspec</groupId>
+        <artifactId>javaspec-junit-platform-engine</artifactId>
+        <version>${javaspec.version}</version>
+      </dependency>
+
+      <!-- Internal module dependencies (version-managed here). -->
+      <dependency>
+        <groupId>dev.magrathea.registry</groupId>
+        <artifactId>registry-domain</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.magrathea.registry</groupId>
+        <artifactId>registry-repository-application</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.magrathea.registry</groupId>
+        <artifactId>registry-application</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.magrathea.registry</groupId>
+        <artifactId>registry-infrastructure</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.magrathea.registry</groupId>
+        <artifactId>registry-api-adapter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.magrathea.registry</groupId>
+        <artifactId>bootstrap-application</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>${compiler-plugin.version}</version>
+          <configuration>
+            <release>${maven.compiler.release}</release>
+            <parameters>true</parameters>
+          </configuration>
+        </plugin>
+        <!--
+          Surefire is execution infrastructure only. It runs javaspec *Spec
+          examples (Spec BDD) and Cucumber runner classes (Story BDD); it does
+          not authorize hand-written JUnit behavior tests.
+        -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>${surefire.version}</version>
+          <configuration>
+            <useModulePath>false</useModulePath>
+            <includes>
+              <include>**/*Spec.java</include>
+              <include>**/*Test.java</include>
+              <include>**/*Tests.java</include>
+              <include>**/*TestCase.java</include>
+              <include>**/*IT.java</include>
+            </includes>
+            <properties>
+              <property>
+                <name>javaspec.specDir</name>
+                <value>src/test/java</value>
+              </property>
+            </properties>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>io.github.jvmspec</groupId>
+          <artifactId>javaspec-maven-plugin</artifactId>
+          <version>${javaspec.version}</version>
+          <configuration>
+            <specDir>src/test/java</specDir>
+            <profile>java21</profile>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-maven-plugin</artifactId>
+          <version>${spring-boot.version}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.jacoco</groupId>
+          <artifactId>jacoco-maven-plugin</artifactId>
+          <version>${jacoco.version}</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+
+  <profiles>
+    <!--
+      JaCoCo aggregate coverage profile. It activates the coverage-report module
+      and installs the coverage agents on every module in the reactor, so a
+      single `mvn -Pcoverage verify` produces one aggregate HTML/XML/CSV report
+      under coverage-report/target/site/jacoco-aggregate.
+    -->
+    <profile>
+      <id>coverage</id>
+      <modules>
+        <module>coverage-report</module>
+      </modules>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>prepare-unit-test-coverage-agent</id>
+                <goals>
+                  <goal>prepare-agent</goal>
+                </goals>
+              </execution>
+              <execution>
+                <id>prepare-integration-test-coverage-agent</id>
+                <goals>
+                  <goal>prepare-agent-integration</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>

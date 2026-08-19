@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "multi-agent-delegation-usage-v1",
+  "delegationId": "32021869-cf4f-4a18-9236-c2af6927bde8",
+  "workflow": "bdd-java",
+  "agent": "bdd-java-scaffolder",
+  "parentAgent": "bdd-java-planner",
+  "status": "PASS",
+  "provider": "ds4-spark",
+  "model": "deepseek-v4-flash-sparks-long-safe",
+  "thinkingLevel": "xhigh",
+  "contextWindow": 300000,
+  "requestCount": 44,
+  "lastContextTokens": 0,
+  "peakContextTokens": 121653,
+  "peakContextPercent": 40.550999999999995,
+  "totals": {
+    "input": 0,
+    "output": 29616,
+    "cacheRead": 2983005,
+    "cacheWrite": 92250,
+    "reasoning": 0,
+    "totalTokens": 3104871,
+    "cost": 0
+  },
+  "toolCalls": 56,
+  "limits": {
+    "contextPercent": null,
+    "maxRequests": null,
+    "maxToolCalls": null
+  },
+  "budgetCheckpoint": null,
+  "startedAt": "2026-08-19T09:10:07.329Z",
+  "updatedAt": "2026-08-19T09:55:06.335Z",
+  "completedAt": "2026-08-19T09:55:06.335Z",
+  "durationMs": 2699006,
+  "exitCode": 0
+}

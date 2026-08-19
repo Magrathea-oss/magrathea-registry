@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "multi-agent-delegation-usage-v1",
+  "delegationId": "7ae8b316-52a6-4f67-93de-fb04614077ba",
+  "workflow": "bdd-java",
+  "agent": "gherkin-writer",
+  "parentAgent": "bdd-java-planner",
+  "status": "PASS",
+  "provider": "ds4-spark",
+  "model": "deepseek-v4-flash-sparks-long-safe",
+  "thinkingLevel": "xhigh",
+  "contextWindow": 300000,
+  "requestCount": 20,
+  "lastContextTokens": 72341,
+  "peakContextTokens": 72341,
+  "peakContextPercent": 24.113666666666667,
+  "totals": {
+    "input": 0,
+    "output": 30599,
+    "cacheRead": 910661,
+    "cacheWrite": 43339,
+    "reasoning": 0,
+    "totalTokens": 984599,
+    "cost": 0
+  },
+  "toolCalls": 28,
+  "limits": {
+    "contextPercent": null,
+    "maxRequests": null,
+    "maxToolCalls": null
+  },
+  "budgetCheckpoint": null,
+  "startedAt": "2026-08-19T08:00:33.192Z",
+  "updatedAt": "2026-08-19T08:46:47.387Z",
+  "completedAt": "2026-08-19T08:46:47.387Z",
+  "durationMs": 2774195,
+  "exitCode": 0
+}
