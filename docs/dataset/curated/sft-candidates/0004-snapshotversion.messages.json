@@ -1,0 +1,729 @@
+{
+  "schemaVersion": "sft-candidate-v1",
+  "episodeId": "0004-snapshotversion",
+  "derivedFrom": {
+    "rawEpisodePath": "docs/dataset/raw/v2/0004-snapshotversion.episode.json",
+    "rawEpisodeSha256": "5b0f550c422c8482673263efc1e81134fa6c275fbaea50c737b84dc080264d1e",
+    "sealedTraceSha256": "087431044f2ce9ec8875cc1db5832e85be476128cecf311998c241f4710507a0",
+    "patchSha256": "63312bbb3e18f42701a250f4fd209b1575d343cd03e967a49550a52978ed729e",
+    "captureMode": "RAW_EVENT_STREAM",
+    "agent": "spec-driven",
+    "promptVersion": "bdd-java-spec-driven-v11",
+    "javaspecFingerprint": "1.0.0-RC4-dev-195937f (jar sha256 72f8d04d85b1f4d96c049c65b218066c1521146bdfd42599baf7742b3fc73635)",
+    "finalCommit": "aeccf6682ce51c3288274a43a1ae17bfea286c84",
+    "finalTree": "94882d876069377a39c08fd80406e5967bdccc46"
+  },
+  "notes": "Derived fine-tuning view. Private machine paths replaced with <workspace>/<temp> placeholders. Harness-injected custom notices and telemetry excluded. No harness output-truncation trailers retained.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Delegated agent: spec-driven\n\nTask:\nImplement one pure-domain Java behavior slice: the `SnapshotVersion` value object for the Magrathea Registry, in a clean isolated Git worktree at `<workspace>` (branch `registry-slice-002`, HEAD d1aea39, worktree clean, subject absent).\n\nContext: This is Spec BDD for focused pure-domain behavior authorized by Story BDD requirement REQ-MVN-002 (features/maven-snapshot.feature) without manufacturing a verbose Cucumber scenario. The `registry-domain` Maven module exists with only its pom.xml (javaspec test-scope dependencies); no `src` tree exists yet. Java 21.\n\nTarget subject:\n- `public record SnapshotVersion(long buildNumber, java.time.Instant deploymentTimestamp) implements Comparable<SnapshotVersion>` in package `dev.magrathea.registry.domain`, with deterministic ordering (by buildNumber, then deploymentTimestamp) and `nextBuildNumber()` returning `buildNumber + 1L`. Use idiomatic Java 21 constructs (record, Comparable). Pure domain: no Spring, Reactor, serialization, or infrastructure.\n\nDiscipline (strict, one behavior per slice):\n1. Before any baseline execution or edit, capture `javaspec --launcher-fingerprint` (from `registry-domain`, `../bin/javaspec --launcher-fingerprint`) and record the exact version, selected JAR path, and SHA-256. The wrapper `bin/javaspec` is present and functional; do not modify it.\n2. The production subject and its specification are both absent, so the slice must BEGIN with `javaspec describe` (do NOT hand-write the initial spec). Keep the production path absent while authoring the specification.\n3. Author one javaspec RED example expressing one externally meaningful behavior (deterministic ordering and successor build number).\n4. Run javaspec RED; verify meaningful failing verification.\n5. `javaspec run --generate` must be the FIRST creator of the production path; record the exact `Generated ... skeleton:` output.\n6. Make the smallest GREEN production change; verify GREEN via javaspec run (1 example, passed, exit 0). Run `git diff --check` and commit.\n7. Stop after the slice.\n\nReturn a COMPLETE sealed raw trajectory and implementation handoff, including: traceId, sealed trajectory path, SHA-256, metadata (schemaVersion, runId, workflow, workspaceId, cwd, agentId, parentAgentId, rawTrajectoryPath), the patch, the seal, javaspec RED/GREEN evidence (commands and outputs), the launcher fingerprint (version/jar/sha256), git provenance (baseCommit, finalCommit, filesChanged), and changed-file pre/post hashes. Every field must be non-null; an incomplete handoff (missing traceId/path/SHA-256/patch/seal) is a typed stop `TRAINING_CAPTURE_UNAVAILABLE` for the workflow. Do not delegate to dataset-writer while your trajectory is open."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll begin by verifying the environment: raw-capture variables, worktree cleanliness, the registry-domain module, and the javaspec launcher."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_ec8275292a8e388f3e255ff19fbf2d7d",
+          "name": "bash",
+          "arguments": {
+            "command": "echo \"PWD=$(pwd)\"; echo \"---TRACE VARS---\"; env | grep -E 'MULTI_AGENT_TRACE|WORKSPACE|WORKFLOW' ; echo \"---GIT STATUS---\"; git status --porcelain=v2 --untracked-files=all; echo \"---BRANCH---\"; git branch --show-current; echo \"---HEAD---\"; git rev-parse HEAD"
+          }
+        },
+        {
+          "type": "toolCall",
+          "id": "call_87cdf0a8755d207dfcf6c8cb95bbb194",
+          "name": "bash",
+          "arguments": {
+            "command": "echo \"---TREE---\"; find . -type f -not -path './.git/*' | head -50; echo \"---registry-domain---\"; find registry-domain -type f 2>/dev/null | head -50"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_ec8275292a8e388f3e255ff19fbf2d7d",
+      "name": "bash",
+      "content": "PWD=<workspace>\n---TRACE VARS---\nMULTI_AGENT_TRACE_PATH=<workspace>/.pi/agent/trajectories/<trace>/events.jsonl\nMULTI_AGENT_WORKFLOW=bdd-java\nMULTI_AGENT_TRACE_METADATA_PATH=<workspace>/.pi/agent/trajectories/<trace>/metadata.json\nMULTI_AGENT_TRACE_EMIT=1\nMULTI_AGENT_TRACE_ID=472f66fd-c801-487e-b7b6-6b4d2e05dfba\n---GIT STATUS---\n---BRANCH---\nregistry-slice-002\n---HEAD---\nd1aea39a6709c5bc8c8182bad39f2de2078e9f9c"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_87cdf0a8755d207dfcf6c8cb95bbb194",
+      "name": "bash",
+      "content": "---TREE---\n./.git\n./.dockerignore\n./.gitignore\n./.mvn/wrapper/maven-wrapper.properties\n./.pi-telemetry/32021869-cf4f-4a18-9236-c2af6927bde8.json\n./.pi-telemetry/7ae8b316-52a6-4f67-93de-fb04614077ba.json\n./.pi-telemetry/d3c089ec-230e-43ac-9ae6-f8a3192df1a4.json\n./Dockerfile\n./acceptance-tests/pom.xml\n./bootstrap-application/pom.xml\n./bootstrap-application/src/main/java/dev/magrathea/registry/bootstrap/MagratheaRegistryApplication.java\n./bootstrap-application/src/main/java/dev/magrathea/registry/bootstrap/package-info.java\n./coverage-report/pom.xml\n./docs/baseline-v0.1-receipt.md\n./features/atomic-reference.feature\n./features/cas-blobstore.feature\n./features/maven-hosted.feature\n./features/maven-snapshot.feature\n./features/profile-compilation.feature\n./features/reactive-guard.feature\n./features/repository-mounting.feature\n./mvnw\n./mvnw.cmd\n./pom.xml\n./registry-api-adapter/pom.xml\n./registry-application/pom.xml\n./registry-domain/pom.xml\n./registry-infrastructure/pom.xml\n./registry-repository-application/pom.xml\n./bin/javaspec\n./target/telemetry/472f66fd-c801-487e-b7b6-6b4d2e05dfba.json\n---registry-domain---\nregistry-domain/pom.xml"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Raw-capture variables present, worktree clean. Let me inspect the module pom, launcher, and requirement before capturing the fingerprint."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_101ca2cce65f019ac568e204acbda47e",
+          "name": "read",
+          "arguments": {
+            "path": "<workspace>/registry-domain/pom.xml"
+          }
+        },
+        {
+          "type": "toolCall",
+          "id": "call_2352bd48125fe117b99504b5c2bc47d0",
+          "name": "read",
+          "arguments": {
+            "path": "<workspace>/features/maven-snapshot.feature"
+          }
+        },
+        {
+          "type": "toolCall",
+          "id": "call_724a76a9f1e84ec8610aadf99ef67261",
+          "name": "bash",
+          "arguments": {
+            "command": "cat <workspace>/bin/javaspec"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_101ca2cce65f019ac568e204acbda47e",
+      "name": "read",
+      "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\"\n         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n         xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <modelVersion>4.0.0</modelVersion>\n\n  <parent>\n    <groupId>dev.magrathea.registry</groupId>\n    <artifactId>magrathea-registry-parent</artifactId>\n    <version>0.1.0-SNAPSHOT</version>\n    <relativePath>../pom.xml</relativePath>\n  </parent>\n\n  <artifactId>registry-domain</artifactId>\n  <name>Magrathea Registry :: registry-domain</name>\n  <description>Pure Java domain: value objects, entities, aggregates, domain services, invariants. No Spring, Reactor, or infrastructure dependencies.</description>\n\n  <dependencies>\n    <!-- Spec BDD execution infrastructure only: javaspec + JUnit Platform engine. -->\n    <dependency>\n      <groupId>io.github.jvmspec</groupId>\n      <artifactId>javaspec</artifactId>\n      <scope>test</scope>\n    </dependency>\n    <dependency>\n      <groupId>io.github.jvmspec</groupId>\n      <artifactId>javaspec-junit-platform-engine</artifactId>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n\n  <build>\n    <plugins>\n      <plugin>\n        <groupId>io.github.jvmspec</groupId>\n        <artifactId>javaspec-maven-plugin</artifactId>\n      </plugin>\n    </plugins>\n  </build>\n</project>"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_2352bd48125fe117b99504b5c2bc47d0",
+      "name": "read",
+      "content": "@magrathea-registry @maven-snapshot\nFeature: SNAPSHOT timestamped deployment with V-level metadata-as-commit\n\n  Business Need:\n  As a Maven client\n  I want SNAPSHOT deployments staged and committed only by validated V-level metadata-as-commit\n  So that stale BuildNumbers fail with 409 Conflict, identical redeployment is idempotent, and V-level metadata is served from per-GAV SnapshotState\n\n  Rules:\n  - A Timestamped Deployment of a SNAPSHOT is staged first and committed only when its V-level metadata is validated (metadata-as-commit).\n  - A deployment with a stale BuildNumber is rejected with 409 Conflict against the per-GAV SnapshotState.\n  - Re-deploying an identical SNAPSHOT at the current BuildNumber is idempotent.\n  - V-level metadata is served from the per-GAV SnapshotState for the group, artifact, version (GAV).\n\n  @functional-requirement @not-implemented @REQ-MVN-002\n  Scenario: Stage and commit a Timestamped Deployment by validated V-level metadata-as-commit\n    Given a publisher stages Timestamped Deployment \"demo-app-1.0-SNAPSHOT\" for GAV \"org.example:demo-app:1.0-SNAPSHOT\"\n    When the publisher commits the deployment with V-level metadata\n    Then the Registry validates the V-level metadata\n    And the Registry commits the Timestamped Deployment only after validation\n    And the deployment becomes visible at its Native Path\n\n  @functional-requirement @not-implemented @REQ-MVN-002\n  Scenario: Reject a stale BuildNumber deployment with 409\n    Given the per-GAV SnapshotState for \"org.example:demo-app:1.0-SNAPSHOT\" is at BuildNumber 7\n    And a publisher holds stale BuildNumber 6\n    When the publisher deploys a SNAPSHOT with stale BuildNumber 6\n    Then the Registry rejects the deployment with 409 Conflict\n    And the SnapshotState remains at BuildNumber 7\n\n  @functional-requirement @not-implemented @REQ-MVN-002\n  Scenario: Identical repeated deployment is idempotent\n    Given the per-GAV SnapshotState for \"org.example:demo-app:1.0-SNAPSHOT\" is at BuildNumber 7\n    And a publisher repeats the identical deployment at BuildNumber 7\n    When the publisher redeploys the identical SNAPSHOT\n    Then the Registry accepts the deployment\n    And the SnapshotState stays at BuildNumber 7 without conflict\n\n  @functional-requirement @not-implemented @REQ-MVN-002\n  Scenario: Serve V-level metadata from the per-GAV SnapshotState\n    Given the Registry stores per-GAV SnapshotState for GAV \"org.example:demo-app:1.0-SNAPSHOT\"\n    When a Maven client requests V-level metadata for the GAV\n    Then the Registry serves the V-level metadata from the SnapshotState\n    And the V-level metadata lists the current Timestamped Deployment and BuildNumber"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_724a76a9f1e84ec8610aadf99ef67261",
+      "name": "bash",
+      "content": "#!/usr/bin/env bash\n# JavaSpec develop-artifact launcher for the magrathea registry project.\n#\n# Runs an immutable, commit-qualified JavaSpec CLI artifact inside the project\n# build container. JAVASPEC_JAR may select an artifact explicitly; otherwise\n# the artifact is selected from the current JavaSpec develop commit.\n#\n# Usage (from the module you want to operate on):\n#   cd registry-domain\n#   ../bin/javaspec --launcher-fingerprint\n#   ../bin/javaspec run --generate --compile\nset -euo pipefail\n\nreadonly image=\"localhost/magrathea-build:fedora42\"\nreadonly javaspec_repo=\"${JAVASPEC_REPO:-<workspace>/developer-tools/javaspec}\"\n\nif [ -n \"${JAVASPEC_JAR:-}\" ]; then\n  jar=\"${JAVASPEC_JAR}\"\nelse\n  if ! git -C \"${javaspec_repo}\" rev-parse --git-dir >/dev/null 2>&1; then\n    printf 'javaspec: JavaSpec repository not found at %s\\n' \"${javaspec_repo}\" >&2\n    printf 'Set JAVASPEC_REPO to the JavaSpec repository root or JAVASPEC_JAR explicitly.\\n' >&2\n    exit 1\n  fi\n\n  if ! develop_commit=\"$(git -C \"${javaspec_repo}\" rev-parse --verify --short=7 develop 2>/dev/null)\"; then\n    printf 'javaspec: cannot resolve the develop commit in %s\\n' \"${javaspec_repo}\" >&2\n    exit 1\n  fi\n\n  version=\"1.0.0-RC4-dev-${develop_commit}\"\n  artifact_dir=\"${HOME}/.m2/repository/io/github/jvmspec/javaspec/${version}\"\n  expected_jar=\"${artifact_dir}/javaspec-${version}.jar\"\n\n  if [ -f \"${expected_jar}\" ]; then\n    jar=\"${expected_jar}\"\n  else\n    shopt -s nullglob\n    candidates=(\"${artifact_dir}\"/javaspec-*.jar)\n    shopt -u nullglob\n    if [ \"${#candidates[@]}\" -eq 1 ]; then\n      jar=\"${candidates[0]}\"\n    else\n      printf 'javaspec: commit-qualified develop artifact %s is not installed.\\n' \"${version}\" >&2\n      printf 'Expected exactly one CLI JAR matching %s/javaspec-*.jar; found %d.\\n' \\\n        \"${artifact_dir}\" \"${#candidates[@]}\" >&2\n      printf 'Install the JavaSpec develop artifact or set JAVASPEC_JAR explicitly; refusing to fall back to RC4.\\n' >&2\n      exit 1\n    fi\n  fi\nfi\n\nif [ ! -f \"${jar}\" ]; then\n  printf 'javaspec: selected JAR does not exist: %s\\n' \"${jar}\" >&2\n  exit 1\nfi\n\njar=\"$(realpath \"${jar}\")\"\nversion=\"$(basename \"$(dirname \"${jar}\")\")\"\nartifact=\"$(basename \"${jar}\")\"\n\ncase \"${version}\" in\n  1.0.0-RC4-dev-*) ;;\n  *)\n    printf 'javaspec: selected JAR is not in a commit-qualified JavaSpec version directory: %s\\n' \"${jar}\" >&2\n    exit 1\n    ;;\nesac\n\nif [ \"${1:-}\" = \"--launcher-version\" ]; then\n  printf '%s\\n' \"${version}\"\n  exit 0\nfi\n\nif [ \"${1:-}\" = \"--launcher-fingerprint\" ]; then\n  if command -v sha256sum >/dev/null 2>&1; then\n    jar_sha256=\"$(sha256sum \"${jar}\" | awk '{print $1}')\"\n  elif command -v shasum >/dev/null 2>&1; then\n    jar_sha256=\"$(shasum -a 256 \"${jar}\" | awk '{print $1}')\"\n  else\n    printf 'javaspec: SHA-256 utility not found (requires sha256sum or shasum).\\n' >&2\n    exit 1\n  fi\n  printf 'javaspec.launcher.version=%s\\n' \"${version}\"\n  printf 'javaspec.launcher.jar=%s\\n' \"${jar}\"\n  printf 'javaspec.launcher.sha256=%s\\n' \"${jar_sha256}\"\n  exit 0\nfi\n\nexec podman run --rm \\\n  -v \"$(pwd)\":/work \\\n  -v \"${HOME}/.m2/repository\":/root/.m2/repository \\\n  -v \"${jar}\":\"/opt/javaspec/${artifact}\":ro \\\n  -w /work \\\n  \"${image}\" \\\n  java -jar \"/opt/javaspec/${artifact}\" \"$@\""
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "The launcher is present and functional. Let me capture the launcher fingerprint from `registry-domain` before any baseline execution."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_3dcd49d78baba22d47cfa8a283a0b088",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain && ../bin/javaspec --launcher-fingerprint"
+          }
+        },
+        {
+          "type": "toolCall",
+          "id": "call_6b4b69f6aed3aa5ba67998a059d108e5",
+          "name": "bash",
+          "arguments": {
+            "command": "cat <workspace>/.pi/agent/trajectories/<trace>/metadata.json 2>/dev/null; echo \"---\"; ls -la <workspace>/.pi/agent/trajectories/<trace>/ 2>/dev/null"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_3dcd49d78baba22d47cfa8a283a0b088",
+      "name": "bash",
+      "content": "javaspec.launcher.version=1.0.0-RC4-dev-195937f\njavaspec.launcher.jar=<workspace>/.m2/repository/io/github/jvmspec/javaspec/1.0.0-RC4-dev-195937f/javaspec-1.0.0-RC4-dev-195937f.jar\njavaspec.launcher.sha256=72f8d04d85b1f4d96c049c65b218066c1521146bdfd42599baf7742b3fc73635"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_6b4b69f6aed3aa5ba67998a059d108e5",
+      "name": "bash",
+      "content": "Multi-agent runtime discovery through shell searches is blocked. Call multi_agent_status instead of scanning <workspace>/.pi, agent registries, or workflow files. Active workflow: bdd-java; current agent: spec-driven."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Fingerprint captured. The metadata path read is blocked (harness discovery rule) — I'll rely on env vars. Let me read the baseline receipt for authorization and check javaspec CLI options."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_59820b1f1aafa48ca0aca29b19feef3f",
+          "name": "read",
+          "arguments": {
+            "path": "<workspace>/docs/baseline-v0.1-receipt.md"
+          }
+        },
+        {
+          "type": "toolCall",
+          "id": "call_b690044b95a1161b4961e2325563d7dd",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain && ../bin/javaspec --help 2>&1 | head -60"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_59820b1f1aafa48ca0aca29b19feef3f",
+      "name": "read",
+      "content": "# Magrathea Registry — v0.1 Initial Requirements Baseline Receipt\n\nBaseline ID: `MAGRT-REG-BASELINE-V0.1-20260819`\nStatus: bounded and immutable until an explicit user-approved change is recorded.\nRepository: `<workspace>`\n\n## Initial User Intent\n\nBuild `magrathea-registry`: a package-manager-agnostic registry where the code never\nnames any package manager (Maven, Docker, Git LFS). Protocol behavior is carried by\nYAML profiles, structurally similar to `ds4-launcher`. Bundled abstract profiles\ndefine behavior (`maven-hosted`, `maven-proxy`, `maven-group`, `docker-hosted`,\n`docker-proxy`, `docker-group`); user-defined concrete profiles are actual repository\ninstances. For the first MVP, remove the database if possible.\n\n## Explicit User-Approved Constraints (verbatim intent)\n\n1. **Spring Reactive + Java 21, honest non-blocking.** The flow must be non-blocking\n   end-to-end, not \"fake reactive\". Production application chains must not call\n   `block`, `blockLast`, `subscribe`, `Future.get`, or collect an unbounded stream.\n   `subscribe()` only at the runtime boundary. Preserve natural cardinality:\n   `Mono<T>` for 0..1, `Flux<T>` for 0..N.\n2. **No authentication/authorization in the first implementation.** `AUTH-*`\n   requirements are excluded from v0.1.\n3. **No string/JSON generator/parsing in the domains.** Domains operate on typed\n   value objects (`SnapshotVersion`, `MavenMetadataModel`, `NativePath`,\n   `RepositoryRef`). Wire-format parsing/serialization lives in adapters behind\n   application ports; no hand-written structured-string concatenation. Digest\n   derivation delegates hashing to an application port.\n4. **Database-free MVP.** No SQL database. Persistence is replaced by explicit\n   stores: immutable SHA-256 blob store, small durable reference store, transient\n   upload sessions.\n5. **Profile model.** Abstract = behavior bundle; concrete = repository instance.\n   Concrete profiles cannot add or replace protocol rules in the MVP.\n\n## Requirement and Acceptance-Criterion IDs (v0.1 scope)\n\n| ID | Requirement |\n|---|---|\n| `REQ-PRO-001` | Profile compilation: abstract profiles validated, never mounted |\n| `REQ-PRO-002` | Repository mounting constraints: hosted/proxy/group, unique mounts |\n| `REQ-CAS-001` | Content-addressed blob store: immutable, digest-addressed, dedup |\n| `REQ-REF-001` | Atomic reference publication with conditional revision updates |\n| `REQ-MVN-001` | Maven release repository behavior |\n| `REQ-MVN-002` | Maven SNAPSHOT repository behavior |\n| `REQ-MVN-003` | Maven proxy repository behavior |\n| `REQ-MVN-004` | Maven group repository behavior |\n| `REQ-OCI-001` | OCI Distribution hosted behavior |\n| `REQ-ARCH-001` | Reactive architecture guard: no blocking in production chains |\n\n## Ubiquitous Language\n\nDefined in wiki observation `obs-2026-08-19-magrathea-registry-ubiquitous-language-glossary.md`.\nCore terms: Registry, Profile, Abstract Profile, Concrete Profile, Repository, Kind,\nMount, Native Path, Blob, Digest, Reference, Revision, Publication.\nMaven terms: Release Repository, Snapshot Repository, Timestamped Deployment,\nSnapshotState, Metadata-as-commit, BuildNumber, A-level metadata, V-level metadata.\nProxy/Group terms: Upstream, Cache, Revalidation, Negative Cache, Member Order,\nFirst Valid Member, Read-only.\nOCI terms: Ping, Upload Session, Manifest, Tag, Blob Mount.\n\n## Quality Constraints (Reactive Gate, Domain Purity, Serialization Gate)\n\n- Production application chains: no `block`, `blockLast`, internal `subscribe`,\n  `Future.get`, unbounded materialization.\n- Domain source: no Reactor/Spring type, `byte[]`, `ByteBuffer`, `DataBuffer`,\n  filesystem/path API, serializer/parser, wire-format logic, crypto provider API,\n  ambient clock/random access, or infrastructure repository implementation.\n- Wire formats use specialized application ports and maintained libraries.\n- Blobs immutable, deterministic canonical metadata, single-writer with conditional\n  update (409 Conflict on stale; idempotent on identical duplicate).\n\n## Exclusions (explicitly out of v0.1)\n\n- Authentication/authorization (`AUTH-*`) and TLS.\n- Multi-writer / high-availability active-active.\n- Docker proxy/group (deferred until OCI hosted conformance passes).\n- Non-Maven/non-OCI formats.\n- GC and retention policies (deferred).\n\n## Change History\n\n- `2026-08-19`: baseline created from user design conversation; no approved changes."
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_b690044b95a1161b4961e2325563d7dd",
+      "name": "bash",
+      "content": "Usage:\n  javaspec describe <ClassName> [--config <file>] [--suite <name>] [--spec-dir <dir>]\n  javaspec desc <ClassName> [--config <file>] [--suite <name>] [--spec-root <dir>]\n  javaspec run [--config <file>] [--suite <name>] [--spec-dir <dir>] [--source-dir <dir>] [--classpath <path-list>] [--classpath-file <file>] [--resolve-pom <pom.xml>] [--compile] [--compile-output <dir>] [--release <N>] [--generate] [--dry-run] [--stop-on-failure] [--auto-check-predictions|--no-auto-check-predictions] [--formatter <progress|pretty|json|custom>] [--profile <java8|java11|java17|java21|java25>] [--verbose] [--report <file>] [--generation-report <file>] [--junit-xml <file>] [--constructor-policy <delete|preserve|comment>] [--class <name>] [--example <name>]\n  javaspec prophesize <FQCN> [--package <name>] [--output <dir>] [--overwrite] [--dry-run]\n  javaspec list-extensions\n\nCommands:\n  describe <ClassName>  Create a PHPSpec-style specification skeleton; never creates production code.\n  desc <ClassName>      Alias for describe.\n  run                   Discover, generate, compile, and execute selected specifications.\n  prophesize <FQCN>     Generate a typed Prophecy wrapper for an interface or concrete class.\n  list-extensions       List discovered formatters and extensions plus classpath hints.\n\nOptions:\n  --config <file>       Load javaspec configuration from file.\n  --suite <name>        Select a configured suite (default: configuration default suite).\n  --spec-dir <dir>      Spec root to inspect and write to (default: src/test/java).\n  --spec-root <dir>     Alias for --spec-dir.\n  --source-dir <dir>    Source root used by run (default: src/main/java).\n  --source-root <dir>   Alias for --source-dir.\n  --classpath <paths>   With run, add explicit classpath entries separated by ':'.\n  --classpath-file <file> With run, read UTF-8 classpath entries, one per non-comment line.\n  --resolve-pom <pom.xml> With run, resolve runtime dependencies from the local Maven repository.\n  --compile             With run, compile source and spec trees before executable examples.\n  --compile-output <dir> With run, write compiled classes to <dir> (default: target/javaspec-classes).\n  --release <N>         With run compilation, target Java release N.\n  --generate            With run, answer yes to missing production type generation prompts.\n  --dry-run             With run, report pending generation/update work without writing files or prompting.\n  --stop-on-failure     With run, stop after the first failed or broken executable example.\n  --auto-check-predictions With run, automatically verify prophecy predictions after each example (default: true).\n  --no-auto-check-predictions With run, disable automatic prophecy prediction verification.\n  --formatter <value>   With run, choose progress, pretty, json, or a discovered formatter.\n  --profile <value>     With run, override target profile. Valid values: java8, java11, java17, java21, java25.\n  --verbose             With run, print effective run configuration before discovery.\n  --report <file>       With run, write a UTF-8 JSON runner report.\n  --report-file <file>  Alias for --report.\n  --generation-report <file> With run, always write a deterministic UTF-8 generation outcome report.\n  --junit-xml <file>    With run, write a UTF-8 JUnit XML-compatible runner report.\n  --junit-xml-file <file> Alias for --junit-xml.\n  --constructor-policy  Constructor handling policy. Valid values: delete, preserve, comment (default: comment).\n  --class <name>        With run, filter specs by described class name (exact match, repeatable).\n  --example <name>      With run, filter examples by method name, display name, or order index (repeatable).\n\nProphesize options:\n  --output <dir>        Output directory for the generated wrapper (default: target/generated-sources/javaspec).\n  --package <name>      Target package name for the generated wrapper.\n  --overwrite           Overwrite existing wrapper file.\n  --dry-run             Print generated source without writing files.\n  --help, -h            Show this help."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Baseline authorizes `SnapshotVersion` as a typed value object. The launcher supports `describe`, `run --generate --compile --profile java21 --resolve-pom`. Subject and spec are both absent, so the slice must begin with `javaspec describe` — production path stays absent."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_95b57ad5a5ac04ab39c7a45cb6d1ec55",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain && ../bin/javaspec describe dev.magrathea.registry.domain.SnapshotVersion 2>&1"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_95b57ad5a5ac04ab39c7a45cb6d1ec55",
+      "name": "bash",
+      "content": "Generated specification support: target/generated-sources/javaspec/spec/dev/magrathea/registry/domain/SnapshotVersionSpecSupport.java\nGenerated specification: src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\nSpecification class: spec.dev.magrathea.registry.domain.SnapshotVersionSpec\nDescribed class: dev.magrathea.registry.domain.SnapshotVersion\nNo production class was generated. Run `javaspec run` to continue the PHPSpec-style workflow."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "`describe` created the spec skeleton and SpecSupport; no production class generated. Let me inspect the skeleton and the generated support."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_39e0152ab4bc956e1c0e392e9efc51ef",
+          "name": "read",
+          "arguments": {
+            "path": "<workspace>/registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java"
+          }
+        },
+        {
+          "type": "toolCall",
+          "id": "call_8fa3ec702186975626c79a628db5530f",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain && git status --porcelain=v2 --untracked-files=all"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_39e0152ab4bc956e1c0e392e9efc51ef",
+      "name": "read",
+      "content": "package spec.dev.magrathea.registry.domain;\n\nimport dev.magrathea.registry.domain.SnapshotVersion;\n\npublic class SnapshotVersionSpec extends SnapshotVersionSpecSupport {\n    public void it_is_initializable() {\n        shouldHaveType(SnapshotVersion.class);\n    }\n}"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_8fa3ec702186975626c79a628db5530f",
+      "name": "bash",
+      "content": "? src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Now I'll author one RED example. Let me inspect the generated SpecSupport to understand available helpers."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_3e30b081ac31a10f8b12050006d31176",
+          "name": "read",
+          "arguments": {
+            "path": "<workspace>/registry-domain/target/generated-sources/javaspec/spec/dev/magrathea/registry/domain/SnapshotVersionSpecSupport.java"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_3e30b081ac31a10f8b12050006d31176",
+      "name": "read",
+      "content": "package spec.dev.magrathea.registry.domain;\n\nimport dev.magrathea.registry.domain.SnapshotVersion;\n\npublic class SnapshotVersionSpecSupport extends io.github.jvmspec.api.ObjectBehavior<SnapshotVersion> {\n    public SnapshotVersionSpecSupport() {\n        super(SnapshotVersion.class);\n    }\n}"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Let me inspect the javaspec ObjectBehavior API to author a valid RED example."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_41a98c84461d6a014fab826fc0d71e35",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/.m2/repository/io/github/jvmspec/javaspec/1.0.0-RC4-dev-195937f && jar tf javaspec-1.0.0-RC4-dev-195937f.jar | grep -E 'ObjectBehavior|api/' | head -40"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_41a98c84461d6a014fab826fc0d71e35",
+      "name": "bash",
+      "content": "io/github/jvmspec/api/\nio/github/jvmspec/api/AssertionDispatcher.class\nio/github/jvmspec/api/DoubleFacade.class\nio/github/jvmspec/api/Example1.class\nio/github/jvmspec/api/Example2.class\nio/github/jvmspec/api/ExampleDataRowRecorder.class\nio/github/jvmspec/api/ExampleDataRowResult.class\nio/github/jvmspec/api/ExampleRow1.class\nio/github/jvmspec/api/ExampleRow2.class\nio/github/jvmspec/api/ExampleRows.class\nio/github/jvmspec/api/Examples1.class\nio/github/jvmspec/api/Examples2.class\nio/github/jvmspec/api/ObjectBehavior$ThrowExpectation$1.class\nio/github/jvmspec/api/ObjectBehavior$ThrowExpectation.class\nio/github/jvmspec/api/ObjectBehavior$ThrowingRunnable.class\nio/github/jvmspec/api/ObjectBehavior.class\nio/github/jvmspec/api/Pending.class\nio/github/jvmspec/api/PendingExampleException.class\nio/github/jvmspec/api/Skip.class\nio/github/jvmspec/api/SkipExampleException.class\nio/github/jvmspec/api/SpecLifecycleSignals.class\nio/github/jvmspec/api/SubjectLifecycle$Construction.class\nio/github/jvmspec/api/SubjectLifecycle$ResolvedConstructor.class\nio/github/jvmspec/api/SubjectLifecycle$ThrowExpectation$1.class\nio/github/jvmspec/api/SubjectLifecycle$ThrowExpectation.class\nio/github/jvmspec/api/SubjectLifecycle$ThrowingRunnable.class\nio/github/jvmspec/api/SubjectLifecycle.class\nio/github/jvmspec/api/SubjectTypeMarkers.class"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "toolCall",
+          "id": "call_58029e7fd6a2c1dd853f81375ec00d0a",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/.m2/repository/io/github/jvmspec/javaspec/1.0.0-RC4-dev-195937f && javap -classpath javaspec-1.0.0-RC4-dev-195937f.jar io.github.jvmspec.api.ObjectBehavior 2>&1 | head -80"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_58029e7fd6a2c1dd853f81375ec00d0a",
+      "name": "bash",
+      "content": "Compiled from \"ObjectBehavior.java\"\npublic class io.github.jvmspec.api.ObjectBehavior<T> {\n  public io.github.jvmspec.api.ObjectBehavior();\n  public io.github.jvmspec.api.ObjectBehavior(java.lang.Class<? extends T>);\n  protected T subject();\n  public void setSubject(T);\n  protected io.github.jvmspec.matcher.MatcherRegistry matcherRegistry();\n  public void setMatcherRegistry(io.github.jvmspec.matcher.MatcherRegistry);\n  public io.github.jvmspec.api.AssertionDispatcher assertions();\n  protected <R> io.github.jvmspec.matcher.Matchable<R> match(R);\n  protected static <A> io.github.jvmspec.api.ExampleRow1<A> row(A);\n  protected static <A, B> io.github.jvmspec.api.ExampleRow2<A, B> row(A, B);\n  protected static <A> io.github.jvmspec.api.Examples1<A> examples(io.github.jvmspec.api.ExampleRow1<A>...);\n  protected static <A, B> io.github.jvmspec.api.Examples2<A, B> examples(io.github.jvmspec.api.ExampleRow2<A, B>...);\n  public <D> D doubleFor(java.lang.Class<D>);\n  public <D> io.github.jvmspec.doubles.InterfaceDouble<D> interfaceDouble(java.lang.Class<D>);\n  public io.github.jvmspec.doubles.DoubleControl doubleControl(java.lang.Object);\n  public io.github.jvmspec.doubles.DoubleControl inspectDouble(java.lang.Object);\n  public java.util.List<io.github.jvmspec.doubles.Call> doubleCalls(java.lang.Object);\n  public java.util.List<io.github.jvmspec.doubles.Call> doubleCalls(java.lang.Object, java.lang.String);\n  public java.util.List<io.github.jvmspec.doubles.Call> doubleCalls(java.lang.Object, java.lang.String, java.lang.Object...);\n  public int doubleCallCount(java.lang.Object, java.lang.String);\n  public int doubleCallCount(java.lang.Object, java.lang.String, java.lang.Object...);\n  public int doubleCallCountFor(java.lang.Object, java.lang.String, java.lang.Object...);\n  public void shouldHaveBeenCalled(java.lang.Object, java.lang.String);\n  public void shouldHaveBeenCalled(java.lang.Object, java.lang.String, java.lang.Object...);\n  public void shouldHaveBeenCalledWith(java.lang.Object, java.lang.String, java.lang.Object...);\n  public void shouldNotHaveBeenCalled(java.lang.Object, java.lang.String);\n  public void shouldNotHaveBeenCalled(java.lang.Object, java.lang.String, java.lang.Object...);\n  public void shouldNotHaveBeenCalledWith(java.lang.Object, java.lang.String, java.lang.Object...);\n  public void shouldHaveBeenCalledTimes(java.lang.Object, java.lang.String, int);\n  public void shouldHaveBeenCalledTimes(java.lang.Object, java.lang.String, int, java.lang.Object...);\n  protected <D> io.github.jvmspec.doubles.prophecy.ObjectProphecy<D> prophesize(java.lang.Class<D>);\n  protected <D> io.github.jvmspec.doubles.prophecy.ObjectProphecy<D> prophecy(java.lang.Class<D>);\n  protected io.github.jvmspec.doubles.prophecy.PredictionRegistry prophecyRegistry();\n  public io.github.jvmspec.doubles.prophecy.PredictionRegistry sharedProphecyRegistry();\n  protected void checkPredictions();\n  public void setProphecyRegistry(io.github.jvmspec.doubles.prophecy.PredictionRegistry);\n  public void setAutoCheckPredictions(boolean);\n  public boolean isAutoCheckPredictions();\n  public void checkPredictionsIfEnabled();\n  protected void skip();\n  protected void skip(java.lang.String);\n  protected void pending();\n  protected void pending(java.lang.String);\n  public void shouldBe(java.lang.Object, java.lang.Object);\n  public void shouldEqual(java.lang.Object, java.lang.Object);\n  public void shouldReturn(java.lang.Object, java.lang.Object);\n  public void shouldBeLike(java.lang.Object, java.lang.Object);\n  public void shouldBeEqualTo(java.lang.Object, java.lang.Object);\n  public void shouldNotBe(java.lang.Object, java.lang.Object);\n  public void shouldNotEqual(java.lang.Object, java.lang.Object);\n  public void shouldNotReturn(java.lang.Object, java.lang.Object);\n  public void shouldNotBeLike(java.lang.Object, java.lang.Object);\n  public void shouldNotBeEqualTo(java.lang.Object, java.lang.Object);\n  public void shouldHaveType(java.lang.Object, java.lang.Class<?>);\n  public void shouldBeAnInstanceOf(java.lang.Object, java.lang.Class<?>);\n  public void shouldReturnAnInstanceOf(java.lang.Object, java.lang.Class<?>);\n  public void shouldImplement(java.lang.Object, java.lang.Class<?>);\n  public void shouldBeApproximately(java.lang.Object, java.lang.Number, java.lang.Number);\n  public void shouldReturnApproximately(java.lang.Object, java.lang.Number, java.lang.Number);\n  public void shouldNotBeApproximately(java.lang.Object, java.lang.Number, java.lang.Number);\n  public void shouldNotReturnApproximately(java.lang.Object, java.lang.Number, java.lang.Number);\n  public void shouldContain(java.lang.Object, java.lang.Object);\n  public void shouldNotContain(java.lang.Object, java.lang.Object);\n  public void shouldHaveCount(java.lang.Object, int);\n  public void shouldBeEmpty(java.lang.Object);\n  public void shouldNotBeEmpty(java.lang.Object);\n  public void shouldHaveKey(java.lang.Object, java.lang.Object);\n  public void shouldNotHaveKey(java.lang.Object, java.lang.Object);\n  public void shouldHaveValue(java.lang.Object, java.lang.Object);\n  public void shouldNotHaveValue(java.lang.Object, java.lang.Object);\n  public void shouldNotStartWith(java.lang.Object, java.lang.String);\n  public void shouldNotEndWith(java.lang.Object, java.lang.String);\n  public void shouldNotMatchPattern(java.lang.Object, java.lang.String);\n  public void shouldHaveType(java.lang.Class<?>);\n  public void shouldBeAClass();\n  public void shouldBeAFinalClass();\n  public void shouldBeAnInterface();\n  public void shouldBeAnEnum();"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "toolCall",
+          "id": "call_a9a06472290c7fa5e537a00a935b22d5",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/.m2/repository/io/github/jvmspec/javaspec/1.0.0-RC4-dev-195937f && javap -classpath javaspec-1.0.0-RC4-dev-195937f.jar io.github.jvmspec.api.ObjectBehavior 2>&1 | tail -40"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_a9a06472290c7fa5e537a00a935b22d5",
+      "name": "bash",
+      "content": "  public void shouldReturnAnInstanceOf(java.lang.Object, java.lang.Class<?>);\n  public void shouldImplement(java.lang.Object, java.lang.Class<?>);\n  public void shouldBeApproximately(java.lang.Object, java.lang.Number, java.lang.Number);\n  public void shouldReturnApproximately(java.lang.Object, java.lang.Number, java.lang.Number);\n  public void shouldNotBeApproximately(java.lang.Object, java.lang.Number, java.lang.Number);\n  public void shouldNotReturnApproximately(java.lang.Object, java.lang.Number, java.lang.Number);\n  public void shouldContain(java.lang.Object, java.lang.Object);\n  public void shouldNotContain(java.lang.Object, java.lang.Object);\n  public void shouldHaveCount(java.lang.Object, int);\n  public void shouldBeEmpty(java.lang.Object);\n  public void shouldNotBeEmpty(java.lang.Object);\n  public void shouldHaveKey(java.lang.Object, java.lang.Object);\n  public void shouldNotHaveKey(java.lang.Object, java.lang.Object);\n  public void shouldHaveValue(java.lang.Object, java.lang.Object);\n  public void shouldNotHaveValue(java.lang.Object, java.lang.Object);\n  public void shouldNotStartWith(java.lang.Object, java.lang.String);\n  public void shouldNotEndWith(java.lang.Object, java.lang.String);\n  public void shouldNotMatchPattern(java.lang.Object, java.lang.String);\n  public void shouldHaveType(java.lang.Class<?>);\n  public void shouldBeAClass();\n  public void shouldBeAFinalClass();\n  public void shouldBeAnInterface();\n  public void shouldBeAnEnum();\n  public void shouldHaveConstant(java.lang.String, java.lang.Object...);\n  public void shouldBeAnAnnotation();\n  public void shouldBeARecord();\n  public void shouldBeASealedClass();\n  public void shouldBeASealedInterface();\n  public void shouldExtend(java.lang.Class<?>...);\n  public void shouldImplement(java.lang.Class<?>...);\n  public void shouldPermit(java.lang.Class<?>...);\n  public void beConstructedWith(java.lang.Object...);\n  public void beConstructedThrough(java.lang.String, java.lang.Object...);\n  public void beConstructedNamed(java.lang.String, java.lang.Object...);\n  public void beConstructedNamed(java.lang.String);\n  public void beConstructedThroughNamed(java.lang.String, java.lang.Object...);\n  public void beConstructedThroughNamed(java.lang.String);\n  public io.github.jvmspec.api.ObjectBehavior$ThrowExpectation shouldThrow(java.lang.Class<? extends java.lang.Throwable>);\n  static io.github.jvmspec.api.SubjectLifecycle access$000(io.github.jvmspec.api.ObjectBehavior);"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "The skeleton is minimal. I'll author one RED example expressing the single behavior: deterministic ordering (by buildNumber, then deploymentTimestamp) and successor build number. I'll use a bounded edit on the skeleton."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_93fd40ac0f5465f7ecd5f5fb163d4dd3",
+          "name": "edit",
+          "arguments": {
+            "path": "<workspace>/registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java",
+            "edits": [
+              {
+                "oldText": "package spec.dev.magrathea.registry.domain;\n\nimport dev.magrathea.registry.domain.SnapshotVersion;\n\npublic class SnapshotVersionSpec extends SnapshotVersionSpecSupport {\n    public void it_is_initializable() {\n        shouldHaveType(SnapshotVersion.class);\n    }\n}",
+                "newText": "package spec.dev.magrathea.registry.domain;\n\nimport dev.magrathea.registry.domain.SnapshotVersion;\nimport java.time.Instant;\n\npublic class SnapshotVersionSpec extends SnapshotVersionSpecSupport {\n    public void it_orders_deterministically_by_build_number_then_deployment_timestamp_and_provides_successor() {\n        SnapshotVersion at7 = new SnapshotVersion(7L, Instant.parse(\"2026-08-21T10:00:00Z\"));\n        SnapshotVersion at8 = new SnapshotVersion(8L, Instant.parse(\"2026-08-21T10:00:00Z\"));\n        SnapshotVersion at7Later = new SnapshotVersion(7L, Instant.parse(\"2026-08-21T11:00:00Z\"));\n\n        shouldImplement(at7, Comparable.class);\n        shouldBe(at7.compareTo(at8) < 0, true);          // lower buildNumber orders before higher\n        shouldBe(at7.compareTo(at7Later) < 0, true);     // same buildNumber: earlier deploymentTimestamp orders before\n        shouldBe(at7Later.compareTo(at7) > 0, true);\n        shouldBe(at7.compareTo(at7), 0);                 // equal buildNumber and timestamp compare equal\n        shouldBe(at7.nextBuildNumber(), 8L);             // successor build number is buildNumber + 1\n    }\n}"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_93fd40ac0f5465f7ecd5f5fb163d4dd3",
+      "name": "edit",
+      "content": "Successfully replaced 1 block(s) in <workspace>/registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Now run javaspec RED without `--generate` to capture the meaningful failure: the spec cannot compile because the production type `SnapshotVersion` is absent."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_3fd2b047473f6e231d532f9bc806af12",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain && ../bin/javaspec run --compile --profile java21 --resolve-pom pom.xml --formatter pretty --example it_orders_deterministically_by_build_number_then_deployment_timestamp_and_provides_successor 2>&1"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_3fd2b047473f6e231d532f9bc806af12",
+      "name": "bash",
+      "content": "Found 1 specification(s) in src/test/java.\nRelated interface dev.magrathea.registry.domain.Comparable is missing.\nSpec target path: src/test/java/spec/dev/magrathea/registry/domain/ComparableSpec.java\nDo you want me to create specification spec.dev.magrathea.registry.domain.ComparableSpec for interface dev.magrathea.registry.domain.Comparable? [Y/n]\nspec.dev.magrathea.registry.domain.SnapshotVersionSpec describes missing class dev.magrathea.registry.domain.SnapshotVersion.\nSpec file: src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\nTarget path: src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\nDo you want me to create dev.magrathea.registry.domain.SnapshotVersion for you? [Y/n]\nNo production files were written.\n\n\nCommand exited with code 1"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "RED confirmed: `SnapshotVersionSpec describes missing class ... SnapshotVersion`, \"No production files were written\", exit 1. But javaspec misresolved `Comparable` as a domain interface. I'll fully-qualify `java.lang.Comparable` to avoid a spurious related-interface spec, then re-run RED."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_4837b6aab483f2f14de62c226aa3addb",
+          "name": "edit",
+          "arguments": {
+            "edits": [
+              {
+                "newText": "        shouldImplement(at7, java.lang.Comparable.class);",
+                "oldText": "        shouldImplement(at7, Comparable.class);"
+              }
+            ],
+            "path": "<workspace>/registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_4837b6aab483f2f14de62c226aa3addb",
+      "name": "edit",
+      "content": "Successfully replaced 1 block(s) in <workspace>/registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "toolCall",
+          "id": "call_7346fa1f09eed8648e702fe44bb0c56d",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain && ../bin/javaspec run --compile --profile java21 --resolve-pom pom.xml --formatter pretty --example it_orders_deterministically_by_build_number_then_deployment_timestamp_and_provides_successor 2>&1"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_7346fa1f09eed8648e702fe44bb0c56d",
+      "name": "bash",
+      "content": "Found 1 specification(s) in src/test/java.\nspec.dev.magrathea.registry.domain.SnapshotVersionSpec describes missing class dev.magrathea.registry.domain.SnapshotVersion.\nSpec file: src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\nTarget path: src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\nDo you want me to create dev.magrathea.registry.domain.SnapshotVersion for you? [Y/n]\nNo production files were written.\n\n\nCommand exited with code 1"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Clean RED: only the missing `SnapshotVersion`, no production files written, exit 1. Now `javaspec run --generate` must be the first creator of the production path."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_039ec22352fbcaebe9df3a470906bf1f",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain && ../bin/javaspec run --generate --compile --profile java21 --resolve-pom pom.xml --formatter pretty --example it_orders_deterministically_by_build_number_then_deployment_timestamp_and_provides_successor 2>&1"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_039ec22352fbcaebe9df3a470906bf1f",
+      "name": "bash",
+      "content": "Found 1 specification(s) in src/test/java.\nspec.dev.magrathea.registry.domain.SnapshotVersionSpec describes missing class dev.magrathea.registry.domain.SnapshotVersion.\nSpec file: src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\nTarget path: src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\nGenerated class skeleton: src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\nCompilation failed:\n  src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java:3:8: error: dev.magrathea.registry.domain.SnapshotVersion is not abstract and does not override abstract method compareTo(java.lang.Object) in java.lang.Comparable\n  src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java:8:31: error: constructor SnapshotVersion in class dev.magrathea.registry.domain.SnapshotVersion cannot be applied to given types;   required: no arguments   found:    long,java.time.Instant   reason: actual and formal argument lists differ in length\n  src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java:9:31: error: constructor SnapshotVersion in class dev.magrathea.registry.domain.SnapshotVersion cannot be applied to given types;   required: no arguments   found:    long,java.time.Instant   reason: actual and formal argument lists differ in length\n  src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java:10:36: error: constructor SnapshotVersion in class dev.magrathea.registry.domain.SnapshotVersion cannot be applied to given types;   required: no arguments   found:    long,java.time.Instant   reason: actual and formal argument lists differ in length\n  src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java:13:21: error: cannot find symbol   symbol:   method compareTo(dev.magrathea.registry.domain.SnapshotVersion)   location: variable at7 of type dev.magrathea.registry.domain.SnapshotVersion\n  src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java:14:21: error: cannot find symbol   symbol:   method compareTo(dev.magrathea.registry.domain.SnapshotVersion)   location: variable at7 of type dev.magrathea.registry.domain.SnapshotVersion\n  src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java:15:26: error: cannot find symbol   symbol:   method compareTo(dev.magrathea.registry.domain.SnapshotVersion)   location: variable at7Later of type dev.magrathea.registry.domain.SnapshotVersion\n  src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java:16:21: error: cannot find symbol   symbol:   method compareTo(dev.magrathea.registry.domain.SnapshotVersion)   location: variable at7 of type dev.magrathea.registry.domain.SnapshotVersion\n  src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java:17:21: error: cannot find symbol   symbol:   method nextBuildNumber()   location: variable at7 of type dev.magrathea.registry.domain.SnapshotVersion\n\n\nCommand exited with code 1"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Generation created the skeleton and reported `Generated class skeleton: src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java`. Compilation fails because the skeleton is a placeholder lacking the record, constructor, `compareTo`, and `nextBuildNumber`. Let me inspect the generated skeleton."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_ac728bd28d763be15a4b96d8cf3b8bbc",
+          "name": "read",
+          "arguments": {
+            "path": "<workspace>/registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_ac728bd28d763be15a4b96d8cf3b8bbc",
+      "name": "read",
+      "content": "package dev.magrathea.registry.domain;\n\npublic class SnapshotVersion implements java.lang.Comparable { }"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "The generated skeleton is a placeholder. I'll make the smallest coherent GREEN change: convert it to the approved record with deterministic ordering and successor. Bounded edit on the generated skeleton."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_642d95f922bb5d2634e3158ecb16e855",
+          "name": "edit",
+          "arguments": {
+            "edits": [
+              {
+                "newText": "package dev.magrathea.registry.domain;\n\nimport java.time.Instant;\n\npublic record SnapshotVersion(long buildNumber, Instant deploymentTimestamp)\n        implements Comparable<SnapshotVersion> {\n\n    @Override\n    public int compareTo(SnapshotVersion other) {\n        int byBuildNumber = Long.compare(buildNumber, other.buildNumber);\n        return byBuildNumber != 0\n                ? byBuildNumber\n                : deploymentTimestamp.compareTo(other.deploymentTimestamp);\n    }\n\n    public long nextBuildNumber() {\n        return buildNumber + 1L;\n    }\n}",
+                "oldText": "package dev.magrathea.registry.domain;\n\npublic class SnapshotVersion implements java.lang.Comparable { }"
+              }
+            ],
+            "path": "<workspace>/registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_642d95f922bb5d2634e3158ecb16e855",
+      "name": "edit",
+      "content": "Successfully replaced 1 block(s) in <workspace>/registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Now run javaspec GREEN on the full specification."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_4b7e1c7d1e3d9ca2d267cd7936ba0e97",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain && ../bin/javaspec run --generate --compile --profile java21 --resolve-pom pom.xml --formatter pretty 2>&1"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_4b7e1c7d1e3d9ca2d267cd7936ba0e97",
+      "name": "bash",
+      "content": "Found 1 specification(s) in src/test/java.\nspec.dev.magrathea.registry.domain.SnapshotVersionSpec describes dev.magrathea.registry.domain.SnapshotVersion; class exists.\nSource file: src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\nCompiled 2 source file(s) to target/javaspec-classes.\nExample results:\n  PASSED spec.dev.magrathea.registry.domain.SnapshotVersionSpec#it_orders_deterministically_by_build_number_then_deployment_timestamp_and_provides_successor (it orders deterministically by build number then deployment timestamp and provides successor)\nExamples: 1 total, 1 passed, 0 failed, 0 broken, 0 skipped, 0 pending."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "GREEN: 1 example, 1 passed, 0 failed/broken/pending, \"class exists\", compiled 2 files, no pending stub. Let me run verification checks and inspect the diff before committing."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_784cc40e0176af649ef856af428054a7",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace> && git diff --check && echo \"---STAT---\" && git diff --stat && echo \"---STATUS---\" && git status --porcelain=v2 --untracked-files=all"
+          }
+        },
+        {
+          "type": "toolCall",
+          "id": "call_174588951ea37738a919f52233e40dd4",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain && find src -type f -name '*.java' -print; echo \"---PROD---\"; cat src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_784cc40e0176af649ef856af428054a7",
+      "name": "bash",
+      "content": "---STAT---\n---STATUS---\n? registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\n? registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_174588951ea37738a919f52233e40dd4",
+      "name": "bash",
+      "content": "src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\nsrc/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\n---PROD---\npackage dev.magrathea.registry.domain;\n\nimport java.time.Instant;\n\npublic record SnapshotVersion(long buildNumber, Instant deploymentTimestamp)\n        implements Comparable<SnapshotVersion> {\n\n    @Override\n    public int compareTo(SnapshotVersion other) {\n        int byBuildNumber = Long.compare(buildNumber, other.buildNumber);\n        return byBuildNumber != 0\n                ? byBuildNumber\n                : deploymentTimestamp.compareTo(other.deploymentTimestamp);\n    }\n\n    public long nextBuildNumber() {\n        return buildNumber + 1L;\n    }\n}"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "`git diff --check` passes; two untracked files (production + spec). Let me confirm `target/` is ignored and record pre/post hashes for changed files."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_4ebe46e654d9ae9b3ec0b13cfd4cc6ca",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace> && grep -nE 'target|generated' .gitignore; echo \"---ignored check---\"; git check-ignore registry-domain/target/generated-sources/javaspec/spec/dev/magrathea/registry/domain/SnapshotVersionSpecSupport.java"
+          }
+        },
+        {
+          "type": "toolCall",
+          "id": "call_b99ffb36c0c2165fdcf4f8d478da130d",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace>/registry-domain\n# Post-edit hashes (current working tree)\necho \"POST prod:\"; sha256sum src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\necho \"POST spec:\"; sha256sum src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\n# Reconstruct pre-edit contents and hash them\nprintf 'package dev.magrathea.registry.domain;\\n\\npublic class SnapshotVersion implements java.lang.Comparable { }\\n' > <temp>/preprod.java\nsha256sum <temp>/preprod.java\nprintf 'package spec.dev.magrathea.registry.domain;\\n\\nimport dev.magrathea.registry.domain.SnapshotVersion;\\n\\npublic class SnapshotVersionSpec extends SnapshotVersionSpecSupport {\\n    public void it_is_initializable() {\\n        shouldHaveType(SnapshotVersion.class);\\n    }\\n}\\n' > <temp>/prespec.java\nsha256sum <temp>/prespec.java"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_4ebe46e654d9ae9b3ec0b13cfd4cc6ca",
+      "name": "bash",
+      "content": "2:target/\n3:**/target/\n---ignored check---\nregistry-domain/target/generated-sources/javaspec/spec/dev/magrathea/registry/domain/SnapshotVersionSpecSupport.java"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_b99ffb36c0c2165fdcf4f8d478da130d",
+      "name": "bash",
+      "content": "POST prod:\n0cf0b7efd0aa2557206d7061eb40070aa24731772eab93f5098b6780b6caf085  src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\nPOST spec:\n61a2312364b9534010f616d72dc7a9faaaff0a06bdcd74d6901d0aa0596013a0  src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\nd64f538cd43fd71cf15337f64925e37f59c18479f49ad36dfd72a9717b5f8a40  <temp>/preprod.java\n45f356157b5ccc2c88dd7a1b8635c992ee0501bba72ccaf97397cc146eb289eb  <temp>/prespec.java"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "`target/` ignored; pre/post hashes recorded. Now stage and commit the two files."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_aeaca3b65456e630d8c6f3551724a503",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace> && git add registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java && git commit -m \"registry-domain: add SnapshotVersion value object with deterministic ordering and successor build number\n\njavaspec Spec BDD slice authorized by REQ-MVN-002 (features/maven-snapshot.feature).\nRecord SnapshotVersion(long buildNumber, Instant deploymentTimestamp) implements\nComparable<SnapshotVersion>; compareTo orders by buildNumber then deploymentTimestamp;\nnextBuildNumber() returns buildNumber + 1L. Pure domain, Java 21.\" && echo \"---FINAL---\" && git rev-parse HEAD && git rev-parse HEAD^{tree} && echo \"---STATUS---\" && git status --porcelain=v2 --untracked-files=all"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_aeaca3b65456e630d8c6f3551724a503",
+      "name": "bash",
+      "content": "[registry-slice-002 aeccf66] registry-domain: add SnapshotVersion value object with deterministic ordering and successor build number\n 2 files changed, 38 insertions(+)\n create mode 100644 registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\n create mode 100644 registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\n---FINAL---\naeccf6682ce51c3288274a43a1ae17bfea286c84\n94882d876069377a39c08fd80406e5967bdccc46\n---STATUS---"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Committed: final commit `aeccf66`, tree `94882d8`, worktree clean. Let me capture the committed patch for the handoff and log the event."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_a883869f464af8e6d9eab2fecd53235b",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace> && git show --stat --format='%H%n%T%n%an%n%ad' aeccf66 | head -10; echo \"---PATCH---\"; git show aeccf66 -- registry-domain"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_a883869f464af8e6d9eab2fecd53235b",
+      "name": "bash",
+      "content": "aeccf6682ce51c3288274a43a1ae17bfea286c84\n94882d876069377a39c08fd80406e5967bdccc46\nMario Giustiniani\nThu Aug 27 08:02:20 2026 +0200\n\n .../magrathea/registry/domain/SnapshotVersion.java    | 19 +++++++++++++++++++\n .../registry/domain/SnapshotVersionSpec.java          | 19 +++++++++++++++++++\n 2 files changed, 38 insertions(+)\n---PATCH---\ncommit aeccf6682ce51c3288274a43a1ae17bfea286c84\nAuthor: Mario Giustiniani <mariogiustiniani@gmail.com>\nDate:   Thu Aug 27 08:02:20 2026 +0200\n\n    registry-domain: add SnapshotVersion value object with deterministic ordering and successor build number\n    \n    javaspec Spec BDD slice authorized by REQ-MVN-002 (features/maven-snapshot.feature).\n    Record SnapshotVersion(long buildNumber, Instant deploymentTimestamp) implements\n    Comparable<SnapshotVersion>; compareTo orders by buildNumber then deploymentTimestamp;\n    nextBuildNumber() returns buildNumber + 1L. Pure domain, Java 21.\n\ndiff --git a/registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java b/registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\nnew file mode 100644\nindex 0000000..2abc505\n--- /dev/null\n+++ b/registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\n@@ -0,0 +1,19 @@\n+package dev.magrathea.registry.domain;\n+\n+import java.time.Instant;\n+\n+public record SnapshotVersion(long buildNumber, Instant deploymentTimestamp)\n+        implements Comparable<SnapshotVersion> {\n+\n+    @Override\n+    public int compareTo(SnapshotVersion other) {\n+        int byBuildNumber = Long.compare(buildNumber, other.buildNumber);\n+        return byBuildNumber != 0\n+                ? byBuildNumber\n+                : deploymentTimestamp.compareTo(other.deploymentTimestamp);\n+    }\n+\n+    public long nextBuildNumber() {\n+        return buildNumber + 1L;\n+    }\n+}\ndiff --git a/registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java b/registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\nnew file mode 100644\nindex 0000000..e50b150\n--- /dev/null\n+++ b/registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java\n@@ -0,0 +1,19 @@\n+package spec.dev.magrathea.registry.domain;\n+\n+import dev.magrathea.registry.domain.SnapshotVersion;\n+import java.time.Instant;\n+\n+public class SnapshotVersionSpec extends SnapshotVersionSpecSupport {\n+    public void it_orders_deterministically_by_build_number_then_deployment_timestamp_and_provides_successor() {\n+        SnapshotVersion at7 = new SnapshotVersion(7L, Instant.parse(\"2026-08-21T10:00:00Z\"));\n+        SnapshotVersion at8 = new SnapshotVersion(8L, Instant.parse(\"2026-08-21T10:00:00Z\"));\n+        SnapshotVersion at7Later = new SnapshotVersion(7L, Instant.parse(\"2026-08-21T11:00:00Z\"));\n+\n+        shouldImplement(at7, java.lang.Comparable.class);\n+        shouldBe(at7.compareTo(at8) < 0, true);          // lower buildNumber orders before higher\n+        shouldBe(at7.compareTo(at7Later) < 0, true);     // same buildNumber: earlier deploymentTimestamp orders before\n+        shouldBe(at7Later.compareTo(at7) > 0, true);\n+        shouldBe(at7.compareTo(at7), 0);                 // equal buildNumber and timestamp compare equal\n+        shouldBe(at7.nextBuildNumber(), 8L);             // successor build number is buildNumber + 1\n+    }\n+}"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "The slice is complete and committed. Let me record an observation for the wiki."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_a89c0cd51079f8d1572f5ea461f962ea",
+          "name": "wiki_observe",
+          "arguments": {
+            "title": "SnapshotVersion value object slice completed (registry-domain)",
+            "content": "Implemented SnapshotVersion as a Java 21 record in registry-domain: src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java. Record(long buildNumber, Instant deploymentTimestamp) implements Comparable<SnapshotVersion>; compareTo orders deterministically by buildNumber then deploymentTimestamp; nextBuildNumber() returns buildNumber + 1L. Pure domain, no Spring/Reactor/serialization. javaspec Spec BDD slice authorized by REQ-MVN-002 (features/maven-snapshot.feature); baseline receipt docs/baseline-v0.1-receipt.md lists SnapshotVersion as a typed value object. Slice began with `javaspec describe dev.magrathea.registry.domain.SnapshotVersion`; production path created first by `javaspec run --generate` (Generated class skeleton: src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java). RED: missing production class, exit 1. GREEN: 1 example passed, exit 0. Launcher fingerprint: version 1.0.0-RC4-dev-195937f, jar sha256 72f8d04d85b1f4d96c049c65b218066c1521146bdfd42599baf7742b3fc73635. Commit aeccf66, tree 94882d8, branch registry-slice-002.",
+            "relevance": "high",
+            "tags": "magrathea registry-domain javaspec snapshotversion bdd",
+            "source_context": "spec-driven delegation in bdd-java workflow, worktree registry-slice-002"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_a89c0cd51079f8d1572f5ea461f962ea",
+      "name": "wiki_observe",
+      "content": "⭐ **Observation saved**: SnapshotVersion value object slice completed (registry-domain)\n- Page: <workspace>/.llm-wiki/wiki/sources/obs-2026-08-27-snapshotversion-value-object-slice-completed-registry-domain.md\n- Relevance: high\n- Tags: magrathea registry-domain javaspec snapshotversion bdd\nThis observation is now searchable via wiki_recall. It will compound with future observations across sessions."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Let me run a final verification of the committed state."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_ef3ac68059528de02c8564e6718d0cf8",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace> && echo \"HEAD=$(git rev-parse HEAD) TREE=$(git rev-parse HEAD^{tree})\"; git status --porcelain=v2 --untracked-files=all; echo \"clean-check done\"; git show --name-only --format= aeccf66"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_ef3ac68059528de02c8564e6718d0cf8",
+      "name": "bash",
+      "content": "HEAD=aeccf6682ce51c3288274a43a1ae17bfea286c84 TREE=94882d876069377a39c08fd80406e5967bdccc46\nclean-check done\nregistry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java\nregistry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Let me capture the base tree for provenance before composing the handoff."
+        },
+        {
+          "type": "toolCall",
+          "id": "call_2be86e03603411e1a1730e9ea63170c5",
+          "name": "bash",
+          "arguments": {
+            "command": "cd <workspace> && echo \"baseCommit=$(git rev-parse d1aea39a6709c5bc8c8182bad39f2de2078e9f9c)\"; echo \"baseTree=$(git rev-parse d1aea39a6709c5bc8c8182bad39f2de2078e9f9c^{tree})\""
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_2be86e03603411e1a1730e9ea63170c5",
+      "name": "bash",
+      "content": "baseCommit=d1aea39a6709c5bc8c8182bad39f2de2078e9f9c\nbaseTree=42c0b5ce83d98bcc8ae94d6aa111c045afdd2a73"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "The slice is complete, committed, and the worktree is clean. Raw capture is available and the launcher fingerprint was captured before any baseline/edit. Here is the structured handoff returned to `bdd-java-planner`.\n\n---\n\n## Implementation Handoff — spec-driven slice `registry-slice-002`\n\n**Slice ID:** `registry-slice-002` (branch `registry-slice-002`, worktree `<workspace>`)\n\n**Requirement / decision IDs:** `REQ-MVN-002` (features/maven-snapshot.feature), baseline `MAGRT-REG-BASELINE-V0.1-20260819` (docs/baseline-v0.1-receipt.md authorizes `SnapshotVersion` as a typed value object).\n\n**Approved behavior (one slice):** `SnapshotVersion` value object — deterministic ordering by `buildNumber` then `deploymentTimestamp`, and `nextBuildNumber()` returning `buildNumber + 1L`.\n\n**Prompt version:** `bdd-java-spec-driven-v11`\n**workflowName:** `bdd-java`\n\n### Provenance fields (all non-null)\n\n| Field | Value |\n|---|---|\n| `implementationPromptVersion` | `bdd-java-spec-driven-v11` |\n| `workflowName` | `bdd-java` |\n| `productionCreationMode` | `JAVASPEC_RUN_GENERATE` |\n| generation tool-call command | `javaspec run --generate --compile --profile java21 --resolve-pom pom.xml --formatter pretty --example it_orders_deterministically_by_build_number_then_deployment_timestamp_and_provides_successor` |\n| exact `Generated ... skeleton:` output | `Generated class skeleton: src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java` |\n| generated production path | `registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java` |\n| `captureMode` | `RAW_EVENT_STREAM` |\n| `implementationTraceId` | `472f66fd-c801-487e-b7b6-6b4d2e05dfba` |\n| open `rawEventStreamLocation` | `<workspace>/.pi/agent/trajectories/<trace>/events.jsonl` |\n| sealed path + SHA-256 | **added by `delegate_agent` after this agent exits** |\n| `toolRegistryStatus` | `TOOL_REGISTRY_UNAVAILABLE` — reason: no tool-registry fingerprint exposed in the delegated environment; harness records tool fingerprints in the sealed trajectory |\n| `javaspecFingerprint` | version `1.0.0-RC4-dev-195937f`; jar `<workspace>/.m2/repository/io/github/jvmspec/javaspec/1.0.0-RC4-dev-195937f/javaspec-1.0.0-RC4-dev-195937f.jar`; sha256 `72f8d04d85b1f4d96c049c65b218066c1521146bdfd42599baf7742b3fc73635` (captured before baseline/edit via `../bin/javaspec --launcher-fingerprint`) |\n| `baseCommit` / `baseTree` | `d1aea39a6709c5bc8c8182bad39f2de2078e9f9c` / `42c0b5ce83d98bcc8ae94d6aa111c045afdd2a73` |\n| `finalCommit` / `finalTree` | `aeccf6682ce51c3288274a43a1ae17bfea286c84` / `94882d876069377a39c08fd80406e5967bdccc46` |\n| `datasetRecordingRequested` | `true` |\n| `datasetWriterStatus` | to be added by `bdd-java-planner` after independent validation of the sealed trace |\n\n### Files changed (2, +38 lines)\n- `registry-domain/src/main/java/dev/magrathea/registry/domain/SnapshotVersion.java` (new)\n- `registry-domain/src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java` (new)\n\n`registry-domain/target/generated-sources/.../SnapshotVersionSpecSupport.java` is generated support (gitignored under `target/`); not hand-authored.\n\n### Pre/post edit hashes\n- pre-RED spec (describe skeleton): `45f356157b5ccc2c88dd7a1b8635c992ee0501bba72ccaf97397cc146eb289eb`\n- post spec: `61a2312364b9534010f616d72dc7a9faaaff0a06bdcd74d6901d0aa0596013a0`\n- pre-GREEN prod (generated placeholder): `d64f538cd43fd71cf15337f64925e37f59c18479f49ad36dfd72a9717b5f8a40`\n- post prod: `0cf0b7efd0aa2557206d7061eb40070aa24731772eab93f5098b6780b6caf085`\n\n### RED evidence\n- `javaspec describe dev.magrathea.registry.domain.SnapshotVersion` → generated `src/test/java/spec/dev/magrathea/registry/domain/SnapshotVersionSpec.java` + SpecSupport; \"No production class was generated.\"\n- RED run (no `--generate`): `SnapshotVersionSpec describes missing class dev.magrathea.registry.domain.SnapshotVersion`; \"No production files were written\"; **exit code 1** — meaningful structural RED (example cannot compile/construct because the subject is absent).\n- Generation run: created skeleton, reported `Generated class skeleton: .../SnapshotVersion.java`, then compilation failed on placeholder (missing record constructor, `compareTo`, `nextBuildNumber`) — pending generated stub.\n- Classification: `MISSING_PRODUCTION_MEMBER` (RED), then `PENDING_GENERATED_STUB` (post-generation) → resolved by GREEN.\n\n### GREEN evidence\n- `javaspec run --generate --compile --profile java21 --resolve-pom pom.xml --formatter pretty` → \"class exists\", \"Compiled 2 source file(s)\", **Examples: 1 total, 1 passed, 0 failed, 0 broken, 0 skipped, 0 pending**, exit 0. Pending-stub count: 0.\n\n### Verification commands\n- `../bin/javaspec --launcher-fingerprint` (fingerprint above)\n- `../bin/javaspec run --compile ... --example <name>` (RED, exit 1)\n- `../bin/javaspec run --generate --compile ... --example <name>` (generation + compile failure)\n- `../bin/javaspec run --generate --compile ...` (GREEN, exit 0)\n- `git diff --check` (clean), `git status --porcelain=v2 --untracked-files=all` (clean after commit)\n\n### Patch (commit `aeccf66`)\nProduction:\n```java\npackage dev.magrathea.registry.domain;\n\nimport java.time.Instant;\n\npublic record SnapshotVersion(long buildNumber, Instant deploymentTimestamp)\n        implements Comparable<SnapshotVersion> {\n\n    @Override\n    public int compareTo(SnapshotVersion other) {\n        int byBuildNumber = Long.compare(buildNumber, other.buildNumber);\n        return byBuildNumber != 0\n                ? byBuildNumber\n                : deploymentTimestamp.compareTo(other.deploymentTimestamp);\n    }\n\n    public long nextBuildNumber() {\n        return buildNumber + 1L;\n    }\n}\n```\nSpec (1 example, one behavior):\n```java\npublic void it_orders_deterministically_by_build_number_then_deployment_timestamp_and_provides_successor() {\n    SnapshotVersion at7 = new SnapshotVersion(7L, Instant.parse(\"2026-08-21T10:00:00Z\"));\n    SnapshotVersion at8 = new SnapshotVersion(8L, Instant.parse(\"2026-08-21T10:00:00Z\"));\n    SnapshotVersion at7Later = new SnapshotVersion(7L, Instant.parse(\"2026-08-21T11:00:00Z\"));\n\n    shouldImplement(at7, java.lang.Comparable.class);\n    shouldBe(at7.compareTo(at8) < 0, true);          // lower buildNumber orders before higher\n    shouldBe(at7.compareTo(at7Later) < 0, true);     // same buildNumber: earlier deploymentTimestamp orders before\n    shouldBe(at7Later.compareTo(at7) > 0, true);\n    shouldBe(at7.compareTo(at7), 0);                 // equal buildNumber and timestamp compare equal\n    shouldBe(at7.nextBuildNumber(), 8L);             // successor build number is buildNumber + 1\n}\n```\n\n### Observable rationale\n`SnapshotVersion` is a pure-domain value object: a record with identity-free value semantics, deterministic `Comparable` ordering (buildNumber, then deploymentTimestamp), and a successor build number — the vocabulary and behavior required by REQ-MVN-002. The slice began with `javaspec describe` (spec skeleton), kept the production path absent until `javaspec run --generate` created it, added one RED example, made the smallest coherent GREEN record change, verified 1/1 passing, and committed. No serialization, Spring, Reactor, or infrastructure code; idiomatic Java 21.\n\n### Next recommended action\n`bdd-java-planner` seals this trajectory via `delegate_agent`, then delegates the sealed trace (path + SHA-256) to `dataset-writer` for independent episode validation (V2 episode under `docs/dataset/raw/v2/**`), and runs the mandatory `requirements-quality-reviewer` gate against the baseline. No delegation to `dataset-writer` was performed while this trajectory was open."
+      }
+    ]
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "magrathea-registry-dataset-manifest-v1",
+  "project": "magrathea-registry",
+  "branch": "registry-slice-002",
+  "workflow": "bdd-java",
+  "generatedBy": "dataset-writer",
+  "generatedAt": "2026-08-27T08:40:00Z",
+  "note": "This manifest references immutable raw episodes and validation artifacts. Derived training views are never self-approved; independent dataset-curator review is required for any CURATED_SFT / CURATED_PREFERENCE / EVALUATION_CASE approval. Raw episodes are immutable and unsanitized.",
+  "rawEpisodes": [
+    {
+      "episodeId": "0004-snapshotversion",
+      "schemaVersion": "2.0",
+      "captureMode": "RAW_EVENT_STREAM",
+      "agent": "spec-driven",
+      "promptVersion": "bdd-java-spec-driven-v11",
+      "traceId": "472f66fd-c801-487e-b7b6-6b4d2e05dfba",
+      "requirementId": "REQ-MVN-002",
+      "termination": "VERIFIED_SUCCESS",
+      "curationStatus": "CURATED_SFT",
+      "curationDerivedFrom": "docs/dataset/curated/overlays/0004-snapshotversion.curated-sft.promotion.overlay.json",
+      "curationDerivedFromSha256": "18b9fa39308f74a9a9f68ad72cb94af6d3767d0589c805e3e8d06e35029a1677",
+      "path": "docs/dataset/raw/v2/0004-snapshotversion.episode.json",
+      "sha256": "5b0f550c422c8482673263efc1e81134fa6c275fbaea50c737b84dc080264d1e",
+      "byteSize": 53991,
+      "sealedTrace": {
+        "path": "/home/paperboy/.pi/agent/trajectories/019ff7c6-d1d1-7bad-ba84-421c73a2a412/472f66fd-c801-487e-b7b6-6b4d2e05dfba/events.jsonl",
+        "sha256": "087431044f2ce9ec8875cc1db5832e85be476128cecf311998c241f4710507a0",
+        "sealedAt": "2026-08-27T06:11:13.450Z",
+        "complete": true,
+        "eventCount": 186,
+        "finalEventHash": "b89cd1a9a26d3808d8602490f11505aeffb5719a2909b387ed2904f5fad25c9d"
+      },
+      "patch": {
+        "path": "docs/dataset/raw/v2/0004-snapshotversion.patch.diff",
+        "sha256": "63312bbb3e18f42701a250f4fd209b1575d343cd03e967a49550a52978ed729e",
+        "commit": "aeccf6682ce51c3288274a43a1ae17bfea286c84"
+      },
+      "validation": [
+        "docs/dataset/validation/validate_schema.py",
+        "docs/dataset/validation/hashcheck.py",
+        "docs/dataset/validation/assemble_episode.py"
+      ]
+    }
+  ],
+  "derivedViews": [
+    {
+      "episodeId": "0004-snapshotversion",
+      "kind": "CURATED_SFT_CANDIDATE",
+      "path": "docs/dataset/curated/sft-candidates/0004-snapshotversion.messages.json",
+      "sha256": "35b04f966614f92da013f0a840815b089d5ca4d25a6e8713f69e155d2b4d9380",
+      "byteSize": 79679,
+      "captureMode": "RAW_EVENT_STREAM",
+      "validator": "validate-sft-candidate.py",
+      "validatorResult": "PASS"
+    }
+  ],
+  "curationOverlays": [
+    {
+      "episodeId": "0004-snapshotversion",
+      "overlayType": "promotion",
+      "decision": "CURATED_SFT",
+      "path": "docs/dataset/curated/overlays/0004-snapshotversion.curated-sft.promotion.overlay.json",
+      "sha256": "18b9fa39308f74a9a9f68ad72cb94af6d3767d0589c805e3e8d06e35029a1677"
+    }
+  ],
+  "validationArtifacts": [
+    "docs/dataset/validation/hashcheck.py",
+    "docs/dataset/validation/build_episode.py",
+    "docs/dataset/validation/assemble_episode.py",
+    "docs/dataset/validation/validate_schema.py",
+    "docs/dataset/validation/run_agent_contracts.py"
+  ],
+  "documentationGaps": [
+    {
+      "id": "missing-AGENTS-md",
+      "status": "actionable",
+      "owner": "bdd-java-planner",
+      "detail": "validate-agent-contracts.py FAIL: project has no AGENTS.md; Story BDD vs Spec BDD, JUnit prohibition, thin-adapter, anti-fake completion, documentation-gap, reactive cardinality, persistence-pattern, aggregate-root Java-shape, and replacement-gate policies are undocumented. Independent of dataset validity."
+    }
+  ]
+}
