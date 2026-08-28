@@ -1,0 +1,35 @@
+= Chapter 7 — Deployment View
+
+*Status: PLANNED (minimal deployment decisions exist; not final). Owner: arc42 (with c4model).*
+
+Deployment decisions in v0.1 are minimal: the MVP is database-free and runs as a single
+bootstrap executable JAR. This chapter maps the C4 containers to deployment nodes.
+
+== 7.1 Deployment nodes and containers
+
+image::../architecture/c4/deployment.puml[Deployment: Single-Node MVP,align=center]
+
+* **Docker/JVM host** — single-node host running the bootstrap executable JAR that
+  co-deploys all bounded contexts.
+  * **Bootstrap Application Process** (Java 21 JVM, Spring Boot) co-deploys:
+    `bootstrap-application`, `registry-domain`, `registry-repository-application`,
+    `registry-application`, `registry-infrastructure`, `registry-api-adapter`.
+  * **CAS Blob Volume** (local durable filesystem, `blobs/sha256/...`) — hosts the CAS
+    Blob Store.
+  * **Reference Store Volume** (local durable filesystem) — hosts the Durable Reference
+    Store.
+  * **Transient Upload Sessions** (in-memory) — staging for uploads not yet durably
+    committed.
+
+== 7.2 Packaging
+
+Packaging artifacts (JAR/WAR/images) are deployment/package details, not C4 containers.
+The `bootstrap-application` Maven module packages the co-deployed bounded contexts into
+a Spring Boot executable JAR; a `Dockerfile` and `.dockerignore` exist at the repository
+root.
+
+== 7.3 Status notes
+
+This deployment view is **planned** — it reflects the intended single-node database-free
+MVP, but deployment decisions are not final. It will be updated when deployment is
+confirmed or expanded (e.g. proxy/group or multi-node).

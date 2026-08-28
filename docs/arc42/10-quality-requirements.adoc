@@ -1,0 +1,53 @@
+= Chapter 10 — Quality Requirements
+
+*Status: PLANNED (quality goals confirmed from baseline; scenarios from Gherkin, not implemented). Owner: arc42 + Gherkin/evidence.*
+
+This chapter documents quality requirements with priority and measurable scenarios where
+possible. Chapter 1 quality goals are the starting point, refined through Gherkin
+scenarios and constraints.
+
+== 10.1 Quality tree
+
+* **Correctness** — content-addressed immutability, deterministic metadata, atomic
+  conditional publication (409 on stale, idempotent identical).
+* **Performance / responsiveness** — honest non-blocking end-to-end; natural cardinality
+  (`Mono` 0..1, `Flux` 0..N); no blocking in production chains.
+* **Integrity / security** — Registry-computed digest, never client-supplied; immutable
+  blobs, dedup, reject overwrites.
+* **Modularity / testability** — pure domain isolated from infrastructure; behavior-first
+  BDD (Cucumber + javaspec); one stable `@REQ-*` ID per production scenario.
+* **Operability** — database-free, single-writer, deterministic canonical metadata.
+
+== 10.2 Quality scenarios
+
+=== Q1 — Non-blocking reactive flow (REQ-ARCH-001)
+
+*Given* the production packages of the Registry. *When* an auditor scans the production
+application chains. *Then* no production package calls `block`, `blockLast`, `subscribe`,
+or `Future.get`; no production chain collects an unbounded stream; `subscribe` appears
+only at the runtime boundary.
+
+=== Q2 — Backend adapters bridge asynchronous I/O (REQ-ARCH-001)
+
+*Given* a backend adapter performs asynchronous I/O. *When* the adapter bridges the I/O
+result to the application. *Then* the adapter does not call `get`, `join`, `block`, or
+`blockLast`; it preserves natural cardinality (`Mono` for 0..1, `Flux` for 0..N).
+
+=== Q3 — Immutability and dedup (REQ-CAS-001)
+
+*Given* the Registry already stores Blob `sha256:aaaa...bbbb`. *When* a publisher uploads
+identical content again. *Then* the Registry computes the same Digest and returns the
+existing Blob without storing new content; a write to an existing Digest address is
+rejected.
+
+=== Q4 — Single-writer atomicity (REQ-REF-001, REQ-MVN-002)
+
+*Given* a Reference/SnapshotState at a current Revision/BuildNumber. *When* a publisher
+attempts a stale conditional update. *Then* the Registry rejects with `409 Conflict` and
+keeps the current state; identical re-publication/redeployment is idempotent.
+
+== 10.3 Priority and status
+
+Quality goals are **confirmed** from the baseline. The executable quality scenarios above
+are **planned** — their Gherkin scenarios exist but are tagged `@not-implemented`. They
+will be marked `implementation-informed` when semantic validation evidence exists.

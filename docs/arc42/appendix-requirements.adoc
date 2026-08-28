@@ -1,0 +1,167 @@
+= Appendix — Executable Requirements Catalogue
+
+*Status: GENERATED from Gherkin feature files (all scenarios `@not-implemented`). Owner: arc42.*
+*Feature root: `features/`. Baseline: `MAGRT-REG-BASELINE-V0.1-20260819`.*
+
+This appendix owns the executable requirements catalogue: PlantUML use-case overview
+diagram, use-case catalogue, use-case-to-Gherkin mapping, Gherkin scenario listing,
+validation modes, and declared/observed implementation status. It is derived from every
+`.feature` file under `features/` and use-case metadata.
+
+== A.1 Use-case overview diagram (PlantUML)
+
+[plantuml,appendix-usecase,format=svg]
+----
+@startuml
+left to right direction
+actor "Maven Client" as MC
+actor "Package Publisher" as PP
+actor "Registry Operator" as RO
+
+rectangle "Magrathea Registry" {
+  usecase "Compile profiles" as UC_PRO
+  usecase "Mount repositories" as UC_MOUNT
+  usecase "Store content-addressed blobs" as UC_CAS
+  usecase "Publish references atomically" as UC_REF
+  usecase "Serve Maven release artifacts" as UC_MVN1
+  usecase "Serve Maven SNAPSHOTs" as UC_MVN2
+  usecase "Guard reactive non-blocking" as UC_ARCH
+}
+
+PP --> UC_PRO
+PP --> UC_CAS
+PP --> UC_REF
+PP --> UC_MVN1
+PP --> UC_MVN2
+MC --> UC_MVN1
+MC --> UC_MVN2
+RO --> UC_PRO
+RO --> UC_MOUNT
+@enduml
+----
+
+== A.2 Use-case catalogue
+
+| Use-case ID | Title | Requirement ID | Actor / stakeholder | Classification | Feature file |
+|---|---|---|---|---|---|
+| UC-PROFILE-COMPILATION | Compile profiles into repositories without mounting abstract behavior | REQ-PRO-001 | Registry Operator | Functional | `features/profile-compilation.feature` |
+| UC-REPOSITORY-MOUNTING | Mount repositories under globally unique names with kind-specific constraints | REQ-PRO-002 | Registry Operator | Functional | `features/repository-mounting.feature` |
+| UC-CAS-BLOBSTORE | Content-addressed immutable blob store | REQ-CAS-001 | Package Publisher | Functional | `features/cas-blobstore.feature` |
+| UC-ATOMIC-REFERENCE | Atomic reference publication with conditional revision updates | REQ-REF-001 | Package Publisher / Maven Client | Functional | `features/atomic-reference.feature` |
+| UC-MAVEN-HOSTED | Hosted Maven release artifact storage by Native Path | REQ-MVN-001 | Maven Client / Package Publisher | Functional | `features/maven-hosted.feature` |
+| UC-MAVEN-SNAPSHOT | SNAPSHOT timestamped deployment with V-level metadata-as-commit | REQ-MVN-002 | Maven Client / Package Publisher | Functional | `features/maven-snapshot.feature` |
+| UC-REACTIVE-GUARD | Reactive non-blocking architecture guard | REQ-ARCH-001 | Architect | Non-functional | `features/reactive-guard.feature` |
+
+Deferred requirements (no feature file yet; out of v0.1):
+
+| Use-case ID | Title | Requirement ID | Classification | Status |
+|---|---|---|---|---|
+| UC-MAVEN-PROXY | Maven proxy repository behavior | REQ-MVN-003 | Functional | Deferred |
+| UC-MAVEN-GROUP | Maven group repository behavior | REQ-MVN-004 | Functional | Deferred |
+| UC-OCI-HOSTED | OCI Distribution hosted behavior | REQ-OCI-001 | Functional | Deferred |
+
+== A.3 Use-case-to-Gherkin mapping
+
+Every production use-case maps to exactly one feature file and one repository-unique
+stable `@REQ-*` ID. The mapping is 1:1 between use-case ID and feature file. Deferred
+use-cases have no feature file and are not yet catalogued as scenarios.
+
+== A.4 Gherkin scenario listing
+
+=== UC-PROFILE-COMPILATION — REQ-PRO-001 (`features/profile-compilation.feature`)
+
+Declared status per scenario: `@not-implemented`.
+
+* Scenario: Validate an Abstract Profile without mounting it
+* Scenario: Instantiate a Concrete Profile as a Repository
+* Scenario: Reject an inheritance cycle at compilation
+
+=== UC-REPOSITORY-MOUNTING — REQ-PRO-002 (`features/repository-mounting.feature`)
+
+Declared status per scenario: `@not-implemented`.
+
+* Scenario: Mount a hosted Repository without an Upstream
+* Scenario: Mount a proxy Repository with a declared Upstream and a Cache
+* Scenario: Reject mounting a proxy Repository without an Upstream or a Cache
+* Scenario: Mount a group Repository with acyclic compatible Members
+* Scenario: Reject mounting a group Repository with cyclic or incompatible Members
+* Scenario: Reject a duplicate Mount of a globally unique Repository name
+
+=== UC-CAS-BLOBSTORE — REQ-CAS-001 (`features/cas-blobstore.feature`)
+
+Declared status per scenario: `@not-implemented`.
+
+* Scenario: Upload creates an immutable Digest-addressed Blob
+* Scenario: Deduplicate identical content
+* Scenario: Reject overwriting an existing Blob
+
+=== UC-ATOMIC-REFERENCE — REQ-REF-001 (`features/atomic-reference.feature`)
+
+Declared status per scenario: `@not-implemented`.
+
+* Scenario: A pending Reference is invisible until publication
+* Scenario: Atomic Publication makes the Reference visible
+* Scenario: Reject a stale Revision publication with 409
+* Scenario: Identical re-publication is idempotent
+
+=== UC-MAVEN-HOSTED — REQ-MVN-001 (`features/maven-hosted.feature`)
+
+Declared status per scenario: `@not-implemented`.
+
+* Scenario: Upload a release artifact by Native Path
+* Scenario: Read a release artifact by Native Path
+* Scenario: Generate a checksum sidecar from the Registry-computed Digest
+* Scenario: Generate artifact-level metadata deterministically
+
+=== UC-MAVEN-SNAPSHOT — REQ-MVN-002 (`features/maven-snapshot.feature`)
+
+Declared status per scenario: `@not-implemented`.
+
+* Scenario: Stage and commit a Timestamped Deployment by validated V-level metadata-as-commit
+* Scenario: Reject a stale BuildNumber deployment with 409
+* Scenario: Identical repeated deployment is idempotent
+* Scenario: Serve V-level metadata from the per-GAV SnapshotState
+
+=== UC-REACTIVE-GUARD — REQ-ARCH-001 (`features/reactive-guard.feature`)
+
+Declared status per scenario: `@not-implemented`.
+
+* Scenario: Production application chains never block
+* Scenario: Backend adapters bridge asynchronous I/O without get or join
+
+== A.5 Validation modes
+
+The MVP declares Story BDD (Cucumber) as the validation mode for the functional and
+non-functional scenarios above. Focused pure-domain behavior (e.g. `SnapshotVersion`)
+uses Spec BDD (javaspec). No validation has been executed yet — all scenarios are
+`@not-implemented`.
+
+== A.6 Declared and observed implementation status
+
+Declared status (from Gherkin tags): every production scenario is `@not-implemented`.
+Totals reconcile with Gherkin: 7 feature files, 26 scenarios, 7 requirement IDs present
+(`REQ-PRO-001`, `REQ-PRO-002`, `REQ-CAS-001`, `REQ-REF-001`, `REQ-MVN-001`, `REQ-MVN-002`,
+`REQ-ARCH-001`).
+
+Observed implementation status: **no semantic validation evidence yet**. One javaspec
+pure-domain slice (`SnapshotVersion` ordering/successor, commit
+`aeccf6682ce51c3288274a43a1ae17bfea286c84`) is **implementation-informed** at code level,
+with its sealed raw event stream captured and dataset episode `0004` recorded as
+`CURATED_SFT`. It does not upgrade the declared `@not-implemented` status of any
+production scenario. Observed validation is recorded separately and never stronger than
+actual evidence.
+
+== A.7 Status reconciliation
+
+| Metric | Value |
+|---|---|
+| Feature files | 7 |
+| Production scenarios | 26 |
+| Requirement IDs present | 7 |
+| Declared status | all `@not-implemented` |
+| Observed validation | none (snapshot slice code-level only) |
+| Deferred requirements | 3 (`REQ-MVN-003`, `REQ-MVN-004`, `REQ-OCI-001`) |
+
+This appendix will be regenerated/updated by arc42 as Gherkin scenarios are implemented
+and validated, upgrading declared statuses to `implementation-informed` only on pinned
+semantic evidence.

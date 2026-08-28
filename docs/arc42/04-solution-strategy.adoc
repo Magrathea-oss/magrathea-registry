@@ -1,0 +1,64 @@
+= Chapter 4 — Solution Strategy
+
+*Status: PLANNED (confirmed strategy, not yet implemented). Owner: arc42 + bdd-java-domain-expert + ADR evidence.*
+
+This chapter summarizes the fundamental solution strategy, integrating the
+bdd-java-domain-expert wiki domain model and the ADRs created by `adr-writer`. Major
+strategy decisions link to the ADR index in Chapter 9.
+
+== 4.1 Architectural style
+
+* **Package-manager-agnostic kernel** — a single kernel that never names a package
+  manager; protocol behavior is carried by signed YAML profiles (abstract = behavior
+  bundle, concrete = repository instance). (ADR 001)
+* **Bounded contexts with hexagonal/thin-adapter style** — pure `registry-domain` is
+  isolated from infrastructure; adapters follow `extract -> delegate -> response` and
+  bridge asynchronous I/O without blocking.
+* **Reactive architecture** — Spring Reactive + Java 21 with natural cardinality
+  (`Mono` 0..1, `Flux` 0..N); the runtime boundary subscribes; production chains never
+  block. (REQ-ARCH-001)
+
+== 4.2 Bounded contexts and context-map direction
+
+The domain model (synthesis `magrathea-registry-domain-model`) defines five separable
+bounded contexts, co-deployed in one bootstrap artifact (co-deployment documented in
+Chapter 7):
+
+* `registry-domain` — pure domain: Profiles, RepositoryKind, NativePath, RepositoryRef,
+  Digest, SnapshotVersion, SnapshotState, MavenMetadataModel, reference-key derivation,
+  canonical metadata.
+* `registry-repository-application` — repository/application ports (boundaries).
+* `registry-application` — use-case orchestration.
+* `registry-infrastructure` — outbound adapters (CAS store, reference store, digest,
+  wire-format parsing/serialization).
+* `registry-api-adapter` — inbound HTTP adapter (routes/handlers/controllers).
+
+Context direction: `registry-api-adapter` -> `registry-application` ->
+`registry-repository-application` -> `registry-domain`, and `registry-application` ->
+`registry-infrastructure` -> ports. The domain never imports infrastructure.
+
+== 4.3 Technology choices
+
+* Java 21 with records, sealed hierarchies, pattern matching, switch expressions.
+* Spring WebFlux / Spring Boot for the reactive application and runtime boundary.
+* Database-free persistence: three explicit stores (ADR 005) — immutable SHA-256 CAS
+  blob store, durable reference store, transient upload sessions.
+* Cucumber (Story BDD) + javaspec (Spec BDD) as the two BDD modes.
+
+== 4.4 Quality-driven strategy
+
+* **Correctness and integrity** — content-addressed immutability (ADR 002), deterministic
+  reference keys (ADR 003), atomic conditional publication (ADR 004).
+* **Testability** — behavior-first: every production scenario maps to a `@REQ-*`
+  requirement with one effective implementation-status tag.
+* **Operability** — database-free, single-writer, deterministic metadata; proxy/group/OCI
+  deferred to keep MVP scope honest.
+
+== 4.5 Key strategy decisions (ADR links)
+
+* ADR 001 — package-manager-agnostic kernel via signed YAML profiles.
+* ADR 002 — CAS immutable blobstore.
+* ADR 003 — deterministic reference keys.
+* ADR 004 — atomic publication with conditional revision updates.
+* ADR 005 — MVP database-free.
+* ADR 006 — SnapshotState aggregate shape (OPEN, requires human decision).

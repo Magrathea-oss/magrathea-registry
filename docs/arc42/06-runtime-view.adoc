@@ -1,0 +1,51 @@
+= Chapter 6 — Runtime View
+
+*Status: INTEGRATED from `c4model` runtime/dynamic views (planned, scenario-driven). Owner: arc42 (with c4model).*
+
+Runtime views are scenario-driven and avoid speculative flows. They follow the default
+participant level: `Actor or Client -> Adapter -> Bounded Context 1 -> Bounded Context 2 -> Store`.
+The three views below are driven by Gherkin scenarios (see appendix).
+
+== 6.1 Atomic reference publication
+
+Driven by `features/atomic-reference.feature` (REQ-REF-001). A pending Reference is
+invisible until atomic Publication; publication is conditional on the current Revision
+(stale -> `409 Conflict`, identical -> idempotent).
+
+image::../architecture/c4/runtime-atomic-reference.puml[Runtime: Atomic Reference Publication,align=center]
+
+Flow: Package Publisher -> registry-api-adapter (upload, open session) ->
+registry-application (delegate publication) -> registry-infrastructure (drive CAS write
+and reference update) -> CAS Blob Store (write immutable blob) -> Durable Reference Store
+(atomically publish, 409 stale / idempotent identical); Maven Client reads the published
+Reference at the Native Path.
+
+== 6.2 CAS blob upload and dedup
+
+Driven by `features/cas-blobstore.feature` (REQ-CAS-001). Content is uploaded,
+digest-computed by the Registry, and deduplicated into the immutable blob store.
+
+image::../architecture/c4/runtime-cas-blob-upload.puml[Runtime: CAS Blob Upload and Dedup,align=center]
+
+Flow: Package Publisher -> registry-api-adapter (upload) -> registry-application (delegate
+upload) -> registry-infrastructure (drive digest computation) -> CAS Blob Store (compute
+digest, deduplicate identical content).
+
+== 6.3 SNAPSHOT staging and V-level metadata-as-commit
+
+Driven by `features/maven-snapshot.feature` (REQ-MVN-002). A Timestamped Deployment is
+staged and committed only after V-level metadata validation against per-GAV SnapshotState.
+
+image::../architecture/c4/runtime-snapshot-staging.puml[Runtime: SNAPSHOT Staging and V-level Metadata-as-commit,align=center]
+
+Flow: Package Publisher -> registry-api-adapter (stage a Timestamped Deployment) ->
+registry-application (delegate staging) -> registry-infrastructure (stage upload) ->
+Transient Upload Sessions (stage deployment) -> registry-domain (validate V-level metadata
+against SnapshotState) -> Durable Reference Store (commit, 409 stale / idempotent);
+Maven Client reads V-level metadata served from SnapshotState.
+
+== 6.4 Status notes
+
+These runtime views are **planned** (scenario-driven from Gherkin, not yet implemented —
+all scenarios are `@not-implemented`). They will be updated as implementation evidence
+appears.

@@ -1,0 +1,64 @@
+= Chapter 8 — Cross-cutting Concepts
+
+*Status: PLANNED / implementation-informed where noted. Owner: arc42 + bdd-java-domain-expert + ADR evidence.*
+
+This chapter captures concepts that cut across the bounded contexts.
+
+== 8.1 Security and integrity model
+
+* **Content-addressed integrity** — Blobs are immutable and addressed by a
+  Registry-computed digest; a client-supplied digest is never trusted. (ADR 002)
+* **Deterministic canonical metadata** — reference and metadata content is derived
+  canonically from stored state, never from mutable client-supplied fields. (ADR 003)
+* **Authentication/authorization** — deferred in v0.1 (`AUTH-*` excluded); profiles are
+  *signed* YAML, but signing enforcement is out of scope for the MVP.
+
+== 8.2 Audit / single-writer model
+
+* **Atomic conditional publication** — a pending Reference is invisible until atomic
+  Publication; stale revision -> `409 Conflict`; identical duplicate -> idempotent.
+  (ADR 004)
+* **Per-GAV SnapshotState** — monotonic BuildNumber invariant; V-level metadata-as-commit
+  validation; stale BuildNumber -> `409 Conflict`. (ADR 006, open)
+* **Deterministic reference keys** — enable single-writer conditional updates and
+  idempotent re-publication. (ADR 003)
+
+== 8.3 Persistence and transaction boundaries
+
+Database-free MVP (ADR 005) with three explicit stores, each with distinct durability and
+atomicity semantics:
+
+* **Immutable SHA-256 CAS blob store** — immutable document/artifact store; atomic
+  publication (`temp + fsync + rename + parent-fsync`).
+* **Durable reference store** — current-state repository / WAL-idempotency; conditional
+  revision updates.
+* **Transient upload sessions** — in-memory, not durable; staging before commit.
+
+No event sourcing in v0.1: no domain aggregate event history is justified and no ADR
+exists for it.
+
+== 8.4 Validation / error handling
+
+* Domain operates on typed value objects; wire-format parsing/serialization lives in
+  adapters behind application ports (serialization gate).
+* Conditional-update failures are surfaced as `409 Conflict`; immutability violations as
+  immutability errors; profile compilation rejects inheritance cycles; mounting rejects
+  duplicate names and missing/cyclic wiring.
+
+== 8.5 Observability
+
+* Reactive guard: production packages never block; backend adapters bridge asynchronous
+  I/O without `get`/`join`/`block`/`blockLast`; `subscribe()` only at the runtime boundary.
+  (REQ-ARCH-001)
+
+== 8.6 Testing and documentation conventions
+
+* BDD classification: Story BDD (Cucumber) for living documentation; Spec BDD (javaspec)
+  for pure domain. Direct hand-written JUnit behavior tests are forbidden.
+* Every production scenario maps to one repository-unique stable `@REQ-*` ID with one
+  effective implementation-status tag.
+
+== 8.7 Status notes
+
+Concepts marked **planned** are architectural intent not yet implemented; `SnapshotVersion`
+(record ordering) is **implementation-informed** (javaspec slice exists).

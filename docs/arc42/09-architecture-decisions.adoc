@@ -1,0 +1,36 @@
+= Chapter 9 — Architecture Decisions
+
+*Status: ADR index (ADR bodies owned by `adr-writer`). Owner: arc42 (index); adr-writer (bodies).*
+
+This chapter is the ADR index. ADR bodies are authored and maintained by `adr-writer`;
+arc42 does not rewrite ADR content directly. ADRs live in `docs/adr/`.
+
+== 9.1 ADR index
+
+| ADR | Title | Status | Decision summary | Location |
+|---|---|---|---|---|
+| ADR 001 | Package-manager-agnostic kernel via signed YAML profiles | Accepted | Single kernel never names a package manager; behavior carried by YAML profiles (abstract = behavior bundle, concrete = repository instance) | `docs/adr/adr-001-package-manager-agnostic-kernel.md` |
+| ADR 002 | CAS immutable blobstore | Accepted | Immutable content-addressed store; Registry-computed digest (never client-supplied); dedup; reject overwrites; `blobs/sha256/<hex-prefix>/<full-hex>`; atomic temp+fsync+rename+parent-fsync | `docs/adr/adr-002-cas-immutable-blobstore.md` |
+| ADR 003 | Deterministic reference keys | Accepted | Native Path -> Digest binding; deterministic canonical metadata from stored state; single-writer conditional updates | `docs/adr/adr-003-deterministic-reference-keys.md` |
+| ADR 004 | Atomic publication with conditional revision updates | Accepted | Pending Reference invisible until publication; 409 on stale revision; idempotent identical re-publication | `docs/adr/adr-004-atomic-publication-conditional-revision.md` |
+| ADR 005 | MVP database-free | Accepted | No SQL database; three explicit stores (immutable blob store, durable reference store, transient upload sessions) | `docs/adr/adr-005-mvp-database-free.md` |
+| ADR 006 | SnapshotState aggregate shape | Open | Per-GAV identity, monotonic BuildNumber invariant, atomic conditional replacement; decision between final-class aggregate root vs immutable state record/projection NOT made | `docs/adr/adr-006-snapshotstate-aggregate.md` |
+
+== 9.2 Decision evidence
+
+All ADRs are grounded in the baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` and the
+relevant Gherkin feature files (`REQ-PRO-001`, `REQ-CAS-001`, `REQ-REF-001`,
+`REQ-MVN-002`). Implementation statuses are recorded honestly as planned / not-implemented
+— no ADR claims unverified completion.
+
+== 9.3 Open decision requiring human review
+
+ADR 006 (SnapshotState aggregate shape) is **OPEN** and flagged `HUMAN_DECISION_REQUIRED`.
+The choice between a final-class aggregate root and an immutable state record/projection
+must be confirmed by the user before `spec-driven` models the SnapshotState subject.
+
+== 9.4 Status notes
+
+Accepted ADRs are **confirmed** architectural intent. ADR 006 is **open** and requires
+human review. New ADRs will be delegated to `adr-writer` as decisions emerge during
+implementation.

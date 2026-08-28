@@ -1,0 +1,66 @@
+= Chapter 12 — Glossary and Ubiquitous Language
+
+*Status: CONFIRMED (terms sourced from domain-expert wiki, Gherkin, ADRs, baseline). Owner: arc42.*
+
+For each term: term, definition, bounded context/scope, source/evidence, and related
+requirement or ADR.
+
+== 12.1 Core registry terms
+
+| Term | Definition | Scope | Source | Related |
+|---|---|---|---|---|
+| Registry | Package-manager-agnostic registry driven by signed YAML profiles; stores immutable blobs, binds Native Paths to Digests, serves artifacts by Native Path | whole system | baseline, wiki entity | all REQ |
+| Profile | Signed YAML behavior bundle; abstract = behavior, concrete = repository instance | registry-domain | wiki Profile concept | REQ-PRO-001 |
+| Abstract Profile | Validated behavior bundle; never mounted as a Repository | registry-domain | wiki Profile | REQ-PRO-001 |
+| Concrete Profile | Actual repository instance; selects bundled behavior, declares a Native Path; cannot add/replace rules in MVP | registry-domain | wiki Profile | REQ-PRO-001 |
+| Repository | Mounted unit from a compiled Concrete Profile; globally unique name | registry-domain | wiki Repository-Kind | REQ-PRO-002 |
+| Kind | Repository kind: hosted, proxy, group | registry-domain | wiki Repository-Kind | REQ-PRO-002 |
+| Mount | Attaches a compiled Concrete Profile under a globally unique Repository name | registry-domain | wiki Repository-Kind | REQ-PRO-002 |
+| Native Path | Canonical repository path of an artifact; package-manager-neutral key | registry-domain | wiki NativePath | REQ-PRO-002, REQ-MVN-001 |
+| Blob | Immutable content-addressed artifact stored under `blobs/sha256/...` | registry-domain/infrastructure | wiki CAS-blobstore | REQ-CAS-001 |
+| Digest | Registry-computed SHA-256 address of content; never client-supplied | registry-domain | wiki Digest / CAS | REQ-CAS-001 |
+| Reference | Binding of a Native Path to a Blob Digest; pending until atomic Publication | registry-domain | wiki RepositoryRef | REQ-REF-001 |
+| Revision | Monotonic version of a Reference; conditional update key | registry-domain | wiki RepositoryRef | REQ-REF-001 |
+| Publication | Atomic visibility event for a pending Reference | registry-domain | wiki RepositoryRef | REQ-REF-001 |
+
+== 12.2 Maven terms
+
+| Term | Definition | Scope | Source | Related |
+|---|---|---|---|---|
+| Release Repository | Hosted repository for immutable release artifacts | registry-domain | wiki Maven-Repository-Layout | REQ-MVN-001 |
+| Snapshot Repository | Repository for mutable `-SNAPSHOT` in-development versions | registry-domain | wiki Maven-SNAPSHOT | REQ-MVN-002 |
+| Timestamped Deployment | A SNAPSHOT deployment `<artifactId>-<version>-<timestamp>-<buildNumber>.<extension>` | registry-domain | wiki Maven-SNAPSHOT | REQ-MVN-002 |
+| SnapshotState | Per-GAV atomic state: BuildNumber, snapshotVersions, committed deployment history | registry-domain | wiki SnapshotState | REQ-MVN-002, ADR 006 |
+| BuildNumber | Monotonic per-GAV snapshot build number | registry-domain | wiki SnapshotVersion/SnapshotState | REQ-MVN-002 |
+| SnapshotVersion | Registry snapshot version value object (buildNumber + deploymentTimestamp) | registry-domain | wiki SnapshotVersion | REQ-MVN-002 |
+| Metadata-as-commit | V-level metadata PUT is a validated commit proposal; commit only after validation | registry-domain | wiki SnapshotState | REQ-MVN-002 |
+| A-level metadata | Per group/artifact metadata: `release` and `versions` | registry-domain | wiki MavenMetadataModel | REQ-MVN-001 |
+| V-level metadata | Per-version metadata: `versioning` with `snapshot` and `snapshotVersions` | registry-domain | wiki MavenMetadataModel | REQ-MVN-002 |
+| MavenMetadataModel | Typed value object for `maven-metadata.xml` (wire XML in adapters) | registry-domain | wiki MavenMetadataModel | REQ-MVN-001/002 |
+| maven-metadata.xml | XML metadata document; deterministic canonical output from stored state | adapter | wiki maven-metadata.xml | REQ-MVN-001/002 |
+| Maven Repository Layout | Canonical path convention (release and timestamped SNAPSHOT forms) | registry-domain | wiki Maven-Repository-Layout | REQ-MVN-001/002 |
+
+== 12.3 Proxy / group / OCI terms (deferred)
+
+| Term | Definition | Scope | Source | Related |
+|---|---|---|---|---|
+| Upstream | External repository a proxy fetches through | registry-domain | wiki Repository-Kind | REQ-MVN-003 (deferred) |
+| Cache | Proxy cache with revalidation and negative cache | registry-domain | wiki Repository-Kind | REQ-MVN-003 (deferred) |
+| Member Order | Group member ordering for routing | registry-domain | wiki Repository-Kind | REQ-MVN-004 (deferred) |
+| First Valid Member | Group routing preference | registry-domain | wiki Repository-Kind | REQ-MVN-004 (deferred) |
+| Read-only | A group may be read-only | registry-domain | wiki Repository-Kind | REQ-MVN-004 (deferred) |
+| Ping / Upload Session / Manifest / Tag / Blob Mount | OCI Distribution concepts | deferred | baseline ubiquitous language | REQ-OCI-001 (deferred) |
+
+== 12.4 Reactive / architecture terms
+
+| Term | Definition | Scope | Source | Related |
+|---|---|---|---|---|
+| Mono / Flux | Reactive Streams publishers with natural cardinality (0..1 / 0..N) | application | baseline constraints | REQ-ARCH-001 |
+| Runtime boundary | The only place `subscribe()` is allowed | bootstrap-application | baseline constraints | REQ-ARCH-001 |
+| Thin adapter | Adapter following extract -> delegate -> response; no domain rules | adapters | AGENTS.md | cross-cutting |
+
+== 12.5 Status notes
+
+Terms are **confirmed** from the domain-expert wiki, Gherkin, ADRs, and the baseline
+receipt. Terms marked `(deferred)` refer to requirements without feature files and are
+**planned** scope. New terms will be added as they emerge during implementation.

@@ -1,0 +1,88 @@
+@startuml
+title <size:24>C3 Components: registry-domain</size>\n<size:24>Shows the registry-domain components. SnapshotVersion exists; the remaining domain types are planned and are not code yet.</size>
+
+set separator none
+left to right direction
+skinparam ranksep 20
+skinparam nodesep 5
+hide stereotype
+
+<style>
+  root {
+    BackgroundColor: #ffffff;
+    FontColor: #444444;
+  }
+  // Element
+  .Element-RWxlbWVudA== {
+    BackgroundColor: #ffffff;
+    LineColor: #444444;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #444444;
+    FontSize: 24;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Planned
+  .Element-RWxlbWVudCxQbGFubmVk {
+    BackgroundColor: #fff2cc;
+    LineColor: #b38f00;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #5f4b00;
+    FontSize: 24;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Relationship
+  .Relationship-UmVsYXRpb25zaGlw {
+    LineThickness: 2;
+    LineStyle: 10-10;
+    LineColor: #444444;
+    FontColor: #444444;
+    FontSize: 24;
+    MaximumWidth: 200;
+  }
+  // Magrathea Registry
+  .Boundary-TWFncmF0aGVhIFJlZ2lzdHJ5 {
+    BackgroundColor: #ffffff;
+    LineColor: #0b4884;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 24;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+  }
+  // registry-domain
+  .Boundary-cmVnaXN0cnktZG9tYWlu {
+    BackgroundColor: #ffffff;
+    LineColor: #2e6295;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 24;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+  }
+</style>
+
+rectangle "Magrathea Registry\n<size:16>[Software System]</size>" <<Boundary-TWFncmF0aGVhIFJlZ2lzdHJ5>> {
+  rectangle "registry-domain\n<size:16>[Container: Java 21; Maven module]</size>" <<Boundary-cmVnaXN0cnktZG9tYWlu>> {
+    rectangle "==NativePath\n<size:16>[Component: Java 21]</size>\n\nCanonical repository path for an artifact." <<Element-RWxlbWVudCxQbGFubmVk>> as MagratheaRegistry.registrydomain.NativePath
+    rectangle "==RepositoryRef\n<size:16>[Component: Java 21]</size>\n\nReference binding a Native Path to a Blob Digest." <<Element-RWxlbWVudCxQbGFubmVk>> as MagratheaRegistry.registrydomain.RepositoryRef
+    rectangle "==MavenMetadataModel\n<size:16>[Component: Java 21]</size>\n\nDeterministic metadata model for A-level and V-level metadata." <<Element-RWxlbWVudCxQbGFubmVk>> as MagratheaRegistry.registrydomain.MavenMetadataModel
+    rectangle "==Profile\n<size:16>[Component: Java 21]</size>\n\nAbstract behavior bundle or concrete repository instance carried by signed YAML profiles." <<Element-RWxlbWVudCxQbGFubmVk>> as MagratheaRegistry.registrydomain.Profile
+    rectangle "==SnapshotVersion\n<size:16>[Component: Java 21 record]</size>\n\nRecord value object with deterministic ordering by buildNumber then deploymentTimestamp and a successor build number." <<Element-RWxlbWVudA==>> as MagratheaRegistry.registrydomain.SnapshotVersion
+    rectangle "==SnapshotState\n<size:16>[Component: Java 21]</size>\n\nPer-GAV state driving SNAPSHOT build numbering and V-level metadata-as-commit." <<Element-RWxlbWVudCxQbGFubmVk>> as MagratheaRegistry.registrydomain.SnapshotState
+  }
+
+}
+
+MagratheaRegistry.registrydomain.SnapshotState --> MagratheaRegistry.registrydomain.SnapshotVersion <<Relationship-UmVsYXRpb25zaGlw>> : "drives deterministic ordering and successor build number\n<size:16>[in-process]</size>"
+MagratheaRegistry.registrydomain.RepositoryRef --> MagratheaRegistry.registrydomain.NativePath <<Relationship-UmVsYXRpb25zaGlw>> : "binds a Native Path to a Blob Digest\n<size:16>[in-process]</size>"
+MagratheaRegistry.registrydomain.Profile --> MagratheaRegistry.registrydomain.RepositoryRef <<Relationship-UmVsYXRpb25zaGlw>> : "instantiates a repository instance\n<size:16>[in-process]</size>"
+
+@enduml

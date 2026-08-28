@@ -1,0 +1,72 @@
+= Chapter 5 — Building Block View
+
+*Status: INTEGRATED from `c4model` C2/C3 (planned architecture, pre-implementation). Owner: arc42 (with c5model/c4model).*
+
+This chapter integrates the C2 Container and C3 Component diagrams delegated to
+`c4model`. Source of truth: `docs/architecture/c4/workspace.dsl`.
+
+== 5.1 C2 — Container view (bounded contexts)
+
+The architecture treats six bounded contexts as separable units even though they
+currently co-deploy in one bootstrap artifact. Co-deployment is documented in the
+Deployment View (Chapter 7), not by collapsing C2.
+
+image::../architecture/c4/C2-container.puml[C2 Containers,align=center]
+
+| Container | Responsibility | Technology |
+|---|---|---|
+| registry-domain | Pure Java domain: value objects, entities, aggregates, domain services, invariants. No Spring/Reactor/infrastructure | Java 21, Maven module |
+| registry-repository-application | Repository/application ports: architectural boundaries | Java 21, Maven module |
+| registry-application | Use-case orchestration, non-blocking | Java 21, Spring WebFlux |
+| registry-infrastructure | Outbound adapters: CAS store, reference store, upload sessions, external I/O | Java 21, Spring WebFlux |
+| registry-api-adapter | Inbound adapter: routes/handlers/controllers, extract -> delegate -> response | Java 21, Spring WebFlux |
+| bootstrap-application | Executable bootstrap; wires bounded contexts; subscribes at runtime boundary | Java 21, Spring Boot, executable JAR |
+
+Data containers (database-free MVP stores):
+
+| Store | Responsibility | Technology |
+|---|---|---|
+| CAS Blob Store | Immutable SHA-256 content-addressed store; dedup; never overwrite; layout `blobs/sha256/<hex-prefix>/<full-hex>` | Filesystem, SHA-256 |
+| Durable Reference Store | Small durable current-state store: Native Path -> Digest; single-writer conditional updates | Filesystem |
+| Transient Upload Sessions | In-memory staging for uploads not yet durably committed | In-memory |
+
+== 5.2 C3 — Component view (registry-domain)
+
+C3 components are shown only where design/code exists. Currently only `SnapshotVersion`
+is implemented (javaspec slice, commit aeccf6682ce51c3288274a43a1ae17bfea286c84); the
+remaining domain types are **planned** and are not code yet.
+
+image::../architecture/c4/C3-component.puml[C3 Components registry-domain,align=center]
+
+*Implemented:*
+
+* **SnapshotVersion** — record value object with deterministic ordering by
+  `buildNumber` then `deploymentTimestamp`, and a successor build number.
+
+*Planned (not code yet):*
+
+* **SnapshotState** — per-GAV state driving SNAPSHOT build numbering and V-level
+  metadata-as-commit (ADR 006, open decision).
+* **NativePath** — canonical repository path for an artifact.
+* **RepositoryRef** — reference binding a Native Path to a Blob Digest.
+* **MavenMetadataModel** — deterministic A-level and V-level metadata model.
+* **Profile** — abstract behavior bundle or concrete repository instance.
+
+== 5.3 Relationships (most specific level)
+
+Relationships are defined at the most specific available level. Currently C2 container
+relationships are used; C3 relationships are added only for components that exist (only
+SnapshotVersion today). The Structurizr relationship strategy upgrades relationships to
+C3 as components are implemented.
+
+Key container-level flows: `registry-api-adapter` -> `registry-application` ->
+`registry-repository-application` -> `registry-domain`; `registry-application` ->
+`registry-infrastructure`; `registry-infrastructure` -> CAS Blob Store / Durable Reference
+Store / Transient Upload Sessions.
+
+== 5.4 Status notes
+
+C2 containers are **planned** (architecture intent). C3 components are **planned** except
+`SnapshotVersion`, which is **implementation-informed** (javaspec slice exists; sealed raw
+trajectory captured and dataset episode `0004` recorded as `CURATED_SFT`). C4 code
+diagrams are omitted; code is the diagram unless extra detail adds value.

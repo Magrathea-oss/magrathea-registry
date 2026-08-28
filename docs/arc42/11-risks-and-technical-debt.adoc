@@ -1,0 +1,30 @@
+= Chapter 11 — Risks and Technical Debt
+
+*Status: PLANNED (tracked risks; high-impact items need human review). Owner: arc42 + planner + human review.*
+
+This chapter tracks known risks, technical debt, assumptions, and open issues. It does
+not hide uncertainty.
+
+== 11.1 Risk / debt register
+
+| # | Risk / debt item | Impact | Mitigation / next action | Owner / review point | Status |
+|---|---|---|---|---|---|
+| R1 | SnapshotState aggregate shape undecided | Modeling ambiguity may force rework in `registry-domain` | Resolve ADR 006 (`HUMAN_DECISION_REQUIRED`) before javaspec modeling of SnapshotState | User / arc42 | Open, needs human review |
+| R2 | All production scenarios tagged `@not-implemented` | No semantic validation evidence yet; anti-fake completion risk | Implement behavior slices, then update appendix statuses to `implementation-informed` | arc42 / spec-driven / story-driven | Open |
+| R3 | Proxy/group/OCI behavior deferred | MVP cannot serve proxy/group/OCI use cases | Tracked as deferred requirements (`REQ-MVN-003`, `REQ-MVN-004`, `REQ-OCI-001`); no feature files yet | arc42 / planner | Deferred |
+| R4 | Database-free single-writer | No multi-writer/HA; single point of failure for conditional updates | Accepted for v0.1; documented in ADR 005; revisit for HA | User / arc42 | Accepted |
+| R5 | SnapshotVersion slice trajectory incomplete | Dataset training target unavailable (TRAINING_CAPTURE_UNAVAILABLE) | RESOLVED: sealed trajectory re-captured in isolated worktree `registry-slice-002`; episode `0004` recorded `CURATED_SFT`; dataset committed `926d9d2`. Decision note `docs/decision-TRAINING-CAPTURE-UNAVAILABLE-20260819.md` retained as closed/resolved record | bdd-java-planner | Resolved |
+| R6 | Wire-format / serialization in adapters | Risk of hand-written structured-string concatenation in domains | Serialization gate: wire formats use specialized ports and maintained libraries | arc42 / story-driven | Monitored |
+
+== 11.2 Assumptions and open questions
+
+* Deployment is single-node database-free for v0.1 (not final).
+* Authentication/authorization and TLS are deferred; profiles are signed YAML but signing
+  enforcement is out of MVP scope.
+* GC and retention policies are deferred.
+
+== 11.3 Contradictions requiring human review
+
+* ADR 006 (SnapshotState aggregate shape) is an open decision that must be confirmed by
+  the user. High-impact contradictions in implementation evidence will be routed to human
+  review before being recorded as resolved.

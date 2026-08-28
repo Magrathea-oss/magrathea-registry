@@ -1,0 +1,62 @@
+= Chapter 2 — Architecture Constraints
+
+*Status: CONFIRMED (from baseline `MAGRT-REG-BASELINE-V0.1-20260819`). Owner: arc42.*
+
+This chapter summarizes the active constraints that limit design and implementation
+freedom. Constraints are grouped into technical, organizational, and convention groups.
+Each constraint is an active architectural boundary; several are also explained by ADRs
+(see Chapter 9).
+
+== 2.1 Technical constraints
+
+* **T1 — Spring Reactive + Java 21, honest non-blocking.** The flow must be non-blocking
+  end-to-end, not "fake reactive". Production application chains must not call `block`,
+  `blockLast`, `subscribe`, `Future.get`, or collect an unbounded stream. `subscribe()`
+  is reserved to the runtime boundary. Preserve natural cardinality: `Mono<T>` for 0..1,
+  `Flux<T>` for 0..N. (see ADR 005, REQ-ARCH-001)
+* **T2 — No authentication/authorization in v0.1.** `AUTH-*` requirements are excluded
+  from the first implementation.
+* **T3 — No string/JSON generator/parsing in the domains.** Domains operate on typed
+  value objects (`SnapshotVersion`, `MavenMetadataModel`, `NativePath`, `RepositoryRef`).
+  Wire-format parsing/serialization lives in adapters behind application ports; no
+  hand-written structured-string concatenation. Digest derivation delegates hashing to
+  an application port.
+* **T4 — Database-free MVP.** No SQL database. Persistence is replaced by explicit
+  stores: immutable SHA-256 blob store, small durable reference store, transient upload
+  sessions. (see ADR 005)
+* **T5 — Content-addressed immutability.** Blobs are immutable and addressed by a
+  Registry-computed digest; a client-supplied digest is never trusted. (see ADR 002)
+* **T6 — Single-writer with conditional update.** References and SnapshotState use
+  conditional updates: stale revision -> `409 Conflict`; identical duplicate -> idempotent.
+  (see ADRs 003, 004)
+
+== 2.2 Organizational and political constraints
+
+* **O1 — Package-manager-agnostic kernel.** The code never names a package manager
+  (Maven, Docker, Git LFS). Protocol behavior is carried by signed YAML profiles.
+  (see ADR 001)
+* **O2 — Profile model.** Abstract = behavior bundle (validated, never mounted);
+  concrete = repository instance. Concrete profiles cannot add or replace protocol rules
+  in the MVP.
+
+== 2.3 Conventions
+
+* **C1 — BDD classification.** Behavior tests are classified before implementation:
+  Story BDD (Cucumber) for living documentation; Spec BDD (javaspec) for focused pure
+  domain. Direct hand-written JUnit behavior tests are forbidden.
+* **C2 — Layer ownership.** `*-domain` is pure domain (javaspec); application/repository
+  ports and infrastructure adapters are story-driven; Maven/Docker scaffolding is owned
+  by the scaffolder.
+* **C3 — Java 21 domain modeling.** Use records, sealed hierarchies, pattern matching,
+  switch expressions, and immutable collections when they naturally express approved
+  domain semantics.
+* **C4 — Thin adapters.** Adapters follow `extract -> delegate -> response`; they must
+  not contain domain rules, orchestration, persistence, or checksum/ETag computation.
+* **C5 — Documentation language.** All generated project artifacts, documentation, ADRs,
+  C4 descriptions, and reports are written in English.
+
+== 2.4 Status notes
+
+Constraints T1–T6 and O1–O2 are **confirmed** from the bounded baseline receipt. They are
+active constraints, not merely ADR prose. If a constraint changes, it must be recorded as
+an approved baseline change before chapter 2 is updated.

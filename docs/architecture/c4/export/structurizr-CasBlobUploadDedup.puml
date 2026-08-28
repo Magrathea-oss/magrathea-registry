@@ -1,0 +1,87 @@
+@startuml
+title <size:24>Runtime: CAS Blob Upload and Dedup</size>\n<size:24>Content is uploaded, digest-computed, and deduplicated into the immutable blob store.</size>
+
+set separator none
+left to right direction
+skinparam ranksep 20
+skinparam nodesep 5
+hide stereotype
+
+<style>
+  root {
+    BackgroundColor: #ffffff;
+    FontColor: #444444;
+  }
+  // Element,Container
+  .Element-RWxlbWVudCxDb250YWluZXI= {
+    BackgroundColor: #438dd5;
+    LineColor: #2e6295;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 24;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Container,Database
+  .Element-RWxlbWVudCxDb250YWluZXIsRGF0YWJhc2U= {
+    BackgroundColor: #2f6f9f;
+    LineColor: #204d6f;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 24;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Person
+  .Element-RWxlbWVudCxQZXJzb24= {
+    BackgroundColor: #08427b;
+    LineColor: #052e56;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 24;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Relationship
+  .Relationship-UmVsYXRpb25zaGlw {
+    LineThickness: 2;
+    LineStyle: 10-10;
+    LineColor: #444444;
+    FontColor: #444444;
+    FontSize: 24;
+    MaximumWidth: 200;
+  }
+  // Magrathea Registry
+  .Boundary-TWFncmF0aGVhIFJlZ2lzdHJ5 {
+    BackgroundColor: #ffffff;
+    LineColor: #0b4884;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 24;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+  }
+</style>
+
+rectangle "Magrathea Registry\n<size:16>[Software System]</size>" <<Boundary-TWFncmF0aGVhIFJlZ2lzdHJ5>> {
+  rectangle "==registry-application\n<size:16>[Container: Java 21; Spring WebFlux; Maven module]</size>\n\nUse-case orchestration that sequences blob publication and reference publication without blocking." <<Element-RWxlbWVudCxDb250YWluZXI=>> as MagratheaRegistry.registryapplication
+  rectangle "==registry-infrastructure\n<size:16>[Container: Java 21; Spring WebFlux; Maven module]</size>\n\nOutbound adapters: CAS blob store, durable reference store, transient upload sessions, and external repository I/O, bridging asynchronous I/O without blocking." <<Element-RWxlbWVudCxDb250YWluZXI=>> as MagratheaRegistry.registryinfrastructure
+  rectangle "==registry-api-adapter\n<size:16>[Container: Java 21; Spring WebFlux; Maven module]</size>\n\nInbound adapter: routes, handlers, and controllers following extract -> delegate -> response. Owns no domain rules or orchestration." <<Element-RWxlbWVudCxDb250YWluZXI=>> as MagratheaRegistry.registryapiadapter
+  database "==CAS Blob Store\n<size:16>[Container: Filesystem; SHA-256]</size>\n\nImmutable SHA-256 content-addressed store; identical content stored once and never overwritten. On-disk layout blobs/sha256/<hex-prefix>/<full-hex>." <<Element-RWxlbWVudCxDb250YWluZXIsRGF0YWJhc2U=>> as MagratheaRegistry.CASBlobStore
+}
+
+person "==Package Publisher\n<size:16>[Person]</size>\n\nDeveloper or tool that uploads content and publishes References into the Registry." <<Element-RWxlbWVudCxQZXJzb24=>> as PackagePublisher
+
+PackagePublisher --> MagratheaRegistry.registryapiadapter <<Relationship-UmVsYXRpb25zaGlw>> : "1: 1. Uploads content\n<size:16>[HTTPS]</size>"
+MagratheaRegistry.registryapiadapter --> MagratheaRegistry.registryapplication <<Relationship-UmVsYXRpb25zaGlw>> : "2: 2. Delegates upload\n<size:16>[in-process]</size>"
+MagratheaRegistry.registryapplication --> MagratheaRegistry.registryinfrastructure <<Relationship-UmVsYXRpb25zaGlw>> : "3: 3. Drives digest computation\n<size:16>[in-process]</size>"
+MagratheaRegistry.registryinfrastructure --> MagratheaRegistry.CASBlobStore <<Relationship-UmVsYXRpb25zaGlw>> : "4: 4. Computes digest, deduplicates identical content\n<size:16>[filesystem]</size>"
+
+@enduml

@@ -1,0 +1,61 @@
+= Chapter 1 — Introduction and Goals
+
+*Status: DRAFT — requires explicit user confirmation before finalization.*
+*Owner: arc42 (with user). Baseline: `MAGRT-REG-BASELINE-V0.1-20260819`.*
+*Repository: magrathea-registry (branch master, HEAD 0d3e8df).*
+
+NOTE: Per the arc42 chapter-1 rule, this chapter is written EARLY and populated from the
+user's explicitly stated project description and business goals. It is NEVER generated
+from Gherkin alone. This draft is presented for explicit user confirmation before it is
+finalized. If any goal or expectation is inaccurate, correct it during confirmation.
+
+== 1.1 Goals
+
+=== Business goals
+
+The `magrathea-registry` project builds a **package-manager-agnostic registry**:
+
+* The code never names any package manager (Maven, Docker, Git LFS). Protocol behavior
+  is carried by **signed YAML profiles**, structurally similar to `ds4-launcher`.
+* Bundled **abstract profiles** define behavior (`maven-hosted`, `maven-proxy`,
+  `maven-group`, `docker-hosted`, `docker-proxy`, `docker-group`); user-defined
+  **concrete profiles** are actual repository instances.
+* For the first MVP, **remove the database if possible** (database-free persistence).
+
+=== MVP scope
+
+* Hosted Maven release behavior and scheduled Maven SNAPSHOT behavior.
+* Deferred (out of v0.1): proxy/group repositories and OCI Distribution hosted behavior.
+
+=== Quality goals
+
+* **Honest non-blocking** end-to-end on Spring Reactive + Java 21: production chains
+  never call `block`, `blockLast`, `subscribe`, `Future.get`, or collect an unbounded
+  stream; `subscribe()` only at the runtime boundary.
+* **Immutability and integrity**: content-addressed blobs are immutable and addressed by
+  a Registry-computed digest; references are deterministic and atomically published.
+* **Single-writer safety**: conditional updates reject stale revisions with `409 Conflict`
+  and treat identical re-publication as idempotent.
+
+== 1.2 Stakeholders and expectations
+
+| Stakeholder | Expectations |
+|---|---|
+| Package publisher | Upload content and publish references; immutable storage, deterministic metadata |
+| Maven client | Read artifacts by Native Path; resolve to stored content; checksum sidecars and metadata |
+| Registry operator | Register signed YAML profiles, mount repositories under globally unique names |
+| Architect | Non-blocking reactive flow; domain purity; serialization in adapters; database-free MVP |
+
+== 1.3 Context of the architecture documentation
+
+The ARC42 documentation is the central integrated architecture narrative for
+`magrathea-registry`. It integrates domain research from the bdd-java-domain-expert wiki,
+C4 diagrams (delegated to `c4model`), and Architecture Decision Records (delegated to
+`adr-writer`). Chapters marked `draft`, `planned`, or `needs-review` are not yet
+confirmed or implemented.
+
+== 1.4 Confirmation required
+
+This chapter is a **draft** and must be confirmed by the user before finalization.
+Please confirm or correct: the business goals, MVP scope, quality goals, and stakeholder
+expectations above.

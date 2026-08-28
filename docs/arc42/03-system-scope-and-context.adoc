@@ -1,0 +1,56 @@
+= Chapter 3 — System Scope and Context
+
+*Status: INTEGRATED from `c4model` C1 (planned architecture, pre-implementation). Owner: arc42 (with c4model).*
+
+This chapter describes the business and technical context of the Magrathea Registry as a
+black box. It integrates the C1 System Context diagram delegated to `c4model`. Internal
+containers/components are intentionally NOT shown in C1.
+
+== 3.1 System boundary
+
+The Magrathea Registry is a package-manager-agnostic registry driven by signed YAML
+profiles. It ingests immutable content-addressed blobs, binds logical Native Paths to
+Blob Digests, and serves artifacts by Native Path according to the selected repository
+kind. The system boundary includes the registry kernel and its database-free persistence
+stores; it excludes authentication/authorization (deferred) and proxy/group/OCI behavior
+(deferred).
+
+== 3.2 Business context (actors)
+
+| Actor | Role | Interactions |
+|---|---|---|
+| Maven Client | Build tool that reads artifacts | Resolves Native Paths to stored content; reads artifacts, checksum sidecars, metadata |
+| Package Publisher | Developer or tool that uploads content | Uploads content, opens sessions, publishes References |
+| Registry Operator | Administrator | Registers signed YAML profiles, mounts repositories under globally unique names |
+
+== 3.3 Technical context (external systems)
+
+| External system | Protocol / interface | Direction |
+|---|---|---|
+| Upstream Maven Repository | External repository a proxy fetches through | Outbound, deferred in MVP |
+| Client-Supplied Content | Content provided by publishers ingested as immutable blobs | Inbound |
+
+== 3.4 System Context diagram (C1)
+
+Delegated to `c4model`; source of truth: `docs/architecture/c4/workspace.dsl`.
+Rendered diagram: `docs/architecture/c4/C1-system-context.puml`.
+
+image::../architecture/c4/C1-system-context.puml[C1 System Context,align=center]
+
+C1 shows the Magrathea Registry as a black box in its environment: the three actors
+(Maven Client, Package Publisher, Registry Operator) and the two external systems
+(Upstream Maven Repository, Client-Supplied Content). No internal containers are shown.
+
+== 3.5 System boundary (inside/outside)
+
+*Inside the boundary:* profile compilation, repository mounting, CAS blob storage,
+deterministic reference keys, atomic publication, Maven hosted + SNAPSHOT behavior,
+reactive architecture guard.
+
+*Intentionally outside the boundary (deferred/excluded):* authentication/authorization
+and TLS, multi-writer/high-availability, Docker proxy/group, non-Maven/non-OCI formats,
+GC and retention policies, proxy/group and OCI hosted behavior in v0.1.
+
+NOTE: The detailed executable use-case catalogue, use-case diagram, and use-case-to-Gherkin
+mapping are NOT duplicated here. They live in the requirements appendix
+(`appendix-requirements.adoc`).
