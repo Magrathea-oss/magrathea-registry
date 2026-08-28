@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# JavaSpec develop-artifact launcher for the magrathea registry project.
+#
+# Runs an immutable, commit-qualified JavaSpec CLI artifact inside the project
+# build container. JAVASPEC_JAR may select an artifact explicitly; otherwise
+# the artifact is selected from the current JavaSpec develop commit.
+#
+# Usage (from the module you want to operate on):
+#   cd registry-domain
+#   ../bin/javaspec --launcher-fingerprint
+#   ../bin/javaspec run --generate --compile
+set -euo pipefail
+
+readonly image="localhost/magrathea-build:fedora42"
+readonly javaspec_repo="${JAVASPEC_REPO:-/home/paperboy/workspace/projects/developer-tools/javaspec}"
+
+if [ -n "${JAVASPEC_JAR:-}" ]; then
+  jar="${JAVASPEC_JAR}"
+else
+  if ! git -C "${javaspec_repo}" rev-parse --git-dir >/dev/null 2>&1; then
+    printf 'javaspec: JavaSpec repository not found at %s\n' "${javaspec_repo}" >&2
+    printf 'Set JAVASPEC_REPO to the JavaSpec repository root or JAVASPEC_JAR explicitly.\n' >&2
+    exit 1
+  fi
+
+  if ! develop_commit="$(git -C "${javaspec_repo}" rev-parse --verify --short=7 develop 2>/dev/null)"; then
+    printf 'javaspec: cannot resolve the develop commit in %s\n' "${javaspec_repo}" >&2
+    exit 1
+  fi
+
+  version="1.0.0-RC4-dev-${develop_commit}"
+  artifact_dir="${HOME}/.m2/repository/io/github/jvmspec/javaspec/${version}"
+  expected_jar="${artifact_dir}/javaspec-${version}.jar"
+
+  if [ -f "${expected_jar}" ]; then
+    jar="${expected_jar}"
+  else
+    shopt -s nullglob
+    candidates=("${artifact_dir}"/javaspec-*.jar)
+    shopt -u nullglob
+    if [ "${#candidates[@]}" -eq 1 ]; then
+      jar="${candidates[0]}"
+    else
+      printf 'javaspec: commit-qualified develop artifact %s is not installed.\n' "${version}" >&2
+      printf 'Expected exactly one CLI JAR matching %s/javaspec-*.jar; found %d.\n' \
+        "${artifact_dir}" "${#candidates[@]}" >&2
+      printf 'Install the JavaSpec develop artifact or set JAVASPEC_JAR explicitly; refusing to fall back to RC4.\n' >&2
+      exit 1
+    fi
+  fi
+fi
+
+if [ ! -f "${jar}" ]; then
+  printf 'javaspec: selected JAR does not exist: %s\n' "${jar}" >&2
+  exit 1
+fi
+
+jar="$(realpath "${jar}")"
+version="$(basename "$(dirname "${jar}")")"
+artifact="$(basename "${jar}")"
+
+case "${version}" in
+  1.0.0-RC4-dev-*) ;;
+  *)
+    printf 'javaspec: selected JAR is not in a commit-qualified JavaSpec version directory: %s\n' "${jar}" >&2
+    exit 1
+    ;;
+esac
+
+if [ "${1:-}" = "--launcher-version" ]; then
+  printf '%s\n' "${version}"
+  exit 0
+fi
+
+if [ "${1:-}" = "--launcher-fingerprint" ]; then
+  if command -v sha256sum >/dev/null 2>&1; then
+    jar_sha256="$(sha256sum "${jar}" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    jar_sha256="$(shasum -a 256 "${jar}" | awk '{print $1}')"
+  else
+    printf 'javaspec: SHA-256 utility not found (requires sha256sum or shasum).\n' >&2
+    exit 1
+  fi
+  printf 'javaspec.launcher.version=%s\n' "${version}"
+  printf 'javaspec.launcher.jar=%s\n' "${jar}"
+  printf 'javaspec.launcher.sha256=%s\n' "${jar_sha256}"
+  exit 0
+fi
+
+exec podman run --rm \
+  -v "$(pwd)":/work \
+  -v "${HOME}/.m2/repository":/root/.m2/repository \
+  -v "${jar}":"/opt/javaspec/${artifact}":ro \
+  -w /work \
+  "${image}" \
+  java -jar "/opt/javaspec/${artifact}" "$@"
