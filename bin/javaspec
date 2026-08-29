@@ -12,23 +12,12 @@
 set -euo pipefail
 
 readonly image="localhost/magrathea-build:fedora42"
-readonly javaspec_repo="${JAVASPEC_REPO:-/home/paperboy/workspace/projects/developer-tools/javaspec}"
+readonly javaspec_version="${JAVASPEC_VERSION:-1.0.0-RC6}"
 
 if [ -n "${JAVASPEC_JAR:-}" ]; then
   jar="${JAVASPEC_JAR}"
 else
-  if ! git -C "${javaspec_repo}" rev-parse --git-dir >/dev/null 2>&1; then
-    printf 'javaspec: JavaSpec repository not found at %s\n' "${javaspec_repo}" >&2
-    printf 'Set JAVASPEC_REPO to the JavaSpec repository root or JAVASPEC_JAR explicitly.\n' >&2
-    exit 1
-  fi
-
-  if ! develop_commit="$(git -C "${javaspec_repo}" rev-parse --verify --short=7 develop 2>/dev/null)"; then
-    printf 'javaspec: cannot resolve the develop commit in %s\n' "${javaspec_repo}" >&2
-    exit 1
-  fi
-
-  version="1.0.0-RC4-dev-${develop_commit}"
+  version="${javaspec_version}"
   artifact_dir="${HOME}/.m2/repository/io/github/jvmspec/javaspec/${version}"
   expected_jar="${artifact_dir}/javaspec-${version}.jar"
 
@@ -41,10 +30,10 @@ else
     if [ "${#candidates[@]}" -eq 1 ]; then
       jar="${candidates[0]}"
     else
-      printf 'javaspec: commit-qualified develop artifact %s is not installed.\n' "${version}" >&2
+      printf 'javaspec: immutable Maven Central artifact %s is not installed.\n' "${version}" >&2
       printf 'Expected exactly one CLI JAR matching %s/javaspec-*.jar; found %d.\n' \
         "${artifact_dir}" "${#candidates[@]}" >&2
-      printf 'Install the JavaSpec develop artifact or set JAVASPEC_JAR explicitly; refusing to fall back to RC4.\n' >&2
+      printf 'Install the JavaSpec %s artifact or set JAVASPEC_JAR explicitly; refusing to substitute another RC.\n' "${version}" >&2
       exit 1
     fi
   fi
@@ -60,9 +49,9 @@ version="$(basename "$(dirname "${jar}")")"
 artifact="$(basename "${jar}")"
 
 case "${version}" in
-  1.0.0-RC4-dev-*) ;;
+  1.0.0-RC6) ;;
   *)
-    printf 'javaspec: selected JAR is not in a commit-qualified JavaSpec version directory: %s\n' "${jar}" >&2
+    printf 'javaspec: selected JAR is not the immutable 1.0.0-RC6 version: %s\n' "${jar}" >&2
     exit 1
     ;;
 esac
