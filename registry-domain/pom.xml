@@ -34,6 +34,15 @@
       <plugin>
         <groupId>io.github.jvmspec</groupId>
         <artifactId>javaspec-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>generate-spec-support</id>
+            <phase>generate-test-sources</phase>
+            <goals>
+              <goal>generate</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
