@@ -6,10 +6,11 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * Composition root of Magrathea Registry.
  *
- * <p>Scaffolding placeholder: a runnable Spring Boot WebFlux 3.x application
- * with an empty context. Real beans (infrastructure implementations, API
- * adapter handlers, YAML profile wiring) are added in later slices. This
- * class contains no domain or application logic.</p>
+ * <p>Runnable Spring Boot WebFlux 3.x application. The default component scan
+ * discovers {@link RegistryCompositionRoot} in this package, which wires the
+ * SnakeYaml infrastructure parser, the profile-compilation use case, and the
+ * inbound HTTP adapter ({@code POST /profiles/compile}). This class contains no
+ * domain or application logic.</p>
  */
 @SpringBootApplication
 public class MagratheaRegistryApplication {
