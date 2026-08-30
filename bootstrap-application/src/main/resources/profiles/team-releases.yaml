@@ -1,0 +1,6 @@
+id: team-releases
+kind: concrete
+repository-kind: hosted
+native-path: team-releases
+inherits:
+  - maven-hosted

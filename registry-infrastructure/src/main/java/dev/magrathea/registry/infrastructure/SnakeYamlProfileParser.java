@@ -1,0 +1,109 @@
+package dev.magrathea.registry.infrastructure;
+
+import dev.magrathea.registry.domain.NativePath;
+import dev.magrathea.registry.domain.Profile;
+import dev.magrathea.registry.domain.ProfileKind;
+import dev.magrathea.registry.domain.RepositoryKind;
+import dev.magrathea.registry.repositoryapplication.ProfileDocument;
+import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
+import org.yaml.snakeyaml.Yaml;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Infrastructure adapter that parses signed profile YAML into the typed
+ * registry-domain {@code Profile} model.
+ *
+ * <p>Thin adapter following {@code extract -> delegate -> response}: the YAML wire
+ * parsing is delegated to the maintained SnakeYaml library, and the adapter only maps
+ * the parsed generic structure onto the typed registry-domain model. No hand-written
+ * YAML parsing occurs in the domain.</p>
+ */
+public final class SnakeYamlProfileParser implements ProfileYamlParser {
+
+    private final Yaml yaml = new Yaml();
+
+    @Override
+    public Mono<ProfileDocument> parse(String yamlText) {
+        // SnakeYaml exposes a blocking API; isolate the call on a dedicated scheduler.
+        return Mono.fromCallable(() -> parseBlocking(yamlText))
+            .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private ProfileDocument parseBlocking(String yamlText) {
+        Object loaded = yaml.load(yamlText);
+        if (!(loaded instanceof Map<?, ?> fields)) {
+            throw new IllegalArgumentException("profile YAML must be a mapping");
+        }
+        String id = requiredString(fields, "id");
+        ProfileKind kind = parseKind(requiredString(fields, "kind"));
+        RepositoryKind repositoryKind = parseRepositoryKind(requiredString(fields, "repository-kind"));
+        String nativePath = optionalString(fields, "native-path");
+        List<String> inherits = parseInherits(fields.get("inherits"));
+
+        NativePath path = nativePath == null ? null : new NativePath(splitPath(nativePath));
+        Profile profile = new Profile(id, kind, repositoryKind, path);
+        return new ProfileDocument(profile, inherits);
+    }
+
+    private String requiredString(Map<?, ?> fields, String key) {
+        Object value = fields.get(key);
+        if (!(value instanceof String s) || s.isBlank()) {
+            throw new IllegalArgumentException("profile YAML field '" + key + "' must be a non-blank string");
+        }
+        return s;
+    }
+
+    private String optionalString(Map<?, ?> fields, String key) {
+        Object value = fields.get(key);
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String s) || s.isBlank()) {
+            throw new IllegalArgumentException("profile YAML field '" + key + "' must be a string");
+        }
+        return s;
+    }
+
+    private ProfileKind parseKind(String kind) {
+        return switch (kind) {
+            case "abstract" -> new ProfileKind.Abstract();
+            case "concrete" -> new ProfileKind.Concrete();
+            default -> throw new IllegalArgumentException("unknown profile kind '" + kind + "'");
+        };
+    }
+
+    private RepositoryKind parseRepositoryKind(String kind) {
+        return switch (kind) {
+            case "hosted" -> new RepositoryKind.Hosted();
+            case "proxy" -> new RepositoryKind.Proxy();
+            case "group" -> new RepositoryKind.Group();
+            default -> throw new IllegalArgumentException("unknown repository kind '" + kind + "'");
+        };
+    }
+
+    private List<String> parseInherits(Object value) {
+        if (value == null) {
+            return List.of();
+        }
+        if (!(value instanceof List<?> list)) {
+            throw new IllegalArgumentException("profile YAML field 'inherits' must be a list");
+        }
+        List<String> inherits = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof String s) || s.isBlank()) {
+                throw new IllegalArgumentException("profile YAML 'inherits' entries must be non-blank strings");
+            }
+            inherits.add(s);
+        }
+        return List.copyOf(inherits);
+    }
+
+    private List<String> splitPath(String nativePath) {
+        return List.of(nativePath.split("/"));
+    }
+}

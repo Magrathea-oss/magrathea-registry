@@ -1,0 +1,5 @@
+id: docker-hosted
+kind: abstract
+repository-kind: hosted
+inherits:
+  - docker-group

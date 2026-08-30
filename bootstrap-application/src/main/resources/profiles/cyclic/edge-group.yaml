@@ -1,0 +1,6 @@
+id: edge-group
+kind: concrete
+repository-kind: group
+native-path: edge-group
+inherits:
+  - docker-hosted

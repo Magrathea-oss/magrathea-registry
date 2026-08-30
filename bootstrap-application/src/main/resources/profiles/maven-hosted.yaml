@@ -1,0 +1,3 @@
+id: maven-hosted
+kind: abstract
+repository-kind: hosted

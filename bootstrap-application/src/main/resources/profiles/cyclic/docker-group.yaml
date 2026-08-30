@@ -1,0 +1,5 @@
+id: docker-group
+kind: abstract
+repository-kind: group
+inherits:
+  - edge-group
