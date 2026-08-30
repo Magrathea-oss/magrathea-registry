@@ -2,6 +2,9 @@
 target/
 **/target/
 
+# Runtime registry data (filesystem immutable Blob store)
+registry-data/
+
 # Logs and temp files
 *.log
 *.tmp
