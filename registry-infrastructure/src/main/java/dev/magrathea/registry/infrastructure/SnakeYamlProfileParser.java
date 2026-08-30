@@ -25,8 +25,6 @@ import java.util.Map;
  */
 public final class SnakeYamlProfileParser implements ProfileYamlParser {
 
-    private final Yaml yaml = new Yaml();
-
     @Override
     public Mono<ProfileDocument> parse(String yamlText) {
         // SnakeYaml exposes a blocking API; isolate the call on a dedicated scheduler.
@@ -35,6 +33,9 @@ public final class SnakeYamlProfileParser implements ProfileYamlParser {
     }
 
     private ProfileDocument parseBlocking(String yamlText) {
+        // SnakeYaml Yaml is not thread-safe for concurrent load; use a fresh
+        // instance per call so concurrent parses never share scanner state.
+        Yaml yaml = new Yaml();
         Object loaded = yaml.load(yamlText);
         if (!(loaded instanceof Map<?, ?> fields)) {
             throw new IllegalArgumentException("profile YAML must be a mapping");
