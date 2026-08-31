@@ -42,3 +42,18 @@ Feature: Hosted Maven release artifact storage by Native Path
     When the Registry generates A-level metadata for the artifact
     Then the Registry produces artifact-level metadata deterministically
     And the metadata is served alongside the artifact at its Native Path
+
+  @functional-requirement @not-implemented @REQ-MVN-001
+  Scenario: Reject a deploy to an unconfigured repository
+    Given a Maven client publishes artifact "demo-app-1.0.0.jar" to Repository "unconfigured-repo" with Native Path "org/example/demo-app/1.0.0/demo-app-1.0.0.jar"
+    When the Registry attempts to store the artifact
+    Then the Registry rejects the publish because Repository "unconfigured-repo" is not mounted
+    And the Registry does not store any Blob
+
+  @functional-requirement @not-implemented @REQ-MVN-001
+  Scenario: Concurrent publish enforces single-writer
+    Given a hosted Repository "team-releases" is mounted
+    And two Maven clients concurrently publish artifact "demo-app-1.0.0.jar" with Native Path "org/example/demo-app/1.0.0/demo-app-1.0.0.jar"
+    When the Registry stores the artifact
+    Then exactly one publish succeeds and the other is rejected as a duplicate
+    And the Registry stores one immutable Blob and one reference
