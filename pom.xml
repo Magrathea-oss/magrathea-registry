@@ -50,6 +50,52 @@
         <type>pom</type>
         <scope>import</scope>
       </dependency>
+      <!--
+        JUnit Platform override. spring-boot-dependencies pins junit-platform to
+        1.12.x, but cucumber-junit-platform-engine ${cucumber.version} is built
+        against JUnit Platform 1.14.x (junit-jupiter 5.14.x) and fails discovery
+        with NoClassDefFoundError: ...DiscoveryIssueReporter on 1.12.x. Keep the
+        spring-boot BOM for everything else; only the conflicting junit-platform
+        artifacts are overridden to 1.14.2 for a consistent platform on the
+        acceptance-tests (Cucumber) classpath. JUnit Platform 1.x is backward
+        compatible, so registry-domain's javaspec engine (declared 1.10.x) still
+        runs on this version.
+      -->
+      <dependency>
+        <groupId>org.junit.platform</groupId>
+        <artifactId>junit-platform-engine</artifactId>
+        <version>1.14.2</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.platform</groupId>
+        <artifactId>junit-platform-launcher</artifactId>
+        <version>1.14.2</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.platform</groupId>
+        <artifactId>junit-platform-commons</artifactId>
+        <version>1.14.2</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.platform</groupId>
+        <artifactId>junit-platform-suite</artifactId>
+        <version>1.14.2</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.platform</groupId>
+        <artifactId>junit-platform-suite-api</artifactId>
+        <version>1.14.2</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.platform</groupId>
+        <artifactId>junit-platform-suite-engine</artifactId>
+        <version>1.14.2</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.platform</groupId>
+        <artifactId>junit-platform-suite-commons</artifactId>
+        <version>1.14.2</version>
+      </dependency>
       <!-- Story BDD execution infrastructure for acceptance-tests. -->
       <dependency>
         <groupId>io.cucumber</groupId>
