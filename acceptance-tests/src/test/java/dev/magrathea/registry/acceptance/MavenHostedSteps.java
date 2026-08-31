@@ -334,7 +334,7 @@ public class MavenHostedSteps {
     }
 
     // ---------------------------------------------------------------------
-    // REQ-MVN-001: Concurrent publish enforces single-writer
+    // REQ-MVN-001: Concurrent publish enforces single-writer conditional update
     // ---------------------------------------------------------------------
 
     @Given("a hosted Repository {string} is mounted")
@@ -342,15 +342,20 @@ public class MavenHostedSteps {
         repositoryId = repo;
     }
 
-    @And("two Maven clients concurrently publish artifact {string} with Native Path {string}")
-    public void twoMavenClientsConcurrentlyPublish(String artifact, String path) {
+    @And("two Maven clients concurrently publish identical artifact {string} with Native Path {string}")
+    public void twoMavenClientsConcurrentlyPublishIdentical(String artifact, String path) {
         artifactPath = path;
         artifactBytes = "magrathea-registry-release-artifact".getBytes(StandardCharsets.UTF_8);
         concurrentMode = true;
     }
 
-    @Then("both concurrent publishes succeed idempotently")
-    public void bothConcurrentPublishesSucceedIdempotently() {
+    @Then("the Registry publishes one immutable Blob and one reference for the Native Path")
+    public void publishesOneImmutableBlobAndOneReference() throws Exception {
+        // Both concurrent identical publishes must succeed idempotently (201): the
+        // content-addressed BlobStore deduplicates the two writes into exactly one
+        // immutable artifact Blob, and the atomic create-if-absent ReferenceStore
+        // publishes exactly one reference for the Native Path with no partial or
+        // orphan state.
         if (publishResults == null || publishResults.size() != 2) {
             throw new AssertionError("expected two concurrent publishes");
         }
@@ -359,35 +364,80 @@ public class MavenHostedSteps {
             throw new AssertionError("expected both concurrent identical publishes to succeed idempotently, "
                 + "got " + successes + " success(s)");
         }
+        byte[] readBack = service.read(repositoryId, parsePath(artifactPath)).block();
+        if (readBack == null || !Arrays.equals(readBack, artifactBytes)) {
+            throw new AssertionError("no immutable Blob was persisted at the Native Path");
+        }
+        assertExactlyOneArtifactBlob();
+        assertExactlyOneReferenceAtNativePath();
     }
 
-    @And("the Registry stores one immutable Blob and the atomic reference set")
-    public void storesOneImmutableBlobAndAtomicReferenceSet() throws Exception {
+    @And("an identical duplicate publish is idempotent \\(succeeds without changing the stored Blob or reference\\)")
+    public void identicalDuplicatePublishIsIdempotent() throws Exception {
+        // A third identical publish (same bytes, same Native Path) must succeed
+        // without changing the stored Blob or reference: the create-if-absent
+        // ReferenceStore treats an identical Digest as a no-op, and the
+        // content-addressed BlobStore deduplicates so no second artifact Blob
+        // appears.
+        HostedArtifactStoreResult duplicate = service.store(repositoryId, parsePath(artifactPath), artifactBytes).block();
+        if (duplicate == null) {
+            throw new AssertionError("identical duplicate publish did not succeed");
+        }
         byte[] readBack = service.read(repositoryId, parsePath(artifactPath)).block();
-        if (readBack == null) {
-            throw new AssertionError("no Blob or reference was persisted");
+        if (readBack == null || !Arrays.equals(readBack, artifactBytes)) {
+            throw new AssertionError("identical duplicate publish changed the stored Blob");
         }
-        if (!Arrays.equals(readBack, artifactBytes)) {
-            throw new AssertionError("persisted Blob does not match the published artifact");
+        assertExactlyOneArtifactBlob();
+        assertExactlyOneReferenceAtNativePath();
+    }
+
+    @And("a different-content publish at the same Native Path is rejected as stale \\(409\\)")
+    public void differentContentPublishRejectedAsStale() throws Exception {
+        // A different revision at the same Native Path is rejected as stale (409):
+        // the create-if-absent ReferenceStore refuses to overwrite an existing
+        // reference whose Digest differs (conditional update). The stored Blob and
+        // reference at the Native Path are unchanged.
+        byte[] different = "different-content-at-same-native-path".getBytes(StandardCharsets.UTF_8);
+        HostedArtifactController controller = new HostedArtifactController(service);
+        ResponseEntity<Object> response = controller.putArtifact(
+            repositoryId, joinPath(parsePath(artifactPath)),
+            Mono.just(different)).block();
+        int status = response.getStatusCode().value();
+        if (status != 409) {
+            throw new AssertionError("different-content publish was not rejected as stale; expected 409, got "
+                + status);
         }
-        // Count stored files: the content-addressed BlobStore deduplicated the two
-        // identical concurrent publishes into exactly one immutable artifact Blob,
-        // and the atomic ReferenceStore published one reference per Native Path
-        // (artifact, checksum sidecar, metadata) with no partial/orphan state.
+        byte[] readBack = service.read(repositoryId, parsePath(artifactPath)).block();
+        if (readBack == null || !Arrays.equals(readBack, artifactBytes)) {
+            throw new AssertionError("stale rejection changed the stored Blob");
+        }
+        assertExactlyOneReferenceAtNativePath();
+    }
+
+    private void assertExactlyOneArtifactBlob() throws Exception {
         Path blobDir = dataDir.resolve("blobs");
         long artifactBlobs = Files.exists(blobDir)
             ? Files.walk(blobDir).filter(Files::isRegularFile)
                 .filter(p -> blobEquals(p, artifactBytes)).count()
             : 0;
-        Path referenceDir = dataDir.resolve("references").resolve(repositoryId);
-        long references = Files.exists(referenceDir)
-            ? Files.walk(referenceDir).filter(Files::isRegularFile).count()
-            : 0;
         if (artifactBlobs != 1) {
             throw new AssertionError("expected exactly one immutable artifact Blob, got " + artifactBlobs);
         }
-        if (references != 3) {
-            throw new AssertionError("expected exactly 3 references (artifact, sidecar, metadata), got " + references);
+    }
+
+    private void assertExactlyOneReferenceAtNativePath() throws Exception {
+        Path nativeRef = dataDir.resolve("references").resolve(repositoryId);
+        for (String segment : artifactPath.split("/")) {
+            if (segment.isBlank()) {
+                continue;
+            }
+            nativeRef = nativeRef.resolve(segment);
+        }
+        long references = Files.exists(nativeRef)
+            ? Files.walk(nativeRef).filter(Files::isRegularFile).count()
+            : 0;
+        if (references != 1) {
+            throw new AssertionError("expected exactly one reference for the Native Path, got " + references);
         }
     }
 
