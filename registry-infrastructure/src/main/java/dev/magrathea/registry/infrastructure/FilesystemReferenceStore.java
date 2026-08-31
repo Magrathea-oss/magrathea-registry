@@ -12,7 +12,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -23,16 +22,17 @@ import java.util.Objects;
  *
  * <p>References bind a Native Path to a Blob Digest and live under a configurable
  * data directory ({@code registry-data}/references/{repository}/{native path}).
- * Publication is atomic and conditional: each reference is written to a temp file
- * in the same directory and atomically moved into place (create-if-absent), so a
- * reader never observes an intermediate or partial reference file and a generic
- * I/O failure or process termination cannot leave a half-written reference. The
- * whole publication is all-or-nothing: if any reference in the set conflicts,
- * every reference already published by this call is rolled back (no orphan
- * artifact, no orphan sidecar). Re-publishing an identical Digest at an existing
- * Native Path is idempotent (no-op success); a stale/different revision is
- * rejected with {@link ReferenceExistsException}. The blocking filesystem calls
- * are isolated on a dedicated scheduler.</p>
+ * Publication is conditional and single-writer safe: each reference is claimed
+ * atomically with {@code Files.createFile(target)} (CREATE_NEW), which fails
+ * deterministically if the target already exists, and only the writer that wins
+ * the claim writes the reference content into the freshly created file. No code
+ * path can replace an existing reference with different content. The whole
+ * publication is all-or-nothing: if any reference in the set conflicts, every
+ * reference already claimed by this call is rolled back (no orphan artifact, no
+ * orphan sidecar). Re-publishing an identical Digest at an existing Native Path
+ * is idempotent (no-op success); a stale/different revision is rejected with
+ * {@link ReferenceExistsException}. The blocking filesystem calls are isolated
+ * on a dedicated scheduler.</p>
  */
 public final class FilesystemReferenceStore implements ReferenceStore {
 
@@ -57,39 +57,26 @@ public final class FilesystemReferenceStore implements ReferenceStore {
                 Path target = resolveReference(repositoryId, entry.path());
                 Files.createDirectories(target.getParent());
                 byte[] content = entry.digest().hex().getBytes(StandardCharsets.UTF_8);
-                if (Files.exists(target)) {
+                // Atomic create-if-absent claim: Files.createFile(target) uses
+                // CREATE_NEW and fails deterministically if the target exists, so
+                // only one writer can ever claim a given Native Path.
+                try {
+                    Files.createFile(target);
+                } catch (java.nio.file.FileAlreadyExistsException existed) {
                     // Existing reference: idempotent only when the existing Digest
                     // is identical (same content at the same Native Path); a
-                    // stale/different revision is rejected (409).
+                    // stale/different revision is rejected (409). No code path
+                    // replaces an existing reference with different content.
                     String existingHex = readExisting(target);
                     if (existingHex.equals(entry.digest().hex())) {
                         continue; // idempotent identical duplicate
                     }
                     throw stale(target);
                 }
-                // Atomic create-if-absent: write to a temp file, then atomically
-                // move into place so readers never observe a partial reference.
-                Path temp = Files.createTempFile(target.getParent(), "ref-", ".tmp");
-                boolean published = false;
-                try {
-                    Files.write(temp, content);
-                    try {
-                        Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
-                        published = true;
-                    } catch (java.nio.file.FileAlreadyExistsException raced) {
-                        // A concurrent writer won the create race; treat the
-                        // existing Digest as idempotent if identical, else stale.
-                        String existingHex = readExisting(target);
-                        if (!existingHex.equals(entry.digest().hex())) {
-                            throw stale(target);
-                        }
-                    }
-                } finally {
-                    Files.deleteIfExists(temp);
-                }
-                if (published) {
-                    created.add(target);
-                }
+                // We won the atomic claim; write the reference content into the
+                // freshly created file.
+                Files.write(target, content);
+                created.add(target);
             }
         } catch (IOException | RuntimeException failure) {
             // Roll back every reference published by this call so a rejected
