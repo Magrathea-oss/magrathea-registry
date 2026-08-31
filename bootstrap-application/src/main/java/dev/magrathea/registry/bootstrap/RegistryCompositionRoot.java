@@ -17,17 +17,20 @@ import dev.magrathea.registry.repositoryapplication.AlevelMetadataGenerator;
 import dev.magrathea.registry.repositoryapplication.BlobStore;
 import dev.magrathea.registry.repositoryapplication.ChecksumSidecarGenerator;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
-import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import reactor.core.publisher.Flux;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -83,24 +86,58 @@ public class RegistryCompositionRoot {
 
     /**
      * Mounts the repositories instantiated from the bundled Concrete Profiles.
-     * The abstract behavior profile and the concrete hosted repository are loaded
-     * from the bundled resources and compiled; the concrete Repository is mounted
-     * in the {@link RepositoryRegistry} that gates artifact storage.
+     *
+     * <p>The bundled abstract behavior profiles and concrete repository profiles
+     * are discovered by scanning the classpath {@code /profiles/} directory for
+     * {@code *.yaml} resources (package-manager-neutral: no profile id is named
+     * in production logic), parsed, compiled once at startup, and every concrete
+     * Repository is mounted in the {@link RepositoryRegistry} that gates artifact
+     * storage. Abstract behavior profiles are validated but never mounted.</p>
+     *
+     * <p>The single {@code block()} below is the runtime-boundary composition
+     * wait: this bean is constructed once at startup, not in a reactive request
+     * chain. The baseline permits blocking/subscribe only at the runtime
+     * boundary, and this wiring is exactly that boundary.</p>
      */
     @Bean
-    RepositoryRegistry repositoryRegistry(
-            @Value("${registry.hosted-repository:team-releases}") String hostedRepository,
-            @Value("${registry.hosted-behavior-profile:maven-hosted}") String behaviorProfile,
-            ProfileYamlParser parser, ProfileCompilationService service) {
-        ProfileDocument behavior = parser.parse(resource(behaviorProfile)).block();
-        ProfileDocument concrete = parser.parse(resource(hostedRepository)).block();
-        List<ProfileCompilationResult> results =
-            service.compile(List.of(behavior, concrete)).collectList().block();
+    RepositoryRegistry repositoryRegistry(ProfileYamlParser parser, ProfileCompilationService service) {
+        List<ProfileCompilationResult> results = bundledProfiles()
+            .flatMap(parser::parse)
+            .collectList()
+            .flatMapMany(service::compile)
+            .collectList()
+            .block();
         List<Repository> repositories = results.stream()
             .filter(r -> r instanceof ProfileCompilationResult.InstantiatedRepository)
             .map(r -> ((ProfileCompilationResult.InstantiatedRepository) r).repository())
             .toList();
         return new RepositoryRegistry(repositories);
+    }
+
+    /**
+     * Discovers the bundled profile YAML resources by scanning the classpath
+     * {@code /profiles/} directory for {@code *.yaml} files, returning their
+     * text. Package-manager-neutral: production code never names a profile id.
+     */
+    private Flux<String> bundledProfiles() {
+        PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
+        try {
+            Resource[] resources = resolver.getResources("classpath:/profiles/*.yaml");
+            return Flux.fromIterable(Arrays.stream(resources)
+                .map(this::readResource)
+                .toList());
+        } catch (IOException e) {
+            throw new IllegalStateException("failed to scan bundled profile resources", e);
+        }
+    }
+
+    private String readResource(Resource resource) {
+        try (InputStream in = resource.getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException(
+                "failed to read bundled profile resource '" + resource.getFilename() + "'", e);
+        }
     }
 
     @Bean
@@ -121,17 +158,5 @@ public class RegistryCompositionRoot {
     @Bean
     HostedArtifactController hostedArtifactController(HostedArtifactService service) {
         return new HostedArtifactController(service);
-    }
-
-    private String resource(String id) {
-        String path = "/profiles/" + id + ".yaml";
-        try (InputStream in = RegistryCompositionRoot.class.getResourceAsStream(path)) {
-            if (in == null) {
-                throw new IllegalStateException("bundled profile resource '" + path + "' not found");
-            }
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("failed to read bundled profile resource '" + path + "'", e);
-        }
     }
 }

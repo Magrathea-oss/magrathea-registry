@@ -67,12 +67,23 @@ public final class ProfileCompilationService {
     }
 
     /**
-     * Resolves the {@link ProtocolBehavior} a concrete profile selects: its own
-     * declaration, else the first inherited abstract profile's declaration.
+     * Resolves the {@link ProtocolBehavior} a concrete profile selects: protocol
+     * rules come only from abstract profiles via inheritance. A concrete profile
+     * declaring its own protocol is rejected (it cannot add or replace protocol
+     * rules in the MVP); otherwise the first inherited abstract profile's
+     * declaration is selected.
      */
     private ProtocolBehavior resolveProtocol(ProfileDocument document, Map<String, ProfileDocument> byId,
             Set<String> visited) {
-        if (document.protocol() != null) {
+        // Concrete profiles cannot add or replace protocol rules in the MVP: a
+        // concrete profile that declares its own protocol is rejected.
+        if (document.profile().kind() instanceof ProfileKind.Concrete && document.protocol() != null) {
+            throw new IllegalArgumentException(
+                "concrete profile '" + document.profile().id()
+                + "' must not declare its own protocol rules; protocol is inherited from an abstract profile");
+        }
+        // Protocol rules come only from abstract profiles via inheritance.
+        if (document.profile().kind() instanceof ProfileKind.Abstract && document.protocol() != null) {
             return document.protocol();
         }
         for (String parent : document.inherits()) {

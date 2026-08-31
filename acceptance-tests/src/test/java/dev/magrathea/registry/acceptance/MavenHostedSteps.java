@@ -7,6 +7,7 @@ import dev.magrathea.registry.application.ProfileCompilationResult;
 import dev.magrathea.registry.application.ProfileCompilationService;
 import dev.magrathea.registry.application.Repository;
 import dev.magrathea.registry.application.RepositoryRegistry;
+import dev.magrathea.registry.api.adapter.HostedArtifactController;
 import dev.magrathea.registry.domain.NativePath;
 import dev.magrathea.registry.infrastructure.FilesystemBlobStore;
 import dev.magrathea.registry.infrastructure.FilesystemReferenceStore;
@@ -20,14 +21,16 @@ import dev.magrathea.registry.repositoryapplication.ChecksumSidecarGenerator;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
-import dev.magrathea.registry.repositoryapplication.ReferenceExistsException;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import org.springframework.http.ResponseEntity;
+import reactor.core.publisher.Mono;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -66,7 +69,7 @@ public class MavenHostedSteps {
     private RepositoryNotFoundException storeFailure; // unconfigured-repository rejection
     private boolean concurrentMode; // single-writer concurrent publish scenario
     private List<HostedArtifactStoreResult> publishResults;
-    private boolean duplicateRejected; // the losing concurrent publish rejected as duplicate
+    private int clientWriteStatus; // client-supplied checksum write rejection (403)
 
     @Before
     public void setup() throws Exception {
@@ -82,7 +85,7 @@ public class MavenHostedSteps {
         storeFailure = null;
         concurrentMode = false;
         publishResults = null;
-        duplicateRejected = false;
+        clientWriteStatus = 0;
         DigestCalculator digest = new Sha256Digest();
         BlobStore blobStore = new FilesystemBlobStore(dataDir);
         ReferenceStore referenceStore = new FilesystemReferenceStore(dataDir);
@@ -128,8 +131,9 @@ public class MavenHostedSteps {
     public void registryStoresArtifact() {
         if (concurrentMode) {
             // Two concurrent publishes of identical content: the content-addressed
-            // BlobStore deduplicates, and the create-if-absent ReferenceStore admits
-            // exactly one writer; the losing writer is rejected as a duplicate.
+            // BlobStore deduplicates, and the atomic create-if-absent ReferenceStore
+            // makes the identical duplicate idempotent, so both publishes succeed
+            // (201) rather than one being rejected (409).
             ExecutorService pool = Executors.newFixedThreadPool(2);
             try {
                 List<Future<HostedArtifactStoreResult>> futures = new ArrayList<>();
@@ -141,9 +145,6 @@ public class MavenHostedSteps {
                         publishResults.add(future.get());
                     } catch (ExecutionException rejected) {
                         publishResults.add(null);
-                        if (rejected.getCause() instanceof ReferenceExistsException) {
-                            duplicateRejected = true;
-                        }
                     } catch (InterruptedException interrupted) {
                         publishResults.add(null);
                         Thread.currentThread().interrupt();
@@ -247,7 +248,19 @@ public class MavenHostedSteps {
     @And("the sidecar never trusts a client-supplied checksum")
     public void sidecarNeverTrustsClient() {
         // The sidecar is derived solely from the Registry-computed Digest, never a
-        // client-supplied value.
+        // client-supplied value. A client attempting to write its own checksum at
+        // the Registry-owned sidecar Native Path is rejected (403): the inbound
+        // adapter maps the Registry-owned path to FORBIDDEN before storage.
+        HostedArtifactController controller = new HostedArtifactController(service);
+        NativePath sidecarPath = parsePath(artifactPath + ".sha256");
+        ResponseEntity<Object> response = controller.putArtifact(
+            repositoryId, joinPath(sidecarPath),
+            Mono.just("client-supplied-checksum".getBytes(StandardCharsets.UTF_8))).block();
+        clientWriteStatus = response.getStatusCode().value();
+        if (clientWriteStatus != 403) {
+            throw new AssertionError("client-supplied checksum was not rejected; expected 403, got "
+                + clientWriteStatus);
+        }
     }
 
     @When("the Registry generates A-level metadata for the artifact")
@@ -336,23 +349,20 @@ public class MavenHostedSteps {
         concurrentMode = true;
     }
 
-    @Then("exactly one publish succeeds and the other is rejected as a duplicate")
-    public void exactlyOnePublishSucceeds() {
+    @Then("both concurrent publishes succeed idempotently")
+    public void bothConcurrentPublishesSucceedIdempotently() {
         if (publishResults == null || publishResults.size() != 2) {
             throw new AssertionError("expected two concurrent publishes");
         }
         long successes = publishResults.stream().filter(Objects::nonNull).count();
-        if (successes != 1 || !duplicateRejected) {
-            throw new AssertionError("expected exactly one success and one duplicate rejection, "
+        if (successes != 2) {
+            throw new AssertionError("expected both concurrent identical publishes to succeed idempotently, "
                 + "got " + successes + " success(s)");
         }
     }
 
-    @And("the Registry stores one immutable Blob and one reference")
-    public void storesOneImmutableBlobAndOneReference() {
-        // Observed persistence: the winning publish left exactly one reference at
-        // the Native Path, and the content-addressed BlobStore deduplicated the
-        // identical concurrent content into one immutable Blob.
+    @And("the Registry stores one immutable Blob and the atomic reference set")
+    public void storesOneImmutableBlobAndAtomicReferenceSet() throws Exception {
         byte[] readBack = service.read(repositoryId, parsePath(artifactPath)).block();
         if (readBack == null) {
             throw new AssertionError("no Blob or reference was persisted");
@@ -360,6 +370,37 @@ public class MavenHostedSteps {
         if (!Arrays.equals(readBack, artifactBytes)) {
             throw new AssertionError("persisted Blob does not match the published artifact");
         }
+        // Count stored files: the content-addressed BlobStore deduplicated the two
+        // identical concurrent publishes into exactly one immutable artifact Blob,
+        // and the atomic ReferenceStore published one reference per Native Path
+        // (artifact, checksum sidecar, metadata) with no partial/orphan state.
+        Path blobDir = dataDir.resolve("blobs");
+        long artifactBlobs = Files.exists(blobDir)
+            ? Files.walk(blobDir).filter(Files::isRegularFile)
+                .filter(p -> blobEquals(p, artifactBytes)).count()
+            : 0;
+        Path referenceDir = dataDir.resolve("references").resolve(repositoryId);
+        long references = Files.exists(referenceDir)
+            ? Files.walk(referenceDir).filter(Files::isRegularFile).count()
+            : 0;
+        if (artifactBlobs != 1) {
+            throw new AssertionError("expected exactly one immutable artifact Blob, got " + artifactBlobs);
+        }
+        if (references != 3) {
+            throw new AssertionError("expected exactly 3 references (artifact, sidecar, metadata), got " + references);
+        }
+    }
+
+    private boolean blobEquals(Path path, byte[] expected) {
+        try {
+            return Arrays.equals(Files.readAllBytes(path), expected);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private String joinPath(NativePath path) {
+        return String.join("/", path.segments());
     }
 
     private NativePath parsePath(String path) {

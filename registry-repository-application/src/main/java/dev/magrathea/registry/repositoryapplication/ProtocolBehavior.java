@@ -5,10 +5,10 @@ package dev.magrathea.registry.repositoryapplication;
  * (REQ-PRO-001, REQ-MVN-001).
  *
  * <p>Protocol behavior is carried by YAML profiles, never hard-coded in
- * application code. The abstract profile (e.g. {@code maven-hosted}) declares the
- * wire suffixes that identify Registry-owned documents: the checksum sidecar
- * suffix and the artifact-level metadata suffix. A concrete repository inherits
- * and selects this bundled behavior; it cannot add or replace protocol rules.</p>
+ * application code. An abstract profile declares the wire suffixes that
+ * identify Registry-owned documents: the checksum sidecar suffix and the
+ * artifact-level metadata suffix. A concrete repository inherits and selects
+ * this bundled behavior; it cannot add or replace protocol rules.</p>
  */
 public record ProtocolBehavior(String checksumSidecarSuffix, String metadataSuffix) {
 

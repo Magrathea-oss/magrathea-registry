@@ -14,7 +14,8 @@ import java.util.List;
  * only at atomic Publication; the {@code publish} operation writes all given
  * references together (all-or-nothing) using a create-if-absent primitive, so a
  * rejected publication never leaves partial reference state (no orphan artifact,
- * no orphan sidecar). A duplicate reference is rejected with
+ * no orphan sidecar). Re-publishing an identical Digest at an existing Native
+ * Path is idempotent (no-op success); a stale/different revision is rejected with
  * {@link ReferenceExistsException}.</p>
  *
  * <p>This is an application boundary; the durable filesystem details are
@@ -26,14 +27,17 @@ public interface ReferenceStore {
      * Atomically publishes the given references (Native Path to Blob Digest) for
      * a repository, all-or-nothing.
      *
-     * <p>Each reference is created if absent; if any target already exists the
-     * whole publication is rejected and none of the references become visible.
-     * Concurrent writers cannot both succeed.</p>
+     * <p>Each reference is created if absent; if a target already exists the
+     * publication is idempotent when the existing Digest is identical, otherwise
+     * it is rejected and none of the references become visible. Concurrent
+     * writers of identical content all succeed; concurrent writers of different
+     * content cannot both change the same reference.</p>
      *
      * @param repositoryId the repository id (the reference store partition)
      * @param entries      the references to publish, in order
      * @return a {@code Mono} completing when all references are published (0..1);
-     *         errors with {@link ReferenceExistsException} on a duplicate
+     *         errors with {@link ReferenceExistsException} on a stale/different
+     *         revision
      */
     Mono<Void> publish(String repositoryId, List<ReferenceEntry> entries);
 

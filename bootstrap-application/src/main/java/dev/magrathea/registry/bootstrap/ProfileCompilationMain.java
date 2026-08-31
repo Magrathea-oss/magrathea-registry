@@ -6,6 +6,8 @@ import dev.magrathea.registry.application.ProfileInheritanceCycleException;
 import dev.magrathea.registry.infrastructure.SnakeYamlProfileParser;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -20,14 +23,16 @@ import java.util.List;
  *
  * <p>Composition root: loads profile YAML, parses it via the infrastructure adapter,
  * compiles the profile set via the application use case, and prints the result
- * (validated abstract vs instantiated repository). With no arguments it compiles the
- * bundled sample profiles; with arguments it compiles the given profile files or
- * classpath resource stems (relative to {@code /profiles/}).</p>
+ * (validated abstract vs instantiated repository). With no arguments it compiles
+ * every bundled profile discovered by scanning the classpath {@code /profiles/}
+ * directory (package-manager-neutral: no profile id is hard-coded); with arguments
+ * it compiles the given profile files or classpath resource stems (relative to
+ * {@code /profiles/}).</p>
  */
 public final class ProfileCompilationMain {
 
     public static void main(String[] args) throws IOException {
-        List<String> inputs = args.length > 0 ? List.of(args) : List.of("maven-hosted", "team-releases");
+        List<String> inputs = args.length > 0 ? List.of(args) : bundledProfileInputs();
 
         ProfileYamlParser parser = new SnakeYamlProfileParser();
         ProfileCompilationService service = new ProfileCompilationService();
@@ -61,6 +66,20 @@ public final class ProfileCompilationMain {
                 + ", kind=" + ir.repository().kind().kindName() + ", nativePath=" + ir.repository().nativePath()
                 + "}; mountable=" + ir.repository().isMountable() + ".";
         };
+    }
+
+    /**
+     * Discovers the bundled profile YAML resource stems by scanning the classpath
+     * {@code /profiles/} directory for {@code *.yaml} files. Package-manager-neutral:
+     * production code never names a profile id.
+     */
+    private static List<String> bundledProfileInputs() throws IOException {
+        PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
+        Resource[] resources = resolver.getResources("classpath:/profiles/*.yaml");
+        return Arrays.stream(resources)
+            .map(resource -> resource.getFilename().replace(".yaml", ""))
+            .sorted()
+            .toList();
     }
 
     private static String readYaml(String input) throws IOException {
