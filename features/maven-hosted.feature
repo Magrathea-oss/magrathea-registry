@@ -51,9 +51,10 @@ Feature: Hosted Maven release artifact storage by Native Path
     And the Registry does not store any Blob
 
   @functional-requirement @not-implemented @REQ-MVN-001
-  Scenario: Concurrent publish enforces single-writer
+  Scenario: Concurrent publish enforces single-writer conditional update
     Given a hosted Repository "team-releases" is mounted
-    And two Maven clients concurrently publish artifact "demo-app-1.0.0.jar" with Native Path "org/example/demo-app/1.0.0/demo-app-1.0.0.jar"
+    And two Maven clients concurrently publish identical artifact "demo-app-1.0.0.jar" with Native Path "org/example/demo-app/1.0.0/demo-app-1.0.0.jar"
     When the Registry stores the artifact
-    Then exactly one publish succeeds and the other is rejected as a duplicate
-    And the Registry stores one immutable Blob and one reference
+    Then the Registry publishes one immutable Blob and one reference for the Native Path
+    And an identical duplicate publish is idempotent (succeeds without changing the stored Blob or reference)
+    And a different-content publish at the same Native Path is rejected as stale (409)
