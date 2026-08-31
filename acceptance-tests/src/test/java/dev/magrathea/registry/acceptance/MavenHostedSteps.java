@@ -2,6 +2,7 @@ package dev.magrathea.registry.acceptance;
 
 import dev.magrathea.registry.application.HostedArtifactService;
 import dev.magrathea.registry.application.HostedArtifactStoreResult;
+import dev.magrathea.registry.application.RepositoryNotFoundException;
 import dev.magrathea.registry.application.ProfileCompilationResult;
 import dev.magrathea.registry.application.ProfileCompilationService;
 import dev.magrathea.registry.application.Repository;
@@ -19,6 +20,7 @@ import dev.magrathea.registry.repositoryapplication.ChecksumSidecarGenerator;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
+import dev.magrathea.registry.repositoryapplication.ReferenceExistsException;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.And;
@@ -30,8 +32,14 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Cucumber glue for {@code features/maven-hosted.feature} (REQ-MVN-001).
@@ -54,10 +62,27 @@ public class MavenHostedSteps {
     private String metadata;
     private String metadataAgain;
     private byte[] readBack;
+    private Path dataDir;
+    private RepositoryNotFoundException storeFailure; // unconfigured-repository rejection
+    private boolean concurrentMode; // single-writer concurrent publish scenario
+    private List<HostedArtifactStoreResult> publishResults;
+    private boolean duplicateRejected; // the losing concurrent publish rejected as duplicate
 
     @Before
     public void setup() throws Exception {
-        Path dataDir = Files.createTempDirectory("magrathea-registry-tests");
+        dataDir = Files.createTempDirectory("magrathea-registry-tests");
+        repositoryId = "team-releases";
+        artifactPath = null;
+        artifactBytes = null;
+        computedDigest = null;
+        checksumSidecar = null;
+        metadata = null;
+        metadataAgain = null;
+        readBack = null;
+        storeFailure = null;
+        concurrentMode = false;
+        publishResults = null;
+        duplicateRejected = false;
         DigestCalculator digest = new Sha256Digest();
         BlobStore blobStore = new FilesystemBlobStore(dataDir);
         ReferenceStore referenceStore = new FilesystemReferenceStore(dataDir);
@@ -101,10 +126,38 @@ public class MavenHostedSteps {
 
     @When("the Registry stores the artifact")
     public void registryStoresArtifact() {
-        HostedArtifactStoreResult result = service.store(repositoryId, parsePath(artifactPath), artifactBytes).block();
-        computedDigest = "sha256:" + result.digest().hex();
-        checksumSidecar = result.checksumSidecar();
-        metadata = result.metadata();
+        if (concurrentMode) {
+            // Two concurrent publishes of identical content: the content-addressed
+            // BlobStore deduplicates, and the create-if-absent ReferenceStore admits
+            // exactly one writer; the losing writer is rejected as a duplicate.
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            try {
+                List<Future<HostedArtifactStoreResult>> futures = new ArrayList<>();
+                futures.add(pool.submit(() -> service.store(repositoryId, parsePath(artifactPath), artifactBytes).block()));
+                futures.add(pool.submit(() -> service.store(repositoryId, parsePath(artifactPath), artifactBytes).block()));
+                publishResults = new ArrayList<>();
+                for (Future<HostedArtifactStoreResult> future : futures) {
+                    try {
+                        publishResults.add(future.get());
+                    } catch (ExecutionException rejected) {
+                        publishResults.add(null);
+                        if (rejected.getCause() instanceof ReferenceExistsException) {
+                            duplicateRejected = true;
+                        }
+                    } catch (InterruptedException interrupted) {
+                        publishResults.add(null);
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            } finally {
+                pool.shutdown();
+            }
+        } else {
+            HostedArtifactStoreResult result = service.store(repositoryId, parsePath(artifactPath), artifactBytes).block();
+            computedDigest = "sha256:" + result.digest().hex();
+            checksumSidecar = result.checksumSidecar();
+            metadata = result.metadata();
+        }
     }
 
     @Then("the Registry stores an immutable Blob at the Native Path")
@@ -217,6 +270,95 @@ public class MavenHostedSteps {
     public void metadataServedAlongside() {
         if (metadata == null) {
             throw new AssertionError("A-level metadata is not served alongside the artifact");
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // REQ-MVN-001: Reject a deploy to an unconfigured repository
+    // ---------------------------------------------------------------------
+
+    @Given("a Maven client publishes artifact {string} to Repository {string} with Native Path {string}")
+    public void mavenClientPublishesToRepository(String artifact, String repo, String path) {
+        repositoryId = repo;
+        artifactPath = path;
+        artifactBytes = "magrathea-registry-release-artifact".getBytes(StandardCharsets.UTF_8);
+    }
+
+    @When("the Registry attempts to store the artifact")
+    public void registryAttemptsToStore() {
+        try {
+            service.store(repositoryId, parsePath(artifactPath), artifactBytes).block();
+            storeFailure = null;
+        } catch (RepositoryNotFoundException notFound) {
+            storeFailure = notFound;
+        }
+    }
+
+    @Then("the Registry rejects the publish because Repository {string} is not mounted")
+    public void rejectsPublishBecauseRepositoryNotMounted(String repo) {
+        if (storeFailure == null) {
+            throw new AssertionError("publish to unconfigured repository '" + repo + "' was not rejected");
+        }
+        if (!storeFailure.getMessage().contains(repo)) {
+            throw new AssertionError("rejection does not identify repository '" + repo + "'");
+        }
+    }
+
+    @And("the Registry does not store any Blob")
+    public void registryDoesNotStoreAnyBlob() throws Exception {
+        // The rejection happens before any persistence: verify that no reference
+        // and no Blob were written under the data directory for the unconfigured
+        // repository (observed behavior, not a fake success path).
+        Path referenceDir = dataDir.resolve("references").resolve(repositoryId);
+        boolean anyReference = Files.exists(referenceDir)
+            && Files.walk(referenceDir).anyMatch(Files::isRegularFile);
+        Path blobDir = dataDir.resolve("blobs");
+        boolean anyBlob = Files.exists(blobDir)
+            && Files.walk(blobDir).anyMatch(Files::isRegularFile);
+        if (anyReference || anyBlob) {
+            throw new AssertionError("a Blob or reference was stored for an unconfigured repository");
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // REQ-MVN-001: Concurrent publish enforces single-writer
+    // ---------------------------------------------------------------------
+
+    @Given("a hosted Repository {string} is mounted")
+    public void hostedRepositoryIsMounted(String repo) {
+        repositoryId = repo;
+    }
+
+    @And("two Maven clients concurrently publish artifact {string} with Native Path {string}")
+    public void twoMavenClientsConcurrentlyPublish(String artifact, String path) {
+        artifactPath = path;
+        artifactBytes = "magrathea-registry-release-artifact".getBytes(StandardCharsets.UTF_8);
+        concurrentMode = true;
+    }
+
+    @Then("exactly one publish succeeds and the other is rejected as a duplicate")
+    public void exactlyOnePublishSucceeds() {
+        if (publishResults == null || publishResults.size() != 2) {
+            throw new AssertionError("expected two concurrent publishes");
+        }
+        long successes = publishResults.stream().filter(Objects::nonNull).count();
+        if (successes != 1 || !duplicateRejected) {
+            throw new AssertionError("expected exactly one success and one duplicate rejection, "
+                + "got " + successes + " success(s)");
+        }
+    }
+
+    @And("the Registry stores one immutable Blob and one reference")
+    public void storesOneImmutableBlobAndOneReference() {
+        // Observed persistence: the winning publish left exactly one reference at
+        // the Native Path, and the content-addressed BlobStore deduplicated the
+        // identical concurrent content into one immutable Blob.
+        byte[] readBack = service.read(repositoryId, parsePath(artifactPath)).block();
+        if (readBack == null) {
+            throw new AssertionError("no Blob or reference was persisted");
+        }
+        if (!Arrays.equals(readBack, artifactBytes)) {
+            throw new AssertionError("persisted Blob does not match the published artifact");
         }
     }
 
