@@ -1,3 +1,6 @@
 id: maven-hosted
 kind: abstract
 repository-kind: hosted
+protocol:
+  checksum-sidecar-suffix: .sha256
+  metadata-suffix: .metadata

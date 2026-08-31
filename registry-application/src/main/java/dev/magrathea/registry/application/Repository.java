@@ -2,6 +2,7 @@ package dev.magrathea.registry.application;
 
 import dev.magrathea.registry.domain.NativePath;
 import dev.magrathea.registry.domain.RepositoryKind;
+import dev.magrathea.registry.repositoryapplication.ProtocolBehavior;
 
 /**
  * A Repository instantiated from a compiled Concrete Profile.
@@ -9,9 +10,10 @@ import dev.magrathea.registry.domain.RepositoryKind;
  * <p>This is an application-level value representing the compilation outcome, not a
  * domain aggregate; a full Repository aggregate is a follow-up for {@code spec-driven}.
  * A Repository produced by compiling a Concrete Profile is mountable (REQ-PRO-001
- * scenario 2).</p>
+ * scenario 2) and carries the {@link ProtocolBehavior} it selects from its bundled
+ * abstract profile (REQ-MVN-001).</p>
  */
-public record Repository(String id, RepositoryKind kind, NativePath nativePath) {
+public record Repository(String id, RepositoryKind kind, NativePath nativePath, ProtocolBehavior protocol) {
 
     public Repository {
         if (id == null) {
@@ -22,6 +24,9 @@ public record Repository(String id, RepositoryKind kind, NativePath nativePath) 
         }
         if (nativePath == null) {
             throw new IllegalArgumentException("repository native path must not be null");
+        }
+        if (protocol == null) {
+            throw new IllegalArgumentException("repository protocol behavior must not be null");
         }
     }
 

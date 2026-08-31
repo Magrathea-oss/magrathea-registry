@@ -6,6 +6,7 @@ import dev.magrathea.registry.domain.ProfileKind;
 import dev.magrathea.registry.domain.RepositoryKind;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
+import dev.magrathea.registry.repositoryapplication.ProtocolBehavior;
 import org.yaml.snakeyaml.Yaml;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -45,10 +46,11 @@ public final class SnakeYamlProfileParser implements ProfileYamlParser {
         RepositoryKind repositoryKind = parseRepositoryKind(requiredString(fields, "repository-kind"));
         String nativePath = optionalString(fields, "native-path");
         List<String> inherits = parseInherits(fields.get("inherits"));
+        ProtocolBehavior protocol = parseProtocol(fields.get("protocol"));
 
         NativePath path = nativePath == null ? null : new NativePath(splitPath(nativePath));
         Profile profile = new Profile(id, kind, repositoryKind, path);
-        return new ProfileDocument(profile, inherits);
+        return new ProfileDocument(profile, inherits, protocol);
     }
 
     private String requiredString(Map<?, ?> fields, String key) {
@@ -85,6 +87,18 @@ public final class SnakeYamlProfileParser implements ProfileYamlParser {
             case "group" -> new RepositoryKind.Group();
             default -> throw new IllegalArgumentException("unknown repository kind '" + kind + "'");
         };
+    }
+
+    private ProtocolBehavior parseProtocol(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof Map<?, ?> protocol)) {
+            throw new IllegalArgumentException("profile YAML field 'protocol' must be a mapping");
+        }
+        String sidecarSuffix = requiredString(protocol, "checksum-sidecar-suffix");
+        String metadataSuffix = requiredString(protocol, "metadata-suffix");
+        return new ProtocolBehavior(sidecarSuffix, metadataSuffix);
     }
 
     private List<String> parseInherits(Object value) {

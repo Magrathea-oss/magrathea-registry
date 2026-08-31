@@ -3,6 +3,7 @@ package dev.magrathea.registry.application;
 import dev.magrathea.registry.domain.Profile;
 import dev.magrathea.registry.domain.ProfileKind;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
+import dev.magrathea.registry.repositoryapplication.ProtocolBehavior;
 import reactor.core.publisher.Flux;
 
 import java.util.HashMap;
@@ -21,7 +22,9 @@ import java.util.Set;
  *   <li>a Concrete Profile instantiates a {@link Repository} of its declared
  *       {@code RepositoryKind} at its Native Path — it is mountable;</li>
  *   <li>profile inheritance must be acyclic — a cycle is rejected with a typed
- *       {@link ProfileInheritanceCycleException} and no Repository is instantiated.</li>
+ *       {@link ProfileInheritanceCycleException} and no Repository is instantiated;</li>
+ *   <li>a Concrete Profile selects the {@link ProtocolBehavior} carried by its
+ *       bundled abstract profile; it cannot add or replace protocol rules.</li>
  * </ul>
  *
  * <p>This service contains no domain rules (it delegates to the registry-domain
@@ -41,18 +44,55 @@ public final class ProfileCompilationService {
     public Flux<ProfileCompilationResult> compile(List<ProfileDocument> documents) {
         return Flux.defer(() -> {
             validateAcyclic(documents);
-            return Flux.fromIterable(documents).map(this::compileOne);
+            Map<String, ProfileDocument> byId = indexByProfileId(documents);
+            return Flux.fromIterable(documents).map(document -> compileOne(document, byId));
         });
     }
 
-    private ProfileCompilationResult compileOne(ProfileDocument document) {
+    private ProfileCompilationResult compileOne(ProfileDocument document, Map<String, ProfileDocument> byId) {
         Profile profile = document.profile();
         return switch (profile.kind()) {
             case ProfileKind.Abstract ignored -> new ProfileCompilationResult.ValidatedAbstract(profile);
-            case ProfileKind.Concrete ignored -> new ProfileCompilationResult.InstantiatedRepository(
-                profile,
-                new Repository(profile.id(), profile.repositoryKind(), profile.nativePath()));
+            case ProfileKind.Concrete ignored -> {
+                ProtocolBehavior protocol = resolveProtocol(document, byId, new HashSet<>());
+                if (protocol == null) {
+                    throw new IllegalArgumentException(
+                        "concrete profile '" + profile.id() + "' selects no bundled protocol behavior");
+                }
+                yield new ProfileCompilationResult.InstantiatedRepository(
+                    profile,
+                    new Repository(profile.id(), profile.repositoryKind(), profile.nativePath(), protocol));
+            }
         };
+    }
+
+    /**
+     * Resolves the {@link ProtocolBehavior} a concrete profile selects: its own
+     * declaration, else the first inherited abstract profile's declaration.
+     */
+    private ProtocolBehavior resolveProtocol(ProfileDocument document, Map<String, ProfileDocument> byId,
+            Set<String> visited) {
+        if (document.protocol() != null) {
+            return document.protocol();
+        }
+        for (String parent : document.inherits()) {
+            ProfileDocument parentDoc = byId.get(parent);
+            if (parentDoc != null && visited.add(parent)) {
+                ProtocolBehavior protocol = resolveProtocol(parentDoc, byId, visited);
+                if (protocol != null) {
+                    return protocol;
+                }
+            }
+        }
+        return null;
+    }
+
+    private Map<String, ProfileDocument> indexByProfileId(List<ProfileDocument> documents) {
+        Map<String, ProfileDocument> byId = new HashMap<>();
+        for (ProfileDocument document : documents) {
+            byId.put(document.profile().id(), document);
+        }
+        return byId;
     }
 
     private void validateAcyclic(List<ProfileDocument> documents) {

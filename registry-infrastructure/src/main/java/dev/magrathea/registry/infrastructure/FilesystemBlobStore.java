@@ -1,76 +1,92 @@
 package dev.magrathea.registry.infrastructure;
 
 import dev.magrathea.registry.domain.Digest;
-import dev.magrathea.registry.domain.NativePath;
-import dev.magrathea.registry.domain.RepositoryRef;
 import dev.magrathea.registry.repositoryapplication.BlobStore;
-import dev.magrathea.registry.repositoryapplication.DigestCalculator;
-import dev.magrathea.registry.repositoryapplication.ImmutableBlobException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.Objects;
 
 /**
- * Infrastructure adapter implementing the {@link BlobStore} port as an immutable
- * document store on the filesystem (REQ-MVN-001).
+ * Infrastructure adapter implementing the {@link BlobStore} port as an immutable,
+ * content-addressed blob store on the filesystem (REQ-CAS-001, REQ-MVN-001).
  *
- * <p>Blobs are keyed by repository + Native Path under a configurable data
- * directory (e.g. {@code registry-data}). Writes are immutable: an existing
- * target is rejected with {@link ImmutableBlobException} and content is made
- * visible only via an atomic move so a partially-written Blob is never exposed.
- * The adapter delegates digest computation to the {@link DigestCalculator} port
- * and isolates the blocking filesystem calls on a dedicated scheduler.</p>
+ * <p>Blobs are addressed by their Registry-computed Digest under a configurable
+ * data directory (e.g. {@code registry-data}/blobs). Writes are content-addressed
+ * and create-if-absent: identical content whose Digest already exists is
+ * deduplicated (the existing Blob is returned), and an existing Digest address is
+ * never overwritten. The blocking filesystem calls are isolated on a dedicated
+ * scheduler.</p>
  */
 public final class FilesystemBlobStore implements BlobStore {
 
-    private final Path dataDir;
-    private final DigestCalculator digestCalculator;
+    private final Path blobsDir;
 
-    public FilesystemBlobStore(Path dataDir, DigestCalculator digestCalculator) {
-        this.dataDir = Objects.requireNonNull(dataDir, "dataDir");
-        this.digestCalculator = Objects.requireNonNull(digestCalculator, "digestCalculator");
+    public FilesystemBlobStore(Path dataDir) {
+        this.blobsDir = Objects.requireNonNull(dataDir, "dataDir").resolve("blobs");
     }
 
     @Override
-    public Mono<Digest> store(RepositoryRef repository, NativePath path, byte[] bytes) {
-        return Mono.fromCallable(() -> writeBlocking(repository, path, bytes))
-            .subscribeOn(Schedulers.boundedElastic())
-            .then(digestCalculator.compute(bytes));
+    public Mono<Digest> store(Digest digest, byte[] bytes) {
+        return Mono.fromCallable(() -> {
+            writeBlocking(digest, bytes);
+            return digest;
+        }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private Void writeBlocking(RepositoryRef repository, NativePath path, byte[] bytes) throws IOException {
-        Path target = resolve(repository, path);
-        if (Files.exists(target)) {
-            throw new ImmutableBlobException("immutable blob already exists at " + target);
-        }
+    private void writeBlocking(Digest digest, byte[] bytes) throws IOException {
+        Path target = resolveBlob(digest);
         Files.createDirectories(target.getParent());
-        Path temp = target.resolveSibling(target.getFileName() + ".tmp-" + System.nanoTime());
-        Files.write(temp, bytes);
-        Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
-        return null;
+        try {
+            Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
+        } catch (java.nio.file.FileAlreadyExistsException existing) {
+            // Content-addressed dedup: identical content whose Digest already
+            // exists returns the existing Blob; an existing Digest address is
+            // never overwritten.
+        }
     }
 
     @Override
-    public Mono<byte[]> read(RepositoryRef repository, NativePath path) {
-        return Mono.fromCallable(() -> readBlocking(repository, path))
+    public Mono<byte[]> read(Digest digest) {
+        return Mono.fromCallable(() -> readBlocking(digest))
             .subscribeOn(Schedulers.boundedElastic());
     }
 
-    private byte[] readBlocking(RepositoryRef repository, NativePath path) throws IOException {
-        Path target = resolve(repository, path);
+    private byte[] readBlocking(Digest digest) throws IOException {
+        Path target = resolveBlob(digest);
         if (!Files.exists(target)) {
             return null;
         }
         return Files.readAllBytes(target);
     }
 
-    private Path resolve(RepositoryRef repository, NativePath path) {
-        Path repoRoot = dataDir.resolve(repository.path().toString());
-        return repoRoot.resolve(path.toString());
+    private Path resolveBlob(Digest digest) {
+        // The Digest hex is a fixed 64-lowercase-hex content address; it never
+        // contains path separators or dot segments, so containment is structural.
+        return resolveSafely(blobsDir, digest.hex());
+    }
+
+    /**
+     * Resolves segments under {@code root} after normalizing "." and ".." and
+     * rejects any segment that would escape the data directory.
+     */
+    private Path resolveSafely(Path root, String... segments) {
+        Path base = root.toAbsolutePath().normalize();
+        Path resolved = base;
+        for (String segment : segments) {
+            if (segment.equals(".") || segment.equals("..")) {
+                throw new IllegalArgumentException("path segment '" + segment + "' is not allowed");
+            }
+            resolved = resolved.resolve(segment);
+        }
+        resolved = resolved.normalize();
+        if (!resolved.startsWith(base)) {
+            throw new IllegalArgumentException("path escapes the data directory");
+        }
+        return resolved;
     }
 }

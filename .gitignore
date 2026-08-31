@@ -5,6 +5,9 @@ target/
 # Runtime registry data (filesystem immutable Blob store)
 registry-data/
 
+# Harness telemetry (never committed to the project)
+.pi-telemetry/
+
 # Logs and temp files
 *.log
 *.tmp
