@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -426,15 +427,39 @@ public class MavenHostedSteps {
     }
 
     private void assertExactlyOneReferenceAtNativePath() throws Exception {
-        Path nativeRef = dataDir.resolve("references").resolve(repositoryId);
+        // The reference store commits a whole set at once (all-or-nothing): the
+        // visible reference set is the latest committed session (the highest
+        // session id with a commit marker). Count reference files in that
+        // committed set at the Native Path, so a partial/orphan set is caught.
+        Path refRoot = dataDir.resolve("references").resolve(repositoryId);
+        Path commitsDir = refRoot.resolve("commits");
+        long latestSession = -1;
+        if (Files.isDirectory(commitsDir)) {
+            try (Stream<Path> files = Files.list(commitsDir)) {
+                for (Path marker : files.filter(Files::isRegularFile).toList()) {
+                    String name = marker.getFileName().toString();
+                    if (name.endsWith(".commit")) {
+                        long id = Long.parseLong(
+                            name.substring(0, name.length() - ".commit".length()));
+                        if (id > latestSession) {
+                            latestSession = id;
+                        }
+                    }
+                }
+            }
+        }
+        if (latestSession < 0) {
+            throw new AssertionError("no committed reference set exists for the repository");
+        }
+        Path sessionRef = refRoot.resolve("staging").resolve(Long.toString(latestSession));
         for (String segment : artifactPath.split("/")) {
             if (segment.isBlank()) {
                 continue;
             }
-            nativeRef = nativeRef.resolve(segment);
+            sessionRef = sessionRef.resolve(segment);
         }
-        long references = Files.exists(nativeRef)
-            ? Files.walk(nativeRef).filter(Files::isRegularFile).count()
+        long references = Files.exists(sessionRef)
+            ? Files.walk(sessionRef).filter(Files::isRegularFile).count()
             : 0;
         if (references != 1) {
             throw new AssertionError("expected exactly one reference for the Native Path, got " + references);

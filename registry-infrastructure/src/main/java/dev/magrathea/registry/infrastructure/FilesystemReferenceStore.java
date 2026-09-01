@@ -12,34 +12,51 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Stream;
 
 /**
- * Infrastructure adapter implementing the {@link ReferenceStore} port as a small
- * durable reference store on the filesystem (REQ-REF-001, REQ-MVN-001).
+ * Infrastructure adapter implementing the {@link ReferenceStore} port as a
+ * small durable reference store on the filesystem (REQ-REF-001, REQ-MVN-001).
  *
- * <p>References bind a Native Path to a Blob Digest and live under a configurable
- * data directory ({@code registry-data}/references/{repository}/{native path}).
- * Publication is conditional and single-writer safe: each reference is claimed
- * atomically with {@code Files.createFile(target)} (CREATE_NEW), which fails
- * deterministically if the target already exists, and only the writer that wins
- * the claim writes the reference content into the freshly created file. No code
- * path can replace an existing reference with different content. The whole
- * publication is all-or-nothing: if any reference in the set conflicts, every
- * reference already claimed by this call is rolled back (no orphan artifact, no
- * orphan sidecar). Re-publishing an identical Digest at an existing Native Path
- * is idempotent (no-op success); a stale/different revision is rejected with
- * {@link ReferenceExistsException}. The blocking filesystem calls are isolated
- * on a dedicated scheduler.</p>
+ * <p>References bind a Native Path to a Blob Digest and live under a
+ * configurable data directory ({@code registry-data}/references/{repository}).
+ * Publication is all-or-nothing even across process termination, using a
+ * commit-marker design consistent with the baseline "transient upload
+ * sessions": every reference of the set is first staged into a per-session
+ * staging directory, then the whole set is committed with a single atomic
+ * claim — a commit marker file created with {@code Files.createFile}
+ * (CREATE_NEW). A reader only serves a reference set when its commit marker is
+ * present, so a partially staged set (e.g. artifact staged but checksum sidecar
+ * or A-level metadata not yet) is never observable, and a termination between
+ * staging and commit leaves no visible partial state. A recovery pass removes
+ * any staged/partial set that has no commit marker.</p>
+ *
+ * <p>Publication is conditional and single-writer safe. Writers serialize on a
+ * per-repository commit claim ({@code commits/claim}, CREATE_NEW) so that
+ * concurrent writers cannot both commit different content to the same Native
+ * Path (no last-wins): a publication is rejected with
+ * {@link ReferenceExistsException} (409 Conflict) when the latest committed
+ * session already binds a staged Native Path to a different Digest, and
+ * re-publishing an identical Digest at an existing Native Path is idempotent
+ * (a no-op success). The blocking filesystem calls are isolated on a dedicated
+ * scheduler.</p>
  */
 public final class FilesystemReferenceStore implements ReferenceStore {
+
+    private static final String COMMIT_SUFFIX = ".commit";
+    private static final String CLAIM_FILE = "claim";
+    private static final int MAX_CLAIM_ATTEMPTS = 64;
+    private static final long CLAIM_BACKOFF_MILLIS = 2L;
+    private static final AtomicLong SESSION_SEQUENCE = new AtomicLong();
 
     private final Path referencesDir;
 
     public FilesystemReferenceStore(Path dataDir) {
         this.referencesDir = Objects.requireNonNull(dataDir, "dataDir").resolve("references");
+        recoverBlocking();
     }
 
     @Override
@@ -51,52 +68,109 @@ public final class FilesystemReferenceStore implements ReferenceStore {
     }
 
     private void publishBlocking(String repositoryId, List<ReferenceEntry> entries) throws IOException {
-        List<Path> created = new ArrayList<>();
-        try {
-            for (ReferenceEntry entry : entries) {
-                Path target = resolveReference(repositoryId, entry.path());
-                Files.createDirectories(target.getParent());
-                byte[] content = entry.digest().hex().getBytes(StandardCharsets.UTF_8);
-                // Atomic create-if-absent claim: Files.createFile(target) uses
-                // CREATE_NEW and fails deterministically if the target exists, so
-                // only one writer can ever claim a given Native Path.
-                try {
-                    Files.createFile(target);
-                } catch (java.nio.file.FileAlreadyExistsException existed) {
-                    // Existing reference: idempotent only when the existing Digest
-                    // is identical (same content at the same Native Path); a
-                    // stale/different revision is rejected (409). No code path
-                    // replaces an existing reference with different content.
-                    String existingHex = readExisting(target);
-                    if (existingHex.equals(entry.digest().hex())) {
-                        continue; // idempotent identical duplicate
-                    }
-                    throw stale(target);
+        // Writers serialize on a per-repository commit claim so a conditional
+        // check always runs against a stable latest committed set (no last-wins).
+        for (int attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
+            long sessionId = nextSessionId();
+            Path sessionDir = stagedDir(repositoryId, sessionId);
+            Path commitMarker = commitMarker(repositoryId, sessionId);
+            Files.createDirectories(sessionDir.getParent());
+            Files.createDirectories(sessionDir);
+            Files.createDirectories(commitMarker.getParent());
+            boolean claimed = false;
+            try {
+                // Stage every reference of the set into the session staging dir.
+                // No staged file is visible yet: a reader serves a set only when
+                // its commit marker exists.
+                for (ReferenceEntry entry : entries) {
+                    Path target = resolveSafely(sessionDir, entry.path());
+                    Files.createDirectories(target.getParent());
+                    Files.write(target, entry.digest().hex().getBytes(StandardCharsets.UTF_8));
                 }
-                // We won the atomic claim; write the reference content into the
-                // freshly created file.
-                Files.write(target, content);
-                created.add(target);
+                if (!acquireClaim(repositoryId)) {
+                    // Another writer holds the commit claim; it will release it
+                    // after committing. Retry the whole publication so the
+                    // conditional check below always runs under the claim.
+                    deleteRecursively(sessionDir);
+                    if (attempt + 1 < MAX_CLAIM_ATTEMPTS) {
+                        backoff();
+                    }
+                    continue;
+                }
+                claimed = true;
+                try {
+                    // Conditional single-writer check: reject (409) if the latest
+                    // committed session already binds any staged Native Path to a
+                    // different Digest; identical re-publication is idempotent.
+                    checkConditional(repositoryId, entries);
+                    // Single atomic claim: CREATE_NEW commit marker. Once it
+                    // exists the whole staged set is visible; a reader serves it
+                    // only when the marker is present, so a partial staged set is
+                    // never observable.
+                    Files.createFile(commitMarker);
+                } finally {
+                    // Release the commit claim so the next writer can proceed.
+                    Files.deleteIfExists(claimFile(repositoryId));
+                }
+                return;
+            } catch (IOException | RuntimeException failure) {
+                // A staged set without a commit marker is never visible; remove it
+                // (no orphan artifact/sidecar) and drop any marker we created.
+                deleteRecursively(sessionDir);
+                Files.deleteIfExists(commitMarker);
+                if (claimed) {
+                    Files.deleteIfExists(claimFile(repositoryId));
+                }
+                throw failure;
             }
-        } catch (IOException | RuntimeException failure) {
-            // Roll back every reference published by this call so a rejected
-            // publication never leaves partial reference state (no orphan
-            // artifact/sidecar). This covers generic I/O failure and stale-revision
-            // conflicts, not only FileAlreadyExistsException.
-            for (Path createdPath : created) {
-                Files.deleteIfExists(createdPath);
-            }
-            throw failure;
+        }
+        // The commit claim stayed contended for too long; report the publication
+        // as stale (409) rather than committing alongside another writer.
+        throw stale(entries.get(0).path());
+    }
+
+    private void backoff() {
+        try {
+            Thread.sleep(CLAIM_BACKOFF_MILLIS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
-    private ReferenceExistsException stale(Path target) {
-        return new ReferenceExistsException(
-            "a different revision is already published at this registry Native Path; publication rejected (409)");
+    /**
+     * Acquires the per-repository commit claim with CREATE_NEW; returns
+     * {@code true} only when this writer wins the single atomic claim.
+     */
+    private boolean acquireClaim(String repositoryId) throws IOException {
+        try {
+            Files.createFile(claimFile(repositoryId));
+            return true;
+        } catch (java.nio.file.FileAlreadyExistsException contended) {
+            return false;
+        }
     }
 
-    private String readExisting(Path target) throws IOException {
-        return new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
+    private void checkConditional(String repositoryId, List<ReferenceEntry> entries) throws IOException {
+        long current = latestCommittedSession(repositoryId);
+        if (current < 0) {
+            return; // no committed set yet: nothing to conflict with
+        }
+        Path currentDir = stagedDir(repositoryId, current);
+        for (ReferenceEntry entry : entries) {
+            Path target = resolveSafely(currentDir, entry.path());
+            if (Files.exists(target)) {
+                String existingHex = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
+                if (!existingHex.equals(entry.digest().hex())) {
+                    throw stale(entry.path());
+                }
+            }
+        }
+    }
+
+    private ReferenceExistsException stale(NativePath path) {
+        return new ReferenceExistsException(
+            "a different revision is already published at registry Native Path '" + path
+                + "'; publication rejected (409)");
     }
 
     @Override
@@ -106,7 +180,11 @@ public final class FilesystemReferenceStore implements ReferenceStore {
     }
 
     private Digest resolveBlocking(String repositoryId, NativePath path) throws IOException {
-        Path target = resolveReference(repositoryId, path);
+        long sessionId = latestCommittedSession(repositoryId);
+        if (sessionId < 0) {
+            return null; // no committed set: pending references are invisible
+        }
+        Path target = resolveSafely(stagedDir(repositoryId, sessionId), path);
         if (!Files.exists(target)) {
             return null;
         }
@@ -114,17 +192,142 @@ public final class FilesystemReferenceStore implements ReferenceStore {
         return new Digest(hex);
     }
 
-    private Path resolveReference(String repositoryId, NativePath path) {
-        return resolveSafely(referencesDir, repositoryId, path);
+    /**
+     * Returns the id of the latest committed session (the visible set), or -1
+     * when no commit marker exists.
+     */
+    private long latestCommittedSession(String repositoryId) throws IOException {
+        Path commitsDir = referencesDir.resolve(repositoryId).resolve("commits");
+        if (!Files.isDirectory(commitsDir)) {
+            return -1;
+        }
+        long latest = -1;
+        try (Stream<Path> files = Files.list(commitsDir)) {
+            List<Path> markers = files.filter(Files::isRegularFile).toList();
+            for (Path marker : markers) {
+                String name = marker.getFileName().toString();
+                if (name.endsWith(COMMIT_SUFFIX)) {
+                    long id = parseSessionId(name);
+                    if (id > latest) {
+                        latest = id;
+                    }
+                }
+            }
+        }
+        return latest;
+    }
+
+    /**
+     * Recovery pass (startup): removes any staged/partial set that has no commit
+     * marker, drops any orphan commit marker whose staged set is absent, and
+     * removes an orphan commit claim left by a terminated writer.
+     */
+    private void recoverBlocking() {
+        if (!Files.isDirectory(referencesDir)) {
+            return;
+        }
+        try (Stream<Path> repos = Files.list(referencesDir)) {
+            List<Path> repoDirs = repos.filter(Files::isDirectory).toList();
+            for (Path repoDir : repoDirs) {
+                recoverRepository(repoDir);
+            }
+        } catch (IOException e) {
+            // Recovery is best-effort; a failure must not take the store down.
+        }
+    }
+
+    private void recoverRepository(Path repoDir) throws IOException {
+        Path stagingDir = repoDir.resolve("staging");
+        if (Files.isDirectory(stagingDir)) {
+            try (Stream<Path> sessions = Files.list(stagingDir)) {
+                List<Path> sessionDirs = sessions.filter(Files::isDirectory).toList();
+                for (Path sessionDir : sessionDirs) {
+                    long id = parseSessionId(sessionDir.getFileName().toString());
+                    if (!Files.exists(commitMarker(repoDir, id))) {
+                        deleteRecursively(sessionDir);
+                    }
+                }
+            }
+        }
+        Path commitsDir = repoDir.resolve("commits");
+        if (Files.isDirectory(commitsDir)) {
+            try (Stream<Path> markers = Files.list(commitsDir)) {
+                List<Path> markerFiles = markers.filter(Files::isRegularFile).toList();
+                for (Path marker : markerFiles) {
+                    String name = marker.getFileName().toString();
+                    if (name.endsWith(COMMIT_SUFFIX)) {
+                        long id = parseSessionId(name);
+                        if (!Files.isDirectory(stagedDir(repoDir, id))) {
+                            Files.deleteIfExists(marker);
+                        }
+                    } else if (name.equals(CLAIM_FILE)) {
+                        // An orphan claim means a writer terminated mid-commit;
+                        // its staged set has no marker and is removed above.
+                        Files.deleteIfExists(marker);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Generates a monotonically increasing, unique session id: the current time
+     * shifted left plus a per-process sequence to disambiguate concurrent
+     * writers in the same millisecond.
+     */
+    private long nextSessionId() {
+        long millis = System.currentTimeMillis();
+        long seq = SESSION_SEQUENCE.getAndIncrement() & 0xFFF;
+        return (millis << 12) | seq;
+    }
+
+    private long parseSessionId(String name) {
+        String base = name;
+        if (base.endsWith(COMMIT_SUFFIX)) {
+            base = base.substring(0, base.length() - COMMIT_SUFFIX.length());
+        }
+        return Long.parseLong(base);
+    }
+
+    private Path stagedDir(String repositoryId, long sessionId) {
+        return referencesDir.resolve(repositoryId).resolve("staging").resolve(Long.toString(sessionId));
+    }
+
+    private Path stagedDir(Path repoDir, long sessionId) {
+        return repoDir.resolve("staging").resolve(Long.toString(sessionId));
+    }
+
+    private Path commitMarker(String repositoryId, long sessionId) {
+        return referencesDir.resolve(repositoryId).resolve("commits").resolve(sessionId + COMMIT_SUFFIX);
+    }
+
+    private Path commitMarker(Path repoDir, long sessionId) {
+        return repoDir.resolve("commits").resolve(sessionId + COMMIT_SUFFIX);
+    }
+
+    private Path claimFile(String repositoryId) {
+        return referencesDir.resolve(repositoryId).resolve("commits").resolve(CLAIM_FILE);
+    }
+
+    private void deleteRecursively(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            List<Path> paths = walk.sorted((a, b) -> b.compareTo(a)).toList();
+            for (Path p : paths) {
+                Files.deleteIfExists(p);
+            }
+        }
     }
 
     /**
      * Resolves segments under {@code root} after normalizing "." and ".." and
      * rejects any segment that would escape the data directory.
      */
-    private Path resolveSafely(Path root, String repositoryId, NativePath path) {
+    private Path resolveSafely(Path root, NativePath path) {
         Path base = root.toAbsolutePath().normalize();
-        Path resolved = base.resolve(repositoryId);
+        Path resolved = base;
         for (String segment : path.segments()) {
             if (segment.equals(".") || segment.equals("..")) {
                 throw new IllegalArgumentException("path segment '" + segment + "' is not allowed");
