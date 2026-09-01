@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
@@ -151,17 +152,20 @@ public final class FilesystemReferenceStore implements ReferenceStore {
     }
 
     private void checkConditional(String repositoryId, List<ReferenceEntry> entries) throws IOException {
-        long current = latestCommittedSession(repositoryId);
-        if (current < 0) {
-            return; // no committed set yet: nothing to conflict with
-        }
-        Path currentDir = stagedDir(repositoryId, current);
+        // References accumulate across all committed sessions: publishing a new
+        // Native Path must not hide previously committed references, and a
+        // conditional check must see every committed binding, not only the
+        // latest session. Search committed sessions newest-to-oldest.
+        List<Long> sessions = committedSessionsDescending(repositoryId);
         for (ReferenceEntry entry : entries) {
-            Path target = resolveSafely(currentDir, entry.path());
-            if (Files.exists(target)) {
-                String existingHex = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
-                if (!existingHex.equals(entry.digest().hex())) {
-                    throw stale(entry.path());
+            for (long sessionId : sessions) {
+                Path target = resolveSafely(stagedDir(repositoryId, sessionId), entry.path());
+                if (Files.exists(target)) {
+                    String existingHex = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
+                    if (!existingHex.equals(entry.digest().hex())) {
+                        throw stale(entry.path());
+                    }
+                    break; // an identical binding exists -> idempotent
                 }
             }
         }
@@ -180,41 +184,42 @@ public final class FilesystemReferenceStore implements ReferenceStore {
     }
 
     private Digest resolveBlocking(String repositoryId, NativePath path) throws IOException {
-        long sessionId = latestCommittedSession(repositoryId);
-        if (sessionId < 0) {
-            return null; // no committed set: pending references are invisible
+        // References accumulate across all committed sessions: a previously
+        // committed Native Path remains resolvable after later publications.
+        // Return the Digest from the newest committed session that binds path.
+        List<Long> sessions = committedSessionsDescending(repositoryId);
+        for (long sessionId : sessions) {
+            Path target = resolveSafely(stagedDir(repositoryId, sessionId), path);
+            if (Files.exists(target)) {
+                String hex = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
+                return new Digest(hex);
+            }
         }
-        Path target = resolveSafely(stagedDir(repositoryId, sessionId), path);
-        if (!Files.exists(target)) {
-            return null;
-        }
-        String hex = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
-        return new Digest(hex);
+        return null; // no committed binding for this Native Path
     }
 
     /**
-     * Returns the id of the latest committed session (the visible set), or -1
-     * when no commit marker exists.
+     * Returns the ids of all committed sessions, newest first. References
+     * accumulate across sessions, so resolution and conditional checks must
+     * consider every committed session, not only the latest.
      */
-    private long latestCommittedSession(String repositoryId) throws IOException {
+    private List<Long> committedSessionsDescending(String repositoryId) throws IOException {
         Path commitsDir = referencesDir.resolve(repositoryId).resolve("commits");
         if (!Files.isDirectory(commitsDir)) {
-            return -1;
+            return List.of();
         }
-        long latest = -1;
+        List<Long> ids = new ArrayList<>();
         try (Stream<Path> files = Files.list(commitsDir)) {
             List<Path> markers = files.filter(Files::isRegularFile).toList();
             for (Path marker : markers) {
                 String name = marker.getFileName().toString();
                 if (name.endsWith(COMMIT_SUFFIX)) {
-                    long id = parseSessionId(name);
-                    if (id > latest) {
-                        latest = id;
-                    }
+                    ids.add(parseSessionId(name));
                 }
             }
         }
-        return latest;
+        ids.sort((a, b) -> Long.compare(b, a)); // newest first
+        return ids;
     }
 
     /**
