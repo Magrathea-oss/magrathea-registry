@@ -99,16 +99,30 @@ public final class FilesystemReferenceStore implements ReferenceStore {
                     continue;
                 }
                 claimed = true;
+                boolean hasNewEntries;
                 try {
-                    // Conditional single-writer check: reject (409) if the latest
-                    // committed session already binds any staged Native Path to a
-                    // different Digest; identical re-publication is idempotent.
-                    checkConditional(repositoryId, entries);
-                    // Single atomic claim: CREATE_NEW commit marker. Once it
-                    // exists the whole staged set is visible; a reader serves it
-                    // only when the marker is present, so a partial staged set is
-                    // never observable.
-                    Files.createFile(commitMarker);
+                    // Conditional single-writer check: reject (409) if any
+                    // committed session already binds a staged Native Path to a
+                    // different Digest; returns true only when at least one
+                    // staged entry still has no committed binding (a new
+                    // reference that must become visible).
+                    hasNewEntries = checkConditional(repositoryId, entries);
+                    if (hasNewEntries) {
+                        // Single atomic claim: CREATE_NEW commit marker. Once
+                        // it exists the whole staged set is visible; a reader
+                        // serves it only when the marker is present, so a
+                        // partial staged set is never observable.
+                        Files.createFile(commitMarker);
+                    } else {
+                        // True idempotent no-op: every staged entry already
+                        // binds an identical Digest in a committed session.
+                        // Creating another committed session/commit marker
+                        // would be a redundant publication; the stored
+                        // reference must not change. Remove this transient
+                        // staging set (it has no marker, so it was never
+                        // observable to readers).
+                        deleteRecursively(sessionDir);
+                    }
                 } finally {
                     // Release the commit claim so the next writer can proceed.
                     Files.deleteIfExists(claimFile(repositoryId));
@@ -151,12 +165,25 @@ public final class FilesystemReferenceStore implements ReferenceStore {
         }
     }
 
-    private void checkConditional(String repositoryId, List<ReferenceEntry> entries) throws IOException {
-        // References accumulate across all committed sessions: publishing a new
-        // Native Path must not hide previously committed references, and a
-        // conditional check must see every committed binding, not only the
-        // latest session. Search committed sessions newest-to-oldest.
+    /**
+     * Conditional single-writer check against every committed session.
+     *
+     * <p>References accumulate across all committed sessions: publishing a new
+     * Native Path must not hide previously committed references, and a
+     * conditional check must see every committed binding, not only the latest
+     * session. Search committed sessions newest-to-oldest. Rejects with
+     * {@link ReferenceExistsException} when a committed session binds a staged
+     * Native Path to a different Digest; returns {@code true} when at least one
+     * staged entry has no committed binding yet (the publication must commit a
+     * new session), and {@code false} when every staged entry already binds an
+     * identical Digest (a true idempotent no-op, which must not create a
+     * redundant committed session or commit marker).</p>
+     */
+    private boolean checkConditional(String repositoryId, List<ReferenceEntry> entries) throws IOException {
         List<Long> sessions = committedSessionsDescending(repositoryId);
+        // No committed session exists yet: every staged entry is new, so the
+        // publication must commit (never treat a virgin store as a no-op).
+        boolean hasNewEntries = sessions.isEmpty() && !entries.isEmpty();
         for (ReferenceEntry entry : entries) {
             for (long sessionId : sessions) {
                 Path target = resolveSafely(stagedDir(repositoryId, sessionId), entry.path());
@@ -166,9 +193,14 @@ public final class FilesystemReferenceStore implements ReferenceStore {
                         throw stale(entry.path());
                     }
                     break; // an identical binding exists -> idempotent
+                } else if (sessionId == sessions.get(sessions.size() - 1)) {
+                    // No committed session binds this Native Path at all:
+                    // a new reference, so the publication must commit.
+                    hasNewEntries = true;
                 }
             }
         }
+        return hasNewEntries;
     }
 
     private ReferenceExistsException stale(NativePath path) {
