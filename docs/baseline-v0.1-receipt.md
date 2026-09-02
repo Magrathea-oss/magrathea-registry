@@ -81,3 +81,4 @@ OCI terms: Ping, Upload Session, Manifest, Tag, Blob Mount.
 ## Change History
 
 - `2026-08-19`: baseline created from user design conversation; no approved changes.
+- `2026-09-02`: user-approved exception to the "no hand-written structured-string concatenation" constraint: the Maven checksum sidecar wire format `<digest-hex>  <basename>` may be constructed manually inside the infrastructure adapter `Sha256ChecksumSidecarGenerator` (application port `ChecksumSidecarGenerator`), because it is a standard Maven checksum sidecar layout with no maintained library producing it. This exception applies only to that sidecar generator and does not relax any other wire-format or domain rule. Recorded in response to requirements-quality-reviewer finding `UNAPPROVED_REQUIREMENT_DRIFT`.
