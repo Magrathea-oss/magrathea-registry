@@ -79,7 +79,7 @@ public final class ProfileCompilationController {
     }
 
     private Mono<ProfileDocument> parseEntry(String entry) {
-        return parser.parse(resolveYaml(entry));
+        return Mono.defer(() -> parser.parse(resolveYaml(entry)));
     }
 
     /**
