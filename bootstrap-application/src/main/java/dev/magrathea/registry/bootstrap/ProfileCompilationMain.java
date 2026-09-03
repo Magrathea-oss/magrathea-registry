@@ -6,6 +6,8 @@ import dev.magrathea.registry.application.ProfileInheritanceCycleException;
 import dev.magrathea.registry.infrastructure.SnakeYamlProfileParser;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
@@ -19,42 +21,80 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Runnable prototype main for profile compilation (REQ-PRO-001).
+ * Runnable CLI main for profile compilation (REQ-PRO-001).
  *
  * <p>Composition root: loads profile YAML, parses it via the infrastructure adapter,
- * compiles the profile set via the application use case, and prints the result
- * (validated abstract vs instantiated repository). With no arguments it compiles
- * every bundled profile discovered by scanning the classpath {@code /profiles/}
- * directory (package-manager-neutral: no profile id is hard-coded); with arguments
- * it compiles the given profile files or classpath resource stems (relative to
- * {@code /profiles/}).</p>
+ * compiles the profile set via the application use case, and reports the result
+ * (validated abstract vs instantiated repository) through slf4j logging. With no
+ * arguments it compiles every bundled profile discovered by scanning the classpath
+ * {@code /profiles/} directory (package-manager-neutral: no profile id is hard-coded);
+ * with arguments it compiles the given profile files or classpath resource stems
+ * (relative to {@code /profiles/}).</p>
+ *
+ * <p>Exit codes: {@code 0} on successful compilation; {@code 1} when a profile input
+ * cannot be found or read (expected user error — logged without a stack-trace dump);
+ * {@code 2} when compilation rejects the profile set (inheritance cycle) so shell
+ * scripts can distinguish a missing input from a rejected profile set.</p>
+ *
+ * <p>The two {@code block()} calls below are the CLI runtime boundary: the process
+ * entry point subscribes the reactive parser and compilation chains once per run.
+ * They sit inside clearly handled paths and are never part of a reactive request
+ * chain.</p>
  */
 public final class ProfileCompilationMain {
 
-    public static void main(String[] args) throws IOException {
-        List<String> inputs = args.length > 0 ? List.of(args) : bundledProfileInputs();
+    private static final Logger log = LoggerFactory.getLogger(ProfileCompilationMain.class);
+
+    /** Exit code 0: the profile set compiled successfully. */
+    private static final int EXIT_OK = 0;
+    /** Exit code 1: a profile input could not be found or read (expected user error). */
+    private static final int EXIT_INPUT_ERROR = 1;
+    /** Exit code 2: compilation rejected the profile set (inheritance cycle). */
+    private static final int EXIT_REJECTED = 2;
+
+    public static void main(String[] args) {
+        System.exit(compile(args));
+    }
+
+    private static int compile(String[] args) {
+        List<String> inputs;
+        try {
+            inputs = args.length > 0 ? List.of(args) : bundledProfileInputs();
+        } catch (IOException e) {
+            log.error("Profile inputs could not be read: {}", e.getMessage());
+            return EXIT_INPUT_ERROR;
+        }
 
         ProfileYamlParser parser = new SnakeYamlProfileParser();
         ProfileCompilationService service = new ProfileCompilationService();
 
         List<ProfileDocument> documents = new ArrayList<>();
         for (String input : inputs) {
-            String yaml = readYaml(input);
-            documents.add(parser.parse(yaml).block());
-        }
-
-        System.out.println("Magrathea Registry profile-compilation prototype (REQ-PRO-001)");
-        System.out.println("Compiling " + documents.size() + " profile(s): " + inputs);
-
-        try {
-            List<ProfileCompilationResult> results = service.compile(documents).collectList().block();
-            for (ProfileCompilationResult result : results) {
-                System.out.println("  " + format(result));
+            try {
+                String yaml = readYaml(input);
+                documents.add(parser.parse(yaml).block());
+            } catch (IOException e) {
+                log.error("{}", e.getMessage());
+                return EXIT_INPUT_ERROR;
             }
-        } catch (ProfileInheritanceCycleException e) {
-            System.out.println("  REJECTED: " + e.getMessage());
-            System.out.println("  No Repository is instantiated from any profile in the cycle.");
         }
+
+        log.info("Magrathea Registry profile-compilation CLI (REQ-PRO-001)");
+        log.info("Compiling {} profile(s): {}", documents.size(), inputs);
+
+        List<ProfileCompilationResult> results;
+        try {
+            results = service.compile(documents).collectList().block();
+        } catch (ProfileInheritanceCycleException e) {
+            log.error("REJECTED: {}", e.getMessage());
+            log.error("No Repository is instantiated from any profile in the cycle.");
+            return EXIT_REJECTED;
+        }
+
+        for (ProfileCompilationResult result : results) {
+            log.info("{}", format(result));
+        }
+        return EXIT_OK;
     }
 
     private static String format(ProfileCompilationResult result) {
