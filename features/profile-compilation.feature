@@ -38,3 +38,10 @@ Feature: Compile profiles into repositories without mounting abstract behavior
     When the Registry compiles the cyclic profile set
     Then the Registry rejects compilation with an inheritance cycle error
     And no Repository is instantiated from any profile in the cycle
+
+  @functional-requirement @REQ-PRO-001
+  Scenario: Reject an unknown profile identifier with a typed invalid-request outcome
+    Given the Registry is asked to compile the profile id "no-such-profile"
+    When the Registry compiles the requested profile set
+    Then the Registry rejects the request with an invalid-request error naming "no-such-profile" as the unknown profile id
+    And no Repository is instantiated and no Abstract Profile is validated from the unknown identifier
