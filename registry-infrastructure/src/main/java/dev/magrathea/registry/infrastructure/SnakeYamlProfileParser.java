@@ -8,6 +8,7 @@ import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ProtocolBehavior;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.error.YAMLException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -37,7 +38,18 @@ public final class SnakeYamlProfileParser implements ProfileYamlParser {
         // SnakeYaml Yaml is not thread-safe for concurrent load; use a fresh
         // instance per call so concurrent parses never share scanner state.
         Yaml yaml = new Yaml();
-        Object loaded = yaml.load(yamlText);
+        Object loaded;
+        try {
+            loaded = yaml.load(yamlText);
+        } catch (YAMLException parseFailure) {
+            // SnakeYaml syntax/parse failures (ScannerException/ParserException) are
+            // expected input errors for a user-supplied profile document. Translate the
+            // infrastructure exception type into the port's typed
+            // IllegalArgumentException so the inbound adapter maps it to
+            // 400 INVALID_REQUEST instead of escaping as HTTP 500.
+            throw new IllegalArgumentException(
+                "invalid profile YAML: " + parseFailure.getMessage());
+        }
         if (!(loaded instanceof Map<?, ?> fields)) {
             throw new IllegalArgumentException("profile YAML must be a mapping");
         }
