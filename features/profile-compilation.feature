@@ -13,7 +13,7 @@ Feature: Compile profiles into repositories without mounting abstract behavior
   - In the MVP, a Concrete Profile cannot add or replace protocol rules; it can only select and parameterize bundled behavior.
   - Profile inheritance must be acyclic; a cycle is rejected at compilation.
 
-  @functional-requirement @not-implemented @REQ-PRO-001
+  @functional-requirement @implemented-and-validated @REQ-PRO-001
   Scenario: Validate an Abstract Profile without mounting it
     Given an Abstract Profile "maven-hosted" is registered in the Registry
     And "maven-hosted" declares hosted behavior without a Native Path
@@ -22,7 +22,7 @@ Feature: Compile profiles into repositories without mounting abstract behavior
     And the Registry records "maven-hosted" as validated and abstract
     And the Registry never mounts "maven-hosted" as a Repository
 
-  @functional-requirement @not-implemented @REQ-PRO-001
+  @functional-requirement @implemented-and-validated @REQ-PRO-001
   Scenario: Instantiate a Concrete Profile as a Repository
     Given a Concrete Profile "team-releases" inherits the Abstract Profile "maven-hosted"
     And "team-releases" selects the hosted behavior and declares Native Path "team-releases"
@@ -30,7 +30,7 @@ Feature: Compile profiles into repositories without mounting abstract behavior
     Then the Registry instantiates a Repository of Kind hosted at Native Path "team-releases"
     And the Repository "team-releases" is mountable in the Registry
 
-  @functional-requirement @not-implemented @REQ-PRO-001
+  @functional-requirement @implemented-and-validated @REQ-PRO-001
   Scenario: Reject an inheritance cycle at compilation
     Given the Abstract Profile "docker-group" inherits the Concrete Profile "edge-group"
     And the Concrete Profile "edge-group" inherits the Abstract Profile "docker-hosted"
@@ -39,7 +39,7 @@ Feature: Compile profiles into repositories without mounting abstract behavior
     Then the Registry rejects compilation with an inheritance cycle error
     And no Repository is instantiated from any profile in the cycle
 
-  @functional-requirement @REQ-PRO-001
+  @functional-requirement @implemented-and-validated @REQ-PRO-001
   Scenario: Reject an unknown profile identifier with a typed invalid-request outcome
     Given the Registry is asked to compile the profile id "no-such-profile"
     When the Registry compiles the requested profile set
