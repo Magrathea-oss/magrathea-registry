@@ -44,12 +44,36 @@ exists for it.
 * Conditional-update failures are surfaced as `409 Conflict`; immutability violations as
   immutability errors; profile compilation rejects inheritance cycles; mounting rejects
   duplicate names and missing/cyclic wiring.
+* **Typed invalid-request outcomes (implementation-informed)** — profile-resolution
+  failures are mapped to `400 INVALID_REQUEST`, never a generic `500`: an unknown profile
+  identifier yields `400 INVALID_REQUEST` because the controller defers profile
+  resolution into the typed outcome (commit `ab96784`), and malformed inline YAML is
+  translated from SnakeYAML syntax errors to a typed failure so it also produces
+  `400 INVALID_REQUEST` (commit `1f1b48f`). Inheritance-cycle rejection is surfaced as
+  `409 Conflict`. Status: implementation-informed from pinned commits; needs-review if
+  the mapping contract is extended beyond profile compilation.
 
 == 8.5 Observability
 
 * Reactive guard: production packages never block; backend adapters bridge asynchronous
   I/O without `get`/`join`/`block`/`blockLast`; `subscribe()` only at the runtime boundary.
   (REQ-ARCH-001)
+* **Logging (implementation-informed)** — slf4j is adopted only inside the
+  bootstrap-application boundary classes; it is absent from `registry-domain`,
+  `registry-application`, and `registry-repository-application` sources. Observed:
+  `ProfileCompilationMain` logs an INFO CLI banner plus per-profile result lines and maps
+  CLI outcomes to exit codes 0/1/2 (`EXIT_OK` / `EXIT_INPUT_ERROR` /
+  `EXIT_REJECTED`), logging input errors at ERROR without a stack dump;
+  `BundledRepositoryComposer` logs the mounted-repositories INFO line
+  (`Mounted {} repositories from bundled profiles: {}`) and logs rejected composition at
+  ERROR so startup fails fast; `RegistryCompositionRoot` is a thin `@Configuration`
+  delegation with no logging. Census at HEAD `31c02f4`: `System.out`/`System.err`
+  `println` occurrences in production sources = 0; `.block()` occurrences in production
+  sources = exactly 3 (two CLI runtime-boundary sites in `ProfileCompilationMain`, one in
+  `BundledRepositoryComposer`).
+* Status note: the logging evidence above is pinned to the implementation census at HEAD
+  `31c02f4`; any later structural change requires re-verification before this section is
+  cited as current.
 
 == 8.6 Testing and documentation conventions
 

@@ -6,9 +6,10 @@ Reactive + Java 21 with a database-free MVP. The code never names a package mana
 
 ## Status (headline)
 
-**Phase 1 EARLY architecture documentation.** MVP scope: hosted + Maven SNAPSHOT
-scheduled; proxy/group/OCI deferred. All Gherkin production scenarios are
-`@not-implemented` (see the requirements appendix).
+**MVP implementation started.** MVP scope: hosted + Maven SNAPSHOT scheduled;
+proxy/group/OCI deferred. Gherkin status: REQ-MVN-001 and REQ-PRO-001 scenarios are
+`@implemented-and-validated`; the remaining scenarios are `@not-implemented` (see the
+requirements appendix for declared/observed reconciliation).
 
 ## Architecture
 
@@ -25,7 +26,7 @@ The ARC42 architecture documentation is the central integrated narrative:
 
 - [Requirements appendix](docs/arc42/appendix-requirements.adoc) — use-case catalogue,
   use-case-to-Gherkin mapping, and Gherkin scenario listing.
-- Feature files: `features/*.feature` (7 files, 26 scenarios).
+- Feature files: `features/*.feature` (7 files, 29 scenarios).
 
 ## Build and run
 

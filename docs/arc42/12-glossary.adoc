@@ -58,6 +58,8 @@ requirement or ADR.
 | Mono / Flux | Reactive Streams publishers with natural cardinality (0..1 / 0..N) | application | baseline constraints | REQ-ARCH-001 |
 | Runtime boundary | The only place `subscribe()` is allowed | bootstrap-application | baseline constraints | REQ-ARCH-001 |
 | Thin adapter | Adapter following extract -> delegate -> response; no domain rules | adapters | AGENTS.md | cross-cutting |
+| BundledRepositoryComposer | Startup composition of bundled `/profiles/*.yaml` into the RepositoryRegistry; fails fast at ERROR when a composition is rejected | bootstrap-application | implementation commit `72c20aa` | REQ-PRO-002 |
+| Typed invalid-request outcome | INVALID_REQUEST error mapping: unknown profile identifier and malformed inline YAML both produce `400 INVALID_REQUEST` instead of a generic server error | adapters | implementation commits `ab96784`, `1f1b48f` | REQ-PRO-001 |
 
 == 12.5 Status notes
 

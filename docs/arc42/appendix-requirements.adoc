@@ -1,6 +1,7 @@
 = Appendix — Executable Requirements Catalogue
 
-*Status: GENERATED from Gherkin feature files (all scenarios `@not-implemented`). Owner: arc42.*
+*Status: GENERATED from Gherkin feature files (7 files, 29 scenarios: 10
+`@implemented-and-validated`, 19 `@not-implemented`). Owner: arc42.*
 *Feature root: `features/`. Baseline: `MAGRT-REG-BASELINE-V0.1-20260819`.*
 
 This appendix owns the executable requirements catalogue: PlantUML use-case overview
@@ -70,11 +71,12 @@ use-cases have no feature file and are not yet catalogued as scenarios.
 
 === UC-PROFILE-COMPILATION — REQ-PRO-001 (`features/profile-compilation.feature`)
 
-Declared status per scenario: `@not-implemented`.
+Declared status per scenario: `@implemented-and-validated`.
 
 * Scenario: Validate an Abstract Profile without mounting it
 * Scenario: Instantiate a Concrete Profile as a Repository
 * Scenario: Reject an inheritance cycle at compilation
+* Scenario: Reject an unknown profile identifier with a typed invalid-request outcome
 
 === UC-REPOSITORY-MOUNTING — REQ-PRO-002 (`features/repository-mounting.feature`)
 
@@ -106,12 +108,14 @@ Declared status per scenario: `@not-implemented`.
 
 === UC-MAVEN-HOSTED — REQ-MVN-001 (`features/maven-hosted.feature`)
 
-Declared status per scenario: `@not-implemented`.
+Declared status per scenario: `@implemented-and-validated`.
 
 * Scenario: Upload a release artifact by Native Path
 * Scenario: Read a release artifact by Native Path
 * Scenario: Generate a checksum sidecar from the Registry-computed Digest
 * Scenario: Generate artifact-level metadata deterministically
+* Scenario: Reject a deploy to an unconfigured repository
+* Scenario: Concurrent publish enforces single-writer conditional update
 
 === UC-MAVEN-SNAPSHOT — REQ-MVN-002 (`features/maven-snapshot.feature`)
 
@@ -133,33 +137,42 @@ Declared status per scenario: `@not-implemented`.
 
 The MVP declares Story BDD (Cucumber) as the validation mode for the functional and
 non-functional scenarios above. Focused pure-domain behavior (e.g. `SnapshotVersion`)
-uses Spec BDD (javaspec). No validation has been executed yet — all scenarios are
-`@not-implemented`.
+uses Spec BDD (javaspec). Cucumber validation has been executed for REQ-MVN-001
+(`MavenHostedCucumberIT`, whole feature, glue `dev.magrathea.registry.acceptance`) and
+REQ-PRO-001 (`ProfileCompilationCucumberIT`, tag filter `not @not-implemented`); the
+remaining requirements are still `@not-implemented` and not yet executed.
 
 == A.6 Declared and observed implementation status
 
-Declared status (from Gherkin tags): every production scenario is `@not-implemented`.
-Totals reconcile with Gherkin: 7 feature files, 26 scenarios, 7 requirement IDs present
-(`REQ-PRO-001`, `REQ-PRO-002`, `REQ-CAS-001`, `REQ-REF-001`, `REQ-MVN-001`, `REQ-MVN-002`,
-`REQ-ARCH-001`).
+Declared status (from Gherkin tags): 10 production scenarios are
+`@implemented-and-validated` (all 6 REQ-MVN-001 and all 4 REQ-PRO-001 scenarios); the
+remaining 19 are `@not-implemented`. Totals reconcile with Gherkin at HEAD `31c02f4`:
+7 feature files, 29 scenarios, 7 requirement IDs present (`REQ-PRO-001`, `REQ-PRO-002`,
+`REQ-CAS-001`, `REQ-REF-001`, `REQ-MVN-001`, `REQ-MVN-002`, `REQ-ARCH-001`).
 
-Observed implementation status: **no semantic validation evidence yet**. One javaspec
-pure-domain slice (`SnapshotVersion` ordering/successor, commit
-`aeccf6682ce51c3288274a43a1ae17bfea286c84`) is **implementation-informed** at code level,
-with its sealed raw event stream captured and dataset episode `0004` recorded as
-`CURATED_SFT`. It does not upgrade the declared `@not-implemented` status of any
-production scenario. Observed validation is recorded separately and never stronger than
-actual evidence.
+Observed implementation status (recorded separately; never stronger than the declared
+status or actual evidence):
+
+* Cucumber: `MavenHostedCucumberIT` executed REQ-MVN-001 with 6 passed / 0 failed /
+  0 skipped / 0 pending; `ProfileCompilationCucumberIT` executed REQ-PRO-001 with
+  4 passed / 0 failed / 0 skipped / 0 pending; live HTTP evidence was additionally
+  collected on a deployed instance for the hosted and profile-compilation paths.
+* Spec BDD (javaspec), code-level only: `SnapshotVersion` ordering/successor (commit
+  `aeccf6682ce51c3288274a43a1ae17bfea286c84`) and the `SnapshotState` slices are
+  **implementation-informed** at code level; the `SnapshotVersion` sealed raw event
+  stream is captured and dataset episode `0004` is recorded as `CURATED_SFT`.
+* Code-level evidence does not upgrade the declared Gherkin status of any scenario;
+  declared and observed statuses stay reconciled in A.7.
 
 == A.7 Status reconciliation
 
 | Metric | Value |
 |---|---|
 | Feature files | 7 |
-| Production scenarios | 26 |
+| Production scenarios | 29 |
 | Requirement IDs present | 7 |
-| Declared status | all `@not-implemented` |
-| Observed validation | none (snapshot slice code-level only) |
+| Declared status | 10 `@implemented-and-validated` (REQ-MVN-001, REQ-PRO-001); 19 `@not-implemented` |
+| Observed validation | Cucumber green: MavenHostedCucumberIT 6/0/0/0, ProfileCompilationCucumberIT 4/0/0/0; javaspec SnapshotVersion/SnapshotState code-level only |
 | Deferred requirements | 3 (`REQ-MVN-003`, `REQ-MVN-004`, `REQ-OCI-001`) |
 
 This appendix will be regenerated/updated by arc42 as Gherkin scenarios are implemented
