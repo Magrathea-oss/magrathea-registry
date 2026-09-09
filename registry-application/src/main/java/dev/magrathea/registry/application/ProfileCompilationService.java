@@ -61,7 +61,8 @@ public final class ProfileCompilationService {
                 }
                 yield new ProfileCompilationResult.InstantiatedRepository(
                     profile,
-                    new Repository(profile.id(), profile.repositoryKind(), profile.nativePath(), protocol));
+                    new Repository(profile.id(), profile.repositoryKind(), profile.nativePath(), protocol,
+                        document.upstream(), document.cache()));
             }
         };
     }

@@ -1,9 +1,11 @@
 package dev.magrathea.registry.infrastructure;
 
+import dev.magrathea.registry.domain.Cache;
 import dev.magrathea.registry.domain.NativePath;
 import dev.magrathea.registry.domain.Profile;
 import dev.magrathea.registry.domain.ProfileKind;
 import dev.magrathea.registry.domain.RepositoryKind;
+import dev.magrathea.registry.domain.Upstream;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ProtocolBehavior;
@@ -61,8 +63,10 @@ public final class SnakeYamlProfileParser implements ProfileYamlParser {
         ProtocolBehavior protocol = parseProtocol(fields.get("protocol"));
 
         NativePath path = nativePath == null ? null : new NativePath(splitPath(nativePath));
+        Upstream upstream = parseUpstream(fields.get("upstream"));
+        Cache cache = parseCache(fields.get("cache"));
         Profile profile = new Profile(id, kind, repositoryKind, path);
-        return new ProfileDocument(profile, inherits, protocol);
+        return new ProfileDocument(profile, inherits, protocol, upstream, cache);
     }
 
     private String requiredString(Map<?, ?> fields, String key) {
@@ -99,6 +103,28 @@ public final class SnakeYamlProfileParser implements ProfileYamlParser {
             case "group" -> new RepositoryKind.Group();
             default -> throw new IllegalArgumentException("unknown repository kind '" + kind + "'");
         };
+    }
+
+    private Upstream parseUpstream(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String s) || s.isBlank()) {
+            throw new IllegalArgumentException("profile YAML field 'upstream' must be a non-blank string");
+        }
+        return new Upstream(s);
+    }
+
+    private Cache parseCache(Object value) {
+        if (value == null) {
+            return null;
+        }
+        // A cache must be a declared non-blank name; a boolean or other non-string
+        // value is rejected (a proxy cache is never invented by the parser).
+        if (!(value instanceof String s) || s.isBlank()) {
+            throw new IllegalArgumentException("profile YAML field 'cache' must be a non-blank string");
+        }
+        return new Cache(s);
     }
 
     private ProtocolBehavior parseProtocol(Object value) {
