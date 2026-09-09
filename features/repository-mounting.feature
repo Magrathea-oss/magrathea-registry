@@ -20,7 +20,7 @@ Feature: Mount repositories under globally unique names with kind-specific const
     Then the Registry mounts Repository "team-releases" with Kind hosted
     And Repository "team-releases" requires no Upstream
 
-  @functional-requirement @not-implemented @REQ-PRO-002
+  @functional-requirement @implemented-and-validated @REQ-PRO-002
   Scenario: Mount a proxy Repository with a declared Upstream and a Cache
     Given a compiled Concrete Profile "central-mirror" of Kind proxy
     And "central-mirror" declares Upstream "https://repo.maven.example.test"
@@ -29,7 +29,7 @@ Feature: Mount repositories under globally unique names with kind-specific const
     Then the Registry mounts Repository "central-mirror" with Kind proxy
     And the mounted Repository "central-mirror" uses the declared Upstream and Cache
 
-  @functional-requirement @not-implemented @REQ-PRO-002
+  @functional-requirement @implemented-and-validated @REQ-PRO-002
   Scenario: Reject mounting a proxy Repository without an Upstream or a Cache
     Given a compiled Concrete Profile "central-mirror" of Kind proxy
     And "central-mirror" declares no Upstream and no Cache
