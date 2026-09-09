@@ -13,7 +13,7 @@ Feature: Mount repositories under globally unique names with kind-specific const
   - A group Repository requires Members that are compatible and acyclic; Member Order and First Valid Member govern group routing and a group may be Read-only.
   - A Repository name is globally unique in the Registry; a duplicate Mount is rejected.
 
-  @functional-requirement @not-implemented @REQ-PRO-002
+  @functional-requirement @implemented-and-validated @REQ-PRO-002
   Scenario: Mount a hosted Repository without an Upstream
     Given a compiled Concrete Profile "team-releases" of Kind hosted
     When an operator mounts Repository "team-releases" in the Registry
