@@ -33,6 +33,10 @@ nel profilo (id, layout del native path, protocollo).
 
 ## 2. Matrice di compatibilità — 25 repository
 
+> **Nota:** le sezioni 2-3 raggruppano per **livello blob storage** (utile per capire
+> il modello generico). Per il **livello protocollo reale** e per la **spec comune
+> per macro-gruppo** (con dettagli per tecnologia) vedere la **sezione 7**.
+
 ### Gruppo A — Content-addressed blob (immutabile, indirizzato per digest)
 
 | Repository | Layout Native Path | Artifact | Addressing | Protocollo | Compatibile hosted? | Creabile ora? |
@@ -189,3 +193,99 @@ Per far funzionare i client reali serve implementare, per tecnologia, il **proto
 che il client parla (adapter/route dedicati), non solo il blob store generico. Ogni
 protocollo è un caso da scoprire e documentare in questa matrice **incrementalmente**
 (un caso alla volta, come richiesto).
+
+## 7. Macro-gruppi di protocollo (spec comune + dettagli diversi)
+
+> **Correzione architetturale (dal feedback utente):** le 25 tecnologie **non sono
+> 25 protocolli separati**. I protocolli internamente appartengono a **macro-gruppi**
+> con una **spec comune** e **alcuni dettagli diversi** per tecnologia. Il registry
+> deve implementare la **spec comune per macro-gruppo** (una volta), e i **dettagli
+> per tecnologia** restano nel profilo (paths, media types, formato indice/metadata).
+> Non serve un adapter per ciascuna delle 25 tecnologie.
+
+### Macro-gruppo A — Content-Addressed Blob (CAS)
+
+**Tecnologie:** Docker, OCI, Git LFS, Hugging Face.
+
+**Spec comune:** identità = digest del contenuto (sha256); blob immutabile indirizzato
+per digest; dedup sul digest; un documento "manifest/config" che **referenzia i blob
+per digest**; flusso upload (inizia → carica → commit/verifica digest); HEAD sul digest
+per dedup; media types e layout **per tecnologia**.
+
+**Dettagli per tecnologia (diversi):**
+
+| Tecnologia | Endpoint/layout reale | Media type | Indice/ref |
+|---|---|---|---|
+| Docker/OCI | `/v2/<name>/manifests/<ref>`, `/v2/<name>/blobs/<digest>`, upload `POST/PATCH/PUT` | `application/vnd.docker.*` / `application/vnd.oci.*` | tag come ref |
+| Git LFS | `POST /<repo>/info/lfs/objects/batch`, upload/download via `href` | `application/vnd.git-lfs+json` | pointer file LFS |
+| Hugging Face | `/<repo>/resolve/<path>`, `POST /api/...` | `X-Linked-Size` / `X-Linked-ETag` | metadata via `?expand=` |
+
+### Macro-gruppo B — Version-Addressed Package
+
+**Tecnologie:** Maven, Gradle, NPM, Cargo, CocoaPods, Composer, Conan, Conda, Helm,
+Pub/Flutter, PyPi, RubyGems, R, NuGet, Go Modules.
+
+**Spec comune:** identità = nome package + versione → path artefatto (immutabile per
+versione); un **indice di versione** (elenco delle versioni disponibili, per la
+risoluzione); download artefatto per nome+versione; il client risolve latest/versione
+→ artefatto.
+
+**Dettagli per tecnologia (diversi):**
+
+| Tecnologia | Indice | Layout artefatto | Formato |
+|---|---|---|---|
+| Maven | `maven-metadata.xml` | `groupId/artifactId/version/artifact-version.jar` (+`.pom`) | XML |
+| PyPI | `/simple/<pkg>/` (HTML) | `<pkg>-<ver>.whl` / `.tar.gz` | wheel/sdist |
+| NPM | `GET /<pkg>` (JSON) | `/<pkg>/-/<tarball>` | `application/vnd.npm.install-v1+json` |
+| RubyGems | `specs.4.8.gz` | `gems/<name>-<ver>.gem` | gem |
+| Cargo | sparse index (`index.crates.io/config.json`, `index/<name>/<ver>`) | `GET /api/v1/crates/<name>/<ver>/download` | crate |
+| Go Modules | `/<mod>/@v/list`, `@latest`, `@v/<ver>.info/.mod/.zip` | `/<mod>/@v/<ver>.zip` | go.mod |
+| NuGet | `v3-flatcontainer/<id>/index.json` | `/<id>/<ver>/<id>.<ver>.nupkg` | nupkg |
+| Helm | `index.yaml` | `/<chart>-<ver>.tgz` | chart |
+| Conda | `repodata.json` per channel | `/<channel>/linux-64/<pkg>.conda` | conda |
+| CocoaPods | `all_pods_versions_*.txt` | `/<name>/<ver>/<name>-<ver>.tar.gz` | pod |
+| Composer | `packages.json` | `p2/<vendor>/<name>.json`, `dist/...` | composer |
+| Conan | `GET /v2/conans/<pkg>/<ver>/...` | `GET /v1/conans/...` | conan |
+| Pub/Flutter | `GET /api/packages/<name>` | `packages/<name>/versions/<ver>/<name>-<ver>.tar.gz` | pub |
+| R | `PACKAGES` | `src/contrib/<pkg>_<ver>.tar.gz` | R package |
+| Gradle | (layout Maven) | come Maven | come Maven |
+
+### Macro-gruppo C — Distribution / Ecosystem
+
+**Tecnologie:** Apt-Get, Pacman, Yum, Ansible, Terraform, P2.
+
+**Spec comune:** **metadata di repository** (indice che descrive l'intero set di
+package + **firma**); package file a path noti (referenziati dal metadata); metadata
+**firmato** (per trust).
+
+**Dettagli per tecnologia (diversi):**
+
+| Tecnologia | Metadata | Package layout | Firma |
+|---|---|---|---|
+| Apt-Get | `Packages.gz` + `Release`/`InRelease` | `pool/.../pkg.deb` | InRelease (signed) |
+| Yum | `repodata/repomd.xml` + `primary.xml.gz`/`filelists.xml.gz` | `Packages/.../pkg.rpm` | repomd.xml (signed) |
+| Pacman | `{repo}.db.tar.gz` + `{repo}.files.tar.gz` | `os/<arch>/pkg.pkg.tar.zst` | `.db` (signed) |
+| Ansible | `collections/index.json` + `collections/ansible_collections/<ns>/<name>/...` | `GET /api/v3/...` | collection |
+| Terraform | `/v1/...` registry protocol | provider/version download | `.terraform` metadata |
+| P2 | `artifacts.xml` + `content.xml` | `plugins/...jar` | p2 (signed) |
+
+### Implicazione per l'implementazione
+
+- **Non** implementare 25 adapter. Implementare **la spec comune per macro-gruppo**
+  (3 macro-gruppi: A, B, C), una volta ciascuna.
+- I **dettagli per tecnologia** (paths, media types, formato indice/metadata) sono
+  **portati dal profilo YAML** (o da un `protocol` esteso nel profilo), non dal codice.
+- Il registry resta **package-manager-agnostic**: il codice espone le **spec di
+  macro-gruppo**, mai il nome di una tecnologia.
+
+### Ordine di implementazione consigliato (per macro-gruppo, non per tecnologia)
+
+1. **Macro-gruppo A (CAS)** — pilota: **Docker Registry V2** (la spec `/v2/` comune a
+   Docker/OCI), poi Git LFS, poi Hugging Face. Il blob store generico già copre il
+   livello blob; serve la **route/spec V2**.
+2. **Macro-gruppo B (version-addressed)** — pilota: **Maven layout** (già parzialmente
+   mappato), poi PyPI simple API, NPM registry API, RubyGems index.
+3. **Macro-gruppo C (distribution)** — pilota: **Apt-Get/Pacman** (metadata firmato).
+
+> Ogni caso reale scoperto va documentato **incrementalmente** in questa matrice
+> (un macro-gruppo alla volta), come richiesto.
