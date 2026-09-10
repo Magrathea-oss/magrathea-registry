@@ -40,12 +40,16 @@ requirement or ADR.
 | maven-metadata.xml | XML metadata document; deterministic canonical output from stored state | adapter | wiki maven-metadata.xml | REQ-MVN-001/002 |
 | Maven Repository Layout | Canonical path convention (release and timestamped SNAPSHOT forms) | registry-domain | wiki Maven-Repository-Layout | REQ-MVN-001/002 |
 
-== 12.3 Proxy / group / OCI terms (deferred)
+== 12.3 Proxy / group / OCI terms
+
+Proxy terms are **confirmed** via REQ-PRO-002 (proxy Repository with a declared Upstream
+and a Cache; rejection without Upstream or Cache — `@implemented-and-validated`). Group
+and OCI terms remain **deferred** (group scenarios `@not-implemented`; OCI out of v0.1).
 
 | Term | Definition | Scope | Source | Related |
 |---|---|---|---|---|
-| Upstream | External repository a proxy fetches through | registry-domain | wiki Repository-Kind | REQ-MVN-003 (deferred) |
-| Cache | Proxy cache with revalidation and negative cache | registry-domain | wiki Repository-Kind | REQ-MVN-003 (deferred) |
+| Upstream | External repository a proxy fetches through | registry-domain | wiki Repository-Kind | REQ-PRO-002 |
+| Cache | Proxy cache with revalidation and negative cache | registry-domain | wiki Repository-Kind | REQ-PRO-002 |
 | Member Order | Group member ordering for routing | registry-domain | wiki Repository-Kind | REQ-MVN-004 (deferred) |
 | First Valid Member | Group routing preference | registry-domain | wiki Repository-Kind | REQ-MVN-004 (deferred) |
 | Read-only | A group may be read-only | registry-domain | wiki Repository-Kind | REQ-MVN-004 (deferred) |

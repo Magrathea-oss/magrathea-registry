@@ -1,7 +1,7 @@
 = Appendix — Executable Requirements Catalogue
 
-*Status: GENERATED from Gherkin feature files (7 files, 29 scenarios: 11
-`@implemented-and-validated`, 18 `@not-implemented`). Owner: arc42.*
+*Status: GENERATED from Gherkin feature files (7 files, 29 scenarios: 13
+`@implemented-and-validated`, 16 `@not-implemented`). Owner: arc42.*
 *Feature root: `features/`. Baseline: `MAGRT-REG-BASELINE-V0.1-20260819`.*
 
 This appendix owns the executable requirements catalogue: PlantUML use-case overview
@@ -80,15 +80,16 @@ Declared status per scenario: `@implemented-and-validated`.
 
 === UC-REPOSITORY-MOUNTING — REQ-PRO-002 (`features/repository-mounting.feature`)
 
-Declared status per scenario: 1 `@implemented-and-validated` (Mount a hosted Repository
-without an Upstream), 5 `@not-implemented`.
+Declared status per scenario: 3 `@implemented-and-validated` (Mount a hosted Repository
+without an Upstream, Mount a proxy Repository with a declared Upstream and a Cache,
+Reject mounting a proxy Repository without an Upstream or a Cache), 3 `@not-implemented`.
 
 * Scenario: Mount a hosted Repository without an Upstream — `@implemented-and-validated`
-* Scenario: Mount a proxy Repository with a declared Upstream and a Cache
-* Scenario: Reject mounting a proxy Repository without an Upstream or a Cache
-* Scenario: Mount a group Repository with acyclic compatible Members
-* Scenario: Reject mounting a group Repository with cyclic or incompatible Members
-* Scenario: Reject a duplicate Mount of a globally unique Repository name
+* Scenario: Mount a proxy Repository with a declared Upstream and a Cache — `@implemented-and-validated`
+* Scenario: Reject mounting a proxy Repository without an Upstream or a Cache — `@implemented-and-validated`
+* Scenario: Mount a group Repository with acyclic compatible Members — `@not-implemented`
+* Scenario: Reject mounting a group Repository with cyclic or incompatible Members — `@not-implemented`
+* Scenario: Reject a duplicate Mount of a globally unique Repository name — `@not-implemented`
 
 === UC-CAS-BLOBSTORE — REQ-CAS-001 (`features/cas-blobstore.feature`)
 
@@ -146,12 +147,14 @@ remaining requirements are still `@not-implemented` and not yet executed.
 
 == A.6 Declared and observed implementation status
 
-Declared status (from Gherkin tags): 11 production scenarios are
+Declared status (from Gherkin tags): 13 production scenarios are
 `@implemented-and-validated` (all 6 REQ-MVN-001, all 4 REQ-PRO-001, and REQ-PRO-002
-scenario "Mount a hosted Repository without an Upstream"); the remaining 18 are
-`@not-implemented`. Totals reconcile with Gherkin at HEAD `40ec6dcc`: 7 feature files,
-29 scenarios, 7 requirement IDs present (`REQ-PRO-001`, `REQ-PRO-002`, `REQ-CAS-001`,
-`REQ-REF-001`, `REQ-MVN-001`, `REQ-MVN-002`, `REQ-ARCH-001`).
+scenarios "Mount a hosted Repository without an Upstream", "Mount a proxy Repository
+with a declared Upstream and a Cache", "Reject mounting a proxy Repository without an
+Upstream or a Cache"); the remaining 16 are `@not-implemented`. Totals reconcile with
+Gherkin at HEAD `5d975fcf`: 7 feature files, 29 scenarios, 7 requirement IDs present
+(`REQ-PRO-001`, `REQ-PRO-002`, `REQ-CAS-001`, `REQ-REF-001`, `REQ-MVN-001`,
+`REQ-MVN-002`, `REQ-ARCH-001`).
 
 Observed implementation status (recorded separately; never stronger than the declared
 status or actual evidence):
@@ -159,14 +162,17 @@ status or actual evidence):
 * Cucumber: `MavenHostedCucumberIT` executed REQ-MVN-001 with 6 passed / 0 failed /
   0 skipped / 0 pending; `ProfileCompilationCucumberIT` executed REQ-PRO-001 with
   4 passed / 0 failed / 0 skipped / 0 pending; `RepositoryMountingCucumberIT` executed
-  REQ-PRO-002 with 6 tests / 0 failed / 0 errors / 0 pending, of which 5 were skipped
-  (`@not-implemented`) and 1 passed (`Mount a hosted Repository without an Upstream`);
-  live HTTP evidence was additionally collected on a deployed instance for the hosted
-  and profile-compilation paths.
-* Spec BDD (javaspec), code-level only: `SnapshotVersion` ordering/successor (commit
-  `aeccf6682ce51c3288274a43a1ae17bfea286c84`) and the `SnapshotState` slices are
-  **implementation-informed** at code level; the `SnapshotVersion` sealed raw event
-  stream is captured and dataset episode `0004` is recorded as `CURATED_SFT`.
+  REQ-PRO-002 with 6 tests / 0 failed / 0 errors / 0 pending, of which 3 were skipped
+  (`@not-implemented`) and 3 passed (`Mount a hosted Repository without an Upstream`,
+  `Mount a proxy Repository with a declared Upstream and a Cache`, `Reject mounting a
+  proxy Repository without an Upstream or a Cache`); live HTTP evidence was additionally
+  collected on a deployed instance for the hosted and profile-compilation paths.
+* Spec BDD (javaspec): 10 specs / 10 passed (0 failed / 0 errors / 0 skipped) — Digest,
+  NativePath, ProfileKind, Profile, RepositoryKind, RepositoryRef, SnapshotVersion,
+  Cache, ProxyMountPolicy, Upstream. The `SnapshotVersion` ordering/successor slice
+  (commit `aeccf6682ce51c3288274a43a1ae17bfea286c84`) and the `SnapshotState` slices
+  remain **implementation-informed** at code level; the `SnapshotVersion` sealed raw
+  event stream is captured and dataset episode `0004` is recorded as `CURATED_SFT`.
 * Code-level evidence does not upgrade the declared Gherkin status of any scenario;
   declared and observed statuses stay reconciled in A.7.
 
@@ -177,8 +183,8 @@ status or actual evidence):
 | Feature files | 7 |
 | Production scenarios | 29 |
 | Requirement IDs present | 7 |
-| Declared status | 11 `@implemented-and-validated` (REQ-MVN-001, REQ-PRO-001, REQ-PRO-002 hosted scenario); 18 `@not-implemented` |
-| Observed validation | Cucumber green: MavenHostedCucumberIT 6/0/0/0, ProfileCompilationCucumberIT 4/0/0/0, RepositoryMountingCucumberIT 6/0/0/0 (5 skipped, 1 passed); javaspec SnapshotVersion/SnapshotState code-level only |
+| Declared status | 13 `@implemented-and-validated` (REQ-MVN-001, REQ-PRO-001, REQ-PRO-002 hosted + proxy-with-upstream-cache + proxy-rejected); 16 `@not-implemented` |
+| Observed validation | Cucumber green: MavenHostedCucumberIT 6/0/0/0, ProfileCompilationCucumberIT 4/0/0/0, RepositoryMountingCucumberIT 6/0/0/0 (3 skipped, 3 passed); javaspec 10/10 |
 | Deferred requirements | 3 (`REQ-MVN-003`, `REQ-MVN-004`, `REQ-OCI-001`) |
 
 This appendix will be regenerated/updated by arc42 as Gherkin scenarios are implemented
