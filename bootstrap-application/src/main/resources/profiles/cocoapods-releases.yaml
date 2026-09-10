@@ -1,0 +1,6 @@
+id: cocoapods-releases
+kind: concrete
+repository-kind: hosted
+native-path: cocoapods-releases
+inherits:
+  - cocoapods-hosted

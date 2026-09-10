@@ -1,0 +1,6 @@
+id: conan-releases
+kind: concrete
+repository-kind: hosted
+native-path: conan-releases
+inherits:
+  - conan-hosted

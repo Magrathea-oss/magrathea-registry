@@ -1,0 +1,6 @@
+id: nuget-releases
+kind: concrete
+repository-kind: hosted
+native-path: nuget-releases
+inherits:
+  - nuget-hosted

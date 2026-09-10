@@ -1,0 +1,6 @@
+id: yum-releases
+kind: concrete
+repository-kind: hosted
+native-path: yum-releases
+inherits:
+  - yum-hosted

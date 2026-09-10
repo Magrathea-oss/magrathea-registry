@@ -1,0 +1,6 @@
+id: oci-releases
+kind: concrete
+repository-kind: hosted
+native-path: oci-releases
+inherits:
+  - oci-hosted

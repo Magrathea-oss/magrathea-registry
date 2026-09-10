@@ -1,0 +1,6 @@
+id: pub-flutter-releases
+kind: concrete
+repository-kind: hosted
+native-path: pub-flutter-releases
+inherits:
+  - pub-flutter-hosted

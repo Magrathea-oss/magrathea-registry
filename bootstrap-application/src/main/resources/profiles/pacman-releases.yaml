@@ -1,0 +1,6 @@
+id: pacman-releases
+kind: concrete
+repository-kind: hosted
+native-path: pacman-releases
+inherits:
+  - pacman-hosted

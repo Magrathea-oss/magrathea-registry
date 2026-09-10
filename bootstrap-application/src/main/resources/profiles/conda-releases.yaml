@@ -1,0 +1,6 @@
+id: conda-releases
+kind: concrete
+repository-kind: hosted
+native-path: conda-releases
+inherits:
+  - conda-hosted

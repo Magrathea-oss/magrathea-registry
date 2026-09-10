@@ -1,0 +1,6 @@
+id: huggingface-releases
+kind: concrete
+repository-kind: hosted
+native-path: huggingface-releases
+inherits:
+  - huggingface-hosted

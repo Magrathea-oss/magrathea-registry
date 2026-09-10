@@ -1,0 +1,6 @@
+id: gradle-releases
+kind: concrete
+repository-kind: hosted
+native-path: gradle-releases
+inherits:
+  - gradle-hosted

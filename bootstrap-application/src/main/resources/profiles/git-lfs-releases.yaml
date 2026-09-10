@@ -1,0 +1,6 @@
+id: git-lfs-releases
+kind: concrete
+repository-kind: hosted
+native-path: git-lfs-releases
+inherits:
+  - git-lfs-hosted

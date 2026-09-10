@@ -1,0 +1,6 @@
+id: cargo-releases
+kind: concrete
+repository-kind: hosted
+native-path: cargo-releases
+inherits:
+  - cargo-hosted

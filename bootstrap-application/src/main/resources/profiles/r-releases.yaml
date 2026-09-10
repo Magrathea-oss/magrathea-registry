@@ -1,0 +1,6 @@
+id: r-releases
+kind: concrete
+repository-kind: hosted
+native-path: r-releases
+inherits:
+  - r-hosted

@@ -1,0 +1,6 @@
+id: p2-releases
+kind: concrete
+repository-kind: hosted
+native-path: p2-releases
+inherits:
+  - p2-hosted

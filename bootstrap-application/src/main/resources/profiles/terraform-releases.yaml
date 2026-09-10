@@ -1,0 +1,6 @@
+id: terraform-releases
+kind: concrete
+repository-kind: hosted
+native-path: terraform-releases
+inherits:
+  - terraform-hosted

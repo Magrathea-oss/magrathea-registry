@@ -1,0 +1,6 @@
+id: composer-releases
+kind: concrete
+repository-kind: hosted
+native-path: composer-releases
+inherits:
+  - composer-hosted

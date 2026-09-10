@@ -1,0 +1,6 @@
+id: go-modules-releases
+kind: concrete
+repository-kind: hosted
+native-path: go-modules-releases
+inherits:
+  - go-modules-hosted

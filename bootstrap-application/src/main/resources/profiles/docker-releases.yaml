@@ -1,0 +1,6 @@
+id: docker-releases
+kind: concrete
+repository-kind: hosted
+native-path: docker-releases
+inherits:
+  - docker-hosted

@@ -1,0 +1,6 @@
+id: npm-releases
+kind: concrete
+repository-kind: hosted
+native-path: npm-releases
+inherits:
+  - npm-hosted

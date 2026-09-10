@@ -1,0 +1,6 @@
+id: rubygems-releases
+kind: concrete
+repository-kind: hosted
+native-path: rubygems-releases
+inherits:
+  - rubygems-hosted

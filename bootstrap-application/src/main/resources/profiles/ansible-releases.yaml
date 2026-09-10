@@ -1,0 +1,6 @@
+id: ansible-releases
+kind: concrete
+repository-kind: hosted
+native-path: ansible-releases
+inherits:
+  - ansible-hosted

@@ -1,0 +1,6 @@
+id: pypi-releases
+kind: concrete
+repository-kind: hosted
+native-path: pypi-releases
+inherits:
+  - pypi-hosted

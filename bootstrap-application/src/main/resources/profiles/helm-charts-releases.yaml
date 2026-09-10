@@ -1,0 +1,6 @@
+id: helm-charts-releases
+kind: concrete
+repository-kind: hosted
+native-path: helm-charts-releases
+inherits:
+  - helm-charts-hosted
