@@ -55,7 +55,7 @@ Feature: Mount repositories under globally unique names with kind-specific const
     Then the Registry rejects the Mount with a cyclic or incompatible Members error
     And the Registry does not mount Repository "cycle-group"
 
-  @functional-requirement @not-implemented @REQ-PRO-002
+  @functional-requirement @implemented-and-validated @REQ-PRO-002
   Scenario: Reject a duplicate Mount of a globally unique Repository name
     Given the Registry already mounts Repository "team-releases"
     When an operator attempts to Mount another Repository named "team-releases"
