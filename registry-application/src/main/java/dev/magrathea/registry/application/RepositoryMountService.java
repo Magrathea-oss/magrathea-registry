@@ -47,6 +47,14 @@ public final class RepositoryMountService {
                 throw new MissingProxyDependenciesException(rejected.missing());
             }
         }
+        // A Repository name is globally unique in the Registry: a duplicate Mount
+        // is rejected with a typed DuplicateMountException and the existing
+        // Repository is kept (never silently overwritten). The uniqueness rule
+        // applies to every kind (hosted, proxy, group); the proxy policy above
+        // still applies first for proxy mounts.
+        if (mounted.containsKey(repository.id())) {
+            throw new DuplicateMountException(repository.id());
+        }
         mounted.put(repository.id(), repository);
         return repository;
     }

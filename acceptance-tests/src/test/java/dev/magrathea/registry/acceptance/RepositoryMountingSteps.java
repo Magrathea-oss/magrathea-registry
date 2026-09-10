@@ -1,5 +1,6 @@
 package dev.magrathea.registry.acceptance;
 
+import dev.magrathea.registry.application.DuplicateMountException;
 import dev.magrathea.registry.application.MissingProxyDependenciesException;
 import dev.magrathea.registry.application.ProfileCompilationResult;
 import dev.magrathea.registry.application.ProfileCompilationService;
@@ -62,6 +63,9 @@ public class RepositoryMountingSteps {
     private RepositoryMountService mountService;
     private Repository compiledRepository;
     private MissingProxyDependenciesException mountRejection;
+    private DuplicateMountException duplicateMountRejection;
+    private Repository firstMountedRepository;
+    private String attemptedRepositoryId;
     private String declaredUpstream;
     private String declaredCache;
 
@@ -72,30 +76,26 @@ public class RepositoryMountingSteps {
         mountService = new RepositoryMountService();
         compiledRepository = null;
         mountRejection = null;
+        duplicateMountRejection = null;
+        firstMountedRepository = null;
+        attemptedRepositoryId = null;
         declaredUpstream = null;
         declaredCache = null;
     }
 
     @Given("a compiled Concrete Profile {string} of Kind hosted")
     public void compiledConcreteProfileOfKindHosted(String profileId) {
-        // A Concrete Profile selects its bundled behavior through its inherited
-        // abstract profile, so the compile set must carry the parent too.
-        ProfileDocument behavior = parser.parse(resource("maven-hosted")).block();
-        ProfileDocument concrete = parser.parse(resource(profileId)).block();
-        List<Repository> repositories = compilation.compile(List.of(behavior, concrete))
-            .collectList().block().stream()
-            .filter(r -> r instanceof ProfileCompilationResult.InstantiatedRepository)
-            .map(r -> ((ProfileCompilationResult.InstantiatedRepository) r).repository())
-            .toList();
-        if (repositories.size() != 1) {
-            throw new AssertionError("expected exactly one instantiated Repository from '" + profileId
-                + "', got " + repositories.size());
-        }
-        compiledRepository = repositories.get(0);
-        if (!(compiledRepository.kind() instanceof RepositoryKind.Hosted)) {
-            throw new AssertionError("compiled Repository '" + profileId
-                + "' is not of Kind hosted: " + compiledRepository.kind().kindName());
-        }
+        compiledRepository = compileHosted(profileId);
+    }
+
+    @Given("the Registry already mounts Repository {string}")
+    public void registryAlreadyMountsRepository(String repositoryId) {
+        // The Registry holds the first mount of the globally unique Repository
+        // name; this is the existing Repository that a duplicate Mount must keep.
+        Repository repository = compileHosted(repositoryId);
+        compiledRepository = repository;
+        firstMountedRepository = repository;
+        mountService.mount(repository);
     }
 
     @Given("a compiled Concrete Profile {string} of Kind proxy")
@@ -152,6 +152,25 @@ public class RepositoryMountingSteps {
                 + "' was mounted without a declared Upstream and Cache");
         } catch (MissingProxyDependenciesException rejection) {
             mountRejection = rejection;
+        }
+    }
+
+    @When("an operator attempts to Mount another Repository named {string}")
+    public void operatorAttemptsToMountAnotherRepository(String repositoryId) {
+        if (compiledRepository == null) {
+            throw new AssertionError("no compiled Repository is held to mount");
+        }
+        if (!repositoryId.equals(compiledRepository.id())) {
+            throw new AssertionError("the attempted Repository id '" + repositoryId
+                + "' does not match the compiled Repository '" + compiledRepository.id() + "'");
+        }
+        attemptedRepositoryId = repositoryId;
+        try {
+            mountService.mount(compiledRepository);
+            throw new AssertionError("the duplicate Repository '" + repositoryId
+                + "' was mounted without a rejection");
+        } catch (DuplicateMountException rejection) {
+            duplicateMountRejection = rejection;
         }
     }
 
@@ -221,12 +240,65 @@ public class RepositoryMountingSteps {
         }
     }
 
+    @Then("the Registry rejects the duplicate Mount")
+    public void registryRejectsTheDuplicateMount() {
+        if (duplicateMountRejection == null) {
+            throw new AssertionError("no duplicate Mount rejection was captured");
+        }
+        String duplicateId = duplicateMountRejection.duplicateId();
+        if (duplicateId == null || !duplicateId.equals(attemptedRepositoryId)) {
+            throw new AssertionError("the duplicate rejection carries the wrong id '" + duplicateId
+                + "', expected '" + attemptedRepositoryId + "'");
+        }
+    }
+
     @And("the Registry does not mount Repository {string}")
     public void registryDoesNotMountRepository(String repositoryId) {
         if (mountService.find(repositoryId).isPresent()) {
             throw new AssertionError("Repository '" + repositoryId
                 + "' was mounted despite the missing Upstream/Cache rejection");
         }
+    }
+
+    @And("the Registry keeps the existing Repository {string}")
+    public void registryKeepsTheExistingRepository(String repositoryId) {
+        Repository mounted = mountService.find(repositoryId)
+            .orElseThrow(() -> new AssertionError("Repository '" + repositoryId
+                + "' is not mounted in the Registry"));
+        if (mounted != firstMountedRepository) {
+            throw new AssertionError("Repository '" + repositoryId
+                + "' was overwritten by the duplicate Mount");
+        }
+        if (!(mounted.kind() instanceof RepositoryKind.Hosted)) {
+            throw new AssertionError("mounted Repository '" + repositoryId
+                + "' is not of Kind hosted: " + mounted.kind().kindName());
+        }
+        if (mounted.protocol() == null) {
+            throw new AssertionError("mounted hosted Repository '" + repositoryId
+                + "' carries no hosted protocol behavior");
+        }
+    }
+
+    private Repository compileHosted(String profileId) {
+        // A Concrete Profile selects its bundled behavior through its inherited
+        // abstract profile, so the compile set must carry the parent too.
+        ProfileDocument behavior = parser.parse(resource("maven-hosted")).block();
+        ProfileDocument concrete = parser.parse(resource(profileId)).block();
+        List<Repository> repositories = compilation.compile(List.of(behavior, concrete))
+            .collectList().block().stream()
+            .filter(r -> r instanceof ProfileCompilationResult.InstantiatedRepository)
+            .map(r -> ((ProfileCompilationResult.InstantiatedRepository) r).repository())
+            .toList();
+        if (repositories.size() != 1) {
+            throw new AssertionError("expected exactly one instantiated Repository from '" + profileId
+                + "', got " + repositories.size());
+        }
+        Repository repository = repositories.get(0);
+        if (!(repository.kind() instanceof RepositoryKind.Hosted)) {
+            throw new AssertionError("compiled Repository '" + profileId
+                + "' is not of Kind hosted: " + repository.kind().kindName());
+        }
+        return repository;
     }
 
     private void compileProxy(String profileId, String upstream, String cache) {
