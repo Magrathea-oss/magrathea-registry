@@ -160,13 +160,18 @@ public class RepositoryMountingSteps {
         if (compiledRepository == null) {
             throw new AssertionError("no compiled Repository is held to mount");
         }
-        if (!repositoryId.equals(compiledRepository.id())) {
+        // A duplicate Mount must be rejected by name/id, not object identity:
+        // compile a fresh Repository carrying the same globally unique id and
+        // attempt to mount that distinct instance. The first instance
+        // (firstMountedRepository) is the one the Registry retains.
+        Repository another = compileHosted(repositoryId);
+        if (!repositoryId.equals(another.id())) {
             throw new AssertionError("the attempted Repository id '" + repositoryId
-                + "' does not match the compiled Repository '" + compiledRepository.id() + "'");
+                + "' does not match the compiled Repository '" + another.id() + "'");
         }
         attemptedRepositoryId = repositoryId;
         try {
-            mountService.mount(compiledRepository);
+            mountService.mount(another);
             throw new AssertionError("the duplicate Repository '" + repositoryId
                 + "' was mounted without a rejection");
         } catch (DuplicateMountException rejection) {
