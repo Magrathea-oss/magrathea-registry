@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "bdd-jvm-gherkin-receipt-v1",
+  "status": "CREATED",
+  "promptVersion": "bdd-java-gherkin-writer-v4",
+  "requirementId": "REQ-OCI-001",
+  "scenarioId": "REQ-OCI-001#upload-a-blob-through-the-registry-v2-upload-session",
+  "scenarioName": "Upload a blob through the Registry V2 upload session",
+  "scenarioIds": [
+    "REQ-OCI-001#ping-the-registry-v2-api-version",
+    "REQ-OCI-001#upload-a-blob-through-the-registry-v2-upload-session",
+    "REQ-OCI-001#download-a-blob-by-digest",
+    "REQ-OCI-001#upload-a-manifest-by-ref",
+    "REQ-OCI-001#download-a-manifest-by-ref",
+    "REQ-OCI-001#list-tags-for-an-image-path"
+  ],
+  "featurePath": "features/docker-registry-v2.feature",
+  "featureSha256": "8be2ea3d03990d4e4793aaed5da85b421647a7f216631e9f2d78f955bcc91fd2",
+  "expandedCaseCount": 1,
+  "featureRootValidation": "PASS",
+  "repositoryUniqueIdValidation": "PASS",
+  "effectiveStatusValidation": "PASS"
+}
