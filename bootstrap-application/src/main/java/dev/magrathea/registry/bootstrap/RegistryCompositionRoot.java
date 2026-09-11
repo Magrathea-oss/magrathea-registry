@@ -2,8 +2,11 @@ package dev.magrathea.registry.bootstrap;
 
 import dev.magrathea.registry.api.adapter.HostedArtifactController;
 import dev.magrathea.registry.api.adapter.ProfileCompilationController;
+import dev.magrathea.registry.api.adapter.RegistryV2Controller;
 import dev.magrathea.registry.application.HostedArtifactService;
 import dev.magrathea.registry.application.ProfileCompilationService;
+import dev.magrathea.registry.application.RegistryV2Service;
+import dev.magrathea.registry.application.RegistryV2UploadSessionStore;
 import dev.magrathea.registry.application.RepositoryRegistry;
 import dev.magrathea.registry.infrastructure.FilesystemBlobStore;
 import dev.magrathea.registry.infrastructure.FilesystemReferenceStore;
@@ -112,5 +115,22 @@ public class RegistryCompositionRoot {
     @Bean
     HostedArtifactController hostedArtifactController(HostedArtifactService service) {
         return new HostedArtifactController(service);
+    }
+
+    @Bean
+    RegistryV2Service registryV2Service(RepositoryRegistry registry, BlobStore blobStore,
+            ReferenceStore referenceStore, DigestCalculator digestCalculator,
+            RegistryV2UploadSessionStore sessionStore) {
+        return new RegistryV2Service(registry, blobStore, referenceStore, digestCalculator, sessionStore);
+    }
+
+    @Bean
+    RegistryV2UploadSessionStore registryV2UploadSessionStore() {
+        return new RegistryV2UploadSessionStore();
+    }
+
+    @Bean
+    RegistryV2Controller registryV2Controller(RegistryV2Service service) {
+        return new RegistryV2Controller(service);
     }
 }
