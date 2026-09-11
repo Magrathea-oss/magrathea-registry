@@ -153,7 +153,7 @@ vedere sezione 6.
 
 | Tecnologia | Client reale | Artefatto reale | Esito reale | Livello blob storage generico |
 |---|---|---|---|---|
-| **Docker** | `docker push` | immagine `alpine:latest` + layer/config/manifest reali | **FAIL** — `POST /v2/.../blobs/uploads/ → 404` | ✅ (PUT/GET `/repository/docker-releases/...` → 201, GET match, sidecar `.sha256` corretto, metadata JSON) |
+| **Docker** | `docker push` + `docker pull` | immagine `alpine:latest` + layer/config/manifest reali | **PASS** (exit 0) — Registry V2 protocol implemented: `/v2/` version check, POST/PATCH/PUT blob upload, GET/HEAD blob, GET/PUT/HEAD manifest, tags/list | ✅ (blob storage + Registry V2 adapter) |
 | **NPM** | `npm install` | `lodash` | **FAIL** — `GET /npm-releases/lodash → 404` (no NPM registry API) | ✅ (blob arbitrario) |
 | **PyPI** | `pip install` (venv) | `six` | **FAIL** — `Could not find a version...` (no `/simple/` API) | ✅ (blob arbitrario) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL sul registry** — `specs.4.8.gz → 404`; l'installazione riuscita è **finta**: ricaduta su rubygems.org | ✅ (blob arbitrario) |
@@ -175,13 +175,16 @@ I due livelli sono distinti:
    indirizzati per digest, con checksum sidecar + metadata. **Funziona per tutti i 25**
    (verificato per Docker: PUT/GET/sidecar/metadata OK).
 2. **Livello protocollo reale** — ogni client reale parla il **proprio** protocollo
-   (endpoint, layout, headers, media types). **Nessuno funziona**: il registry non
-   implementa nessun protocollo. Verificato con client reali: docker push, npm install,
-   pip install, gem install, git-lfs push → **tutti FAIL**.
+   (endpoint, layout, headers, media types). **Ora il primo funziona**: il Registry V2
+   protocol (spec comune del macro-gruppo A) è implementato (commit `a9354ee`) e un
+   **reale `docker push` + `docker pull` di un'immagine reale passano (exit 0)**.
+   Gli altri restano non implementati: npm install, pip install, gem install,
+   git-lfs push → **FAIL** (protocolli assenti).
 
 ### Stato onesto per tecnologia
 
-- **Docker**: `@partial` — blob storage OK, protocollo Registry V2 **assente**.
+- **Docker**: `@implemented-and-validated` (commit `a9354ee`) — Registry V2 protocol
+  implemented; real `docker push` + `docker pull` di un'immagine reale passano (exit 0).
 - **NPM**: `@partial` — blob storage OK, registry API **assente**.
 - **PyPI**: `@partial` — blob storage OK, simple API **assente**.
 - **RubyGems**: `@partial` — blob storage OK, index **assente**.
