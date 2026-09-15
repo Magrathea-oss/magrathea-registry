@@ -61,3 +61,13 @@ Feature: Mount repositories under globally unique names with kind-specific const
     When an operator attempts to Mount another Repository named "team-releases"
     Then the Registry rejects the duplicate Mount
     And the Registry keeps the existing Repository "team-releases"
+
+  @functional-requirement @operational @partial @REQ-PRO-002
+  Scenario: Reject Registry startup for duplicate Repository names in bundled Concrete Profiles
+    Given the Registry is configured with these bundled Concrete Profile documents:
+      | Document                  | Repository name | Kind   | Native Path     |
+      | team-releases-first.yaml  | team-releases   | hosted | releases-first  |
+      | team-releases-second.yaml | team-releases   | hosted | releases-second |
+    When an operator starts the Registry
+    Then Registry startup fails with a diagnostic identifying duplicate Repository name "team-releases"
+    And no Repositories from the rejected configuration are available

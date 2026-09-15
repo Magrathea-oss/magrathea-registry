@@ -4,6 +4,7 @@ import dev.magrathea.registry.application.ProfileCompilationResult;
 import dev.magrathea.registry.application.ProfileCompilationService;
 import dev.magrathea.registry.application.ProfileInheritanceCycleException;
 import dev.magrathea.registry.application.Repository;
+import dev.magrathea.registry.application.RepositoryMountService;
 import dev.magrathea.registry.application.RepositoryRegistry;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import org.slf4j.Logger;
@@ -76,10 +77,11 @@ final class BundledRepositoryComposer {
             return null; // not reached: System.exit(1) terminated the process
         }
 
+        RepositoryMountService mountService = new RepositoryMountService();
         List<Repository> repositories = new ArrayList<>();
         for (ProfileCompilationResult result : results) {
             if (result instanceof ProfileCompilationResult.InstantiatedRepository ir) {
-                repositories.add(ir.repository());
+                repositories.add(mountService.mount(ir.repository()));
             } else if (result instanceof ProfileCompilationResult.ValidatedAbstract va) {
                 log.debug("Profile '{}' -> VALIDATED ABSTRACT behavior bundle; never mounted as a Repository.",
                     va.profile().id());
