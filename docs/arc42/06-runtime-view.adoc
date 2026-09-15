@@ -4,11 +4,11 @@
 
 Runtime views are scenario-driven and avoid speculative flows. They follow the default
 participant level: `Actor or Client -> Adapter -> Bounded Context 1 -> Bounded Context 2 -> Store`.
-The three views below are driven by Gherkin scenarios (see appendix).
+The three views below are driven by Gherkin scenarios (see link:appendix-requirements.adoc[the requirements appendix]).
 
 == 6.1 Atomic reference publication
 
-Driven by `features/atomic-reference.feature` (REQ-REF-001). A pending Reference is
+Driven by link:../../features/atomic-reference.feature[atomic-reference.feature] (REQ-REF-001). A pending Reference is
 invisible until atomic Publication; publication is conditional on the current Revision
 (stale -> `409 Conflict`, identical -> idempotent).
 
@@ -22,7 +22,7 @@ Reference at the Native Path.
 
 == 6.2 CAS blob upload and dedup
 
-Driven by `features/cas-blobstore.feature` (REQ-CAS-001). Content is uploaded,
+Driven by link:../../features/cas-blobstore.feature[cas-blobstore.feature] (REQ-CAS-001). Content is uploaded,
 digest-computed by the Registry, and deduplicated into the immutable blob store.
 
 image::../architecture/c4/runtime-cas-blob-upload.puml[Runtime: CAS Blob Upload and Dedup,align=center]
@@ -33,7 +33,7 @@ digest, deduplicate identical content).
 
 == 6.3 SNAPSHOT staging and V-level metadata-as-commit
 
-Driven by `features/maven-snapshot.feature` (REQ-MVN-002). A Timestamped Deployment is
+Driven by link:../../features/maven-snapshot.feature[maven-snapshot.feature] (REQ-MVN-002). A Timestamped Deployment is
 staged and committed only after V-level metadata validation against per-GAV SnapshotState.
 
 image::../architecture/c4/runtime-snapshot-staging.puml[Runtime: SNAPSHOT Staging and V-level Metadata-as-commit,align=center]
@@ -44,8 +44,46 @@ Transient Upload Sessions (stage deployment) -> registry-domain (validate V-leve
 against SnapshotState) -> Durable Reference Store (commit, 409 stale / idempotent);
 Maven Client reads V-level metadata served from SnapshotState.
 
-== 6.4 Status notes
+== 6.4 Startup: rejection of duplicate repository names in bundled profiles
 
-These runtime views are **planned** (scenario-driven from Gherkin, not yet implemented —
-all scenarios are `@not-implemented`). They will be updated as implementation evidence
-appears.
+*Status: scenario present, execution evidence pending (REQ-PRO-002; the runner-neutral
+scenario `Reject Registry startup for duplicate Repository names in bundled Concrete
+Profiles` in link:../../features/repository-mounting.feature[repository-mounting.feature] is declared `@partial`).*
+
+Application bootstrap compiles the bundled profile set and mounts only the resulting
+concrete repositories through the single existing `RepositoryMountService` boundary
+(one complete mount pass, no duplicated mounting policy in bootstrap); it constructs
+and publishes the `RepositoryRegistry` only after the complete mount pass succeeds.
+A bundled profile set containing two concrete repositories with the same globally
+unique repository name produces a named startup failure that identifies that name; no
+usable `RepositoryRegistry` is exposed from the rejected set. The correction reuses
+the one existing mount service: no new type, persistence, or ACL is introduced.
+Registry remains one bounded context (modules are layers); the compiled `Repository`
+is an immutable value and `RepositoryRegistry` is a startup projection.
+
+Flow (scenario-driven, actual execution evidence pending): Bootstrap (compile bundled
+profile set) -> registry-application (delegate one mount pass of concrete
+repositories) -> RepositoryMountService (mount ALL concrete repositories, reject
+duplicate names) -> RepositoryRegistry (publish only after total success).
+
+Scope of this bounded Story slice (narrowed R2 baseline): the duplicate-rejection
+startup scenario only. Successful-startup acceptance is explicitly separated into a
+future Gherkin/Story slice and is not a hidden control of this scenario. Broad
+regression of the full reactor and existing suites belongs to coordinator milestone
+verification, not to this Story delegation.
+
+This correction does NOT implement binding/listener sharing or native support for
+Maven, Docker, Pacman, Git LFS, or Hugging Face; those remain programme-level
+follow-up requirements. Existing hosted/proxy mounting, abstract-profile compilation,
+and Maven release acceptance behavior is required to be preserved by this correction;
+no new verification of those behaviors is claimed here.
+
+== 6.5 Status notes
+
+The three earlier runtime views (6.1, 6.2, 6.3) are **planned**: they are
+scenario-driven from Gherkin scenarios that are all still `@not-implemented`, and
+they will be updated as implementation evidence appears. This status note applies to
+those three views only. The 6.4 startup duplicate-rejection scenario already exists in
+link:../../features/repository-mounting.feature[repository-mounting.feature] with declared `@partial` status; its actual
+execution evidence is pending and must not be conflated with the three planned views
+above.

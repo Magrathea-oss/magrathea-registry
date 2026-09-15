@@ -1,13 +1,21 @@
 = Appendix — Executable Requirements Catalogue
 
-*Status: GENERATED from Gherkin feature files (7 files, 29 scenarios: 14
-`@implemented-and-validated`, 15 `@not-implemented`). Owner: arc42.*
-*Feature root: `features/`. Baseline: `MAGRT-REG-BASELINE-V0.1-20260819`.*
+*Status: GENERATED from current Gherkin feature files (8 files, 36 scenarios,
+8 requirement IDs: 14 `@implemented-and-validated`, 21 `@not-implemented`,
+1 `@partial`). Owner: arc42.*
+*Feature root: `features/`. Catalogue lineage: `MAGRT-REG-BASELINE-V0.1-20260819`.*
 
-This appendix owns the executable requirements catalogue: PlantUML use-case overview
-diagram, use-case catalogue, use-case-to-Gherkin mapping, Gherkin scenario listing,
-validation modes, and declared/observed implementation status. It is derived from every
-`.feature` file under `features/` and use-case metadata.
+This appendix owns the executable requirements catalogue: PlantUML use-case overview,
+use-case catalogue, use-case-to-Gherkin mapping, scenario listing, validation modes,
+and declared/observed implementation status. Gherkin remains the source of truth for
+requirements and declared tags; inventory reconciliation is not semantic validation.
+
+This EARLY reconciliation retains the unchanged delivery baseline
+`MAGRT-REG-BINDINGS-FOUNDATION-001-R2`: only the startup duplicate-rejection facet of
+REQ-PRO-002 is the current delivery. Successful-startup acceptance is a separate future
+slice. Docker/native-client support and the wider programme are not delivered by this
+slice. See xref:06-runtime-view.adoc[Chapter 6, section 6.4] for the retained startup
+design and scope.
 
 == A.1 Use-case overview diagram (PlantUML)
 
@@ -16,8 +24,10 @@ validation modes, and declared/observed implementation status. It is derived fro
 @startuml
 left to right direction
 actor "Maven Client" as MC
+actor "Docker Client" as DC
 actor "Package Publisher" as PP
 actor "Registry Operator" as RO
+actor "Architect" as AR
 
 rectangle "Magrathea Registry" {
   usecase "Compile profiles" as UC_PRO
@@ -26,6 +36,7 @@ rectangle "Magrathea Registry" {
   usecase "Publish references atomically" as UC_REF
   usecase "Serve Maven release artifacts" as UC_MVN1
   usecase "Serve Maven SNAPSHOTs" as UC_MVN2
+  usecase "Serve hosted OCI repositories via Docker Registry V2" as UC_OCI
   usecase "Guard reactive non-blocking" as UC_ARCH
 }
 
@@ -36,160 +47,365 @@ PP --> UC_MVN1
 PP --> UC_MVN2
 MC --> UC_MVN1
 MC --> UC_MVN2
+DC --> UC_OCI
 RO --> UC_PRO
 RO --> UC_MOUNT
+AR --> UC_ARCH
 @enduml
 ----
 
+The diagram identifies catalogued capabilities, not implemented support. Startup
+name-uniqueness rejection is a facet of mounting, not a new requirement or use case.
+
 == A.2 Use-case catalogue
 
-| Use-case ID | Title | Requirement ID | Actor / stakeholder | Classification | Feature file |
-|---|---|---|---|---|---|
-| UC-PROFILE-COMPILATION | Compile profiles into repositories without mounting abstract behavior | REQ-PRO-001 | Registry Operator | Functional | `features/profile-compilation.feature` |
-| UC-REPOSITORY-MOUNTING | Mount repositories under globally unique names with kind-specific constraints | REQ-PRO-002 | Registry Operator | Functional | `features/repository-mounting.feature` |
-| UC-CAS-BLOBSTORE | Content-addressed immutable blob store | REQ-CAS-001 | Package Publisher | Functional | `features/cas-blobstore.feature` |
-| UC-ATOMIC-REFERENCE | Atomic reference publication with conditional revision updates | REQ-REF-001 | Package Publisher / Maven Client | Functional | `features/atomic-reference.feature` |
-| UC-MAVEN-HOSTED | Hosted Maven release artifact storage by Native Path | REQ-MVN-001 | Maven Client / Package Publisher | Functional | `features/maven-hosted.feature` |
-| UC-MAVEN-SNAPSHOT | SNAPSHOT timestamped deployment with V-level metadata-as-commit | REQ-MVN-002 | Maven Client / Package Publisher | Functional | `features/maven-snapshot.feature` |
-| UC-REACTIVE-GUARD | Reactive non-blocking architecture guard | REQ-ARCH-001 | Architect | Non-functional | `features/reactive-guard.feature` |
+[cols="2,4,1,2,1,3",options="header"]
+|===
+|Use-case ID |Title |Requirement ID |Actor / stakeholder |Classification |Feature file
+|<<UC-PROFILE-COMPILATION>> |Compile profiles into repositories without mounting abstract behavior |REQ-PRO-001 |Registry Operator |Functional |link:../../features/profile-compilation.feature[profile-compilation.feature]
+|<<UC-REPOSITORY-MOUNTING>> |Mount repositories under globally unique names with kind-specific constraints |REQ-PRO-002 |Registry Operator |Functional (startup facet also operational) |link:../../features/repository-mounting.feature[repository-mounting.feature]
+|<<UC-CAS-BLOBSTORE>> |Content-addressed immutable blob store |REQ-CAS-001 |Package Publisher |Functional |link:../../features/cas-blobstore.feature[cas-blobstore.feature]
+|<<UC-ATOMIC-REFERENCE>> |Atomic reference publication with conditional revision updates |REQ-REF-001 |Registry / Package Publisher / Maven Client |Functional |link:../../features/atomic-reference.feature[atomic-reference.feature]
+|<<UC-MAVEN-HOSTED>> |Hosted Maven release artifact storage by Native Path |REQ-MVN-001 |Maven Client / Package Publisher |Functional |link:../../features/maven-hosted.feature[maven-hosted.feature]
+|<<UC-MAVEN-SNAPSHOT>> |SNAPSHOT timestamped deployment with V-level metadata-as-commit |REQ-MVN-002 |Maven Client / Package Publisher |Functional |link:../../features/maven-snapshot.feature[maven-snapshot.feature]
+|<<UC-OCI-HOSTED>> |Docker Registry V2 protocol for hosted OCI repositories |REQ-OCI-001 |Docker Client |Functional |link:../../features/docker-registry-v2.feature[docker-registry-v2.feature]
+|<<UC-REACTIVE-GUARD>> |Reactive non-blocking architecture guard |REQ-ARCH-001 |Architect |Non-functional |link:../../features/reactive-guard.feature[reactive-guard.feature]
+|===
 
-Deferred requirements (no feature file yet; out of v0.1):
+Deferred requirements retained from the earlier catalogue (no feature file yet; out
+of v0.1 and outside this delivery):
 
-| Use-case ID | Title | Requirement ID | Classification | Status |
-|---|---|---|---|---|
-| UC-MAVEN-PROXY | Maven proxy repository behavior | REQ-MVN-003 | Functional | Deferred |
-| UC-MAVEN-GROUP | Maven group repository behavior | REQ-MVN-004 | Functional | Deferred |
-| UC-OCI-HOSTED | OCI Distribution hosted behavior | REQ-OCI-001 | Functional | Deferred |
+[cols="2,3,1,1,1",options="header"]
+|===
+|Use-case ID |Title |Requirement ID |Classification |Status
+|UC-MAVEN-PROXY |Maven proxy repository behavior |REQ-MVN-003 |Functional |Deferred
+|UC-MAVEN-GROUP |Maven group repository behavior |REQ-MVN-004 |Functional |Deferred
+|===
+
+REQ-OCI-001 is no longer in the no-feature deferred list: its six scenarios now exist
+and all declare `@not-implemented`. Catalogue inclusion does not bring the Docker
+backlog into the startup delivery.
 
 == A.3 Use-case-to-Gherkin mapping
 
-Every production use-case maps to exactly one feature file and one repository-unique
-stable `@REQ-*` ID. The mapping is 1:1 between use-case ID and feature file. Deferred
-use-cases have no feature file and are not yet catalogued as scenarios.
+The catalogue covers every source `.feature` in the configured feature roots.
+`acceptance-tests/pom.xml` copies `${maven.multiModuleProjectDirectory}/features` into
+test resources and also declares `acceptance-tests/src/test/resources`; the latter
+contains no `.feature` files. No additional source feature root was found in the
+project build configuration. Generated build-resource copies are not independent
+requirements.
+
+For this inventory, each use-case ID maps to one feature file and one
+repository-unique stable `@REQ-*` requirement ID. Several scenarios share that ID
+only as acceptance facets within the same feature/requirement. No requirement ID is
+reused across features. Deferred requirements have no scenario mapping and are
+excluded from the eight present requirement IDs.
+
+Scenario identities are derived as `<REQ>#<scenario-slug>`, not additional requirement
+IDs. A.4 lists all 36 unique identities with their exact scenario titles. All are plain
+`Scenario` cases, not Scenario Outlines; the selected startup scenario expands to one
+case despite its two configuration-document rows.
+
+Effective tags combine the feature tags with scenario tags. Every feature supplies
+`@magrathea-registry` and its capability tag listed below. Each scenario supplies its
+`@REQ-*`, one classification, and exactly one implementation-status tag; no feature
+supplies an implementation-status tag. The 34 functional scenarios specify observable
+compilation, mounting, storage, publication, or protocol behavior and carry
+`@functional-requirement`. The two architecture-guard scenarios specify non-blocking
+constraints and carry `@non-functional-requirement`. Startup rejection additionally
+carries `@operational`; this is not a second implementation status. Rule summaries
+below refer to the features' descriptive `Rules:` text, not invented Gherkin Rule nodes.
 
 == A.4 Gherkin scenario listing
 
-=== UC-PROFILE-COMPILATION — REQ-PRO-001 (`features/profile-compilation.feature`)
+[[UC-PROFILE-COMPILATION]]
+=== UC-PROFILE-COMPILATION — REQ-PRO-001 (link:../../features/profile-compilation.feature[profile-compilation.feature])
 
-Declared status per scenario: `@implemented-and-validated`.
+Capability tag: `@profile-compilation`. Classification: `@functional-requirement`.
+Rules: abstract validation without mounting, concrete instantiation, bundled behavior,
+and acyclic inheritance. Declared status for all four: `@implemented-and-validated`.
 
-* Scenario: Validate an Abstract Profile without mounting it
-* Scenario: Instantiate a Concrete Profile as a Repository
-* Scenario: Reject an inheritance cycle at compilation
-* Scenario: Reject an unknown profile identifier with a typed invalid-request outcome
+* Scenario: Validate an Abstract Profile without mounting it +
+  `REQ-PRO-001#validate-an-abstract-profile-without-mounting-it`
+* Scenario: Instantiate a Concrete Profile as a Repository +
+  `REQ-PRO-001#instantiate-a-concrete-profile-as-a-repository`
+* Scenario: Reject an inheritance cycle at compilation +
+  `REQ-PRO-001#reject-an-inheritance-cycle-at-compilation`
+* Scenario: Reject an unknown profile identifier with a typed invalid-request outcome +
+  `REQ-PRO-001#reject-an-unknown-profile-identifier-with-a-typed-invalid-request-outcome`
 
-=== UC-REPOSITORY-MOUNTING — REQ-PRO-002 (`features/repository-mounting.feature`)
+[[UC-REPOSITORY-MOUNTING]]
+=== UC-REPOSITORY-MOUNTING — REQ-PRO-002 (link:../../features/repository-mounting.feature[repository-mounting.feature])
 
-Declared status per scenario: 4 `@implemented-and-validated` (Mount a hosted Repository
-without an Upstream, Mount a proxy Repository with a declared Upstream and a Cache,
-Reject mounting a proxy Repository without an Upstream or a Cache, Reject a duplicate
-Mount of a globally unique Repository name), 2 `@not-implemented`.
+Capability tag: `@repository-mounting`. Classification: `@functional-requirement`.
+Rules: kind-specific wiring, compatible acyclic group members, and globally unique
+repository names. Declared statuses: four `@implemented-and-validated`, two
+`@not-implemented`, one `@partial`.
 
-* Scenario: Mount a hosted Repository without an Upstream — `@implemented-and-validated`
-* Scenario: Mount a proxy Repository with a declared Upstream and a Cache — `@implemented-and-validated`
-* Scenario: Reject mounting a proxy Repository without an Upstream or a Cache — `@implemented-and-validated`
-* Scenario: Mount a group Repository with acyclic compatible Members — `@not-implemented`
-* Scenario: Reject mounting a group Repository with cyclic or incompatible Members — `@not-implemented`
-* Scenario: Reject a duplicate Mount of a globally unique Repository name — `@implemented-and-validated`
+* Scenario: Mount a hosted Repository without an Upstream — `@implemented-and-validated` +
+  `REQ-PRO-002#mount-a-hosted-repository-without-an-upstream`
+* Scenario: Mount a proxy Repository with a declared Upstream and a Cache — `@implemented-and-validated` +
+  `REQ-PRO-002#mount-a-proxy-repository-with-a-declared-upstream-and-a-cache`
+* Scenario: Reject mounting a proxy Repository without an Upstream or a Cache — `@implemented-and-validated` +
+  `REQ-PRO-002#reject-mounting-a-proxy-repository-without-an-upstream-or-a-cache`
+* Scenario: Mount a group Repository with acyclic compatible Members — `@not-implemented` +
+  `REQ-PRO-002#mount-a-group-repository-with-acyclic-compatible-members`
+* Scenario: Reject mounting a group Repository with cyclic or incompatible Members — `@not-implemented` +
+  `REQ-PRO-002#reject-mounting-a-group-repository-with-cyclic-or-incompatible-members`
+* Scenario: Reject a duplicate Mount of a globally unique Repository name — `@implemented-and-validated` +
+  `REQ-PRO-002#reject-a-duplicate-mount-of-a-globally-unique-repository-name`
+* Scenario: Reject Registry startup for duplicate Repository names in bundled Concrete Profiles — `@partial`, additionally `@operational` +
+  `REQ-PRO-002#reject-registry-startup-for-duplicate-repository-names-in-bundled-concrete-profiles`
 
-=== UC-CAS-BLOBSTORE — REQ-CAS-001 (`features/cas-blobstore.feature`)
+The last scenario alone is selected for the R2 delivery. It supplies
+`team-releases-first.yaml` and `team-releases-second.yaml`, both declaring hosted
+repository name `team-releases`, with different Native Paths `releases-first` and
+`releases-second`. Actual startup must fail with a diagnostic identifying the duplicate
+name and leave no repositories available from the rejected configuration. These are
+acceptance expectations, not fresh observed outcomes. The earlier service-level
+duplicate-mount scenario does not prove bootstrap rejection.
 
-Declared status per scenario: `@not-implemented`.
+[[UC-CAS-BLOBSTORE]]
+=== UC-CAS-BLOBSTORE — REQ-CAS-001 (link:../../features/cas-blobstore.feature[cas-blobstore.feature])
 
-* Scenario: Upload creates an immutable Digest-addressed Blob
-* Scenario: Deduplicate identical content
-* Scenario: Reject overwriting an existing Blob
+Capability tag: `@cas-blobstore`. Classification: `@functional-requirement`.
+Rules: Registry-computed digest addressing, immutability, deduplication, and overwrite
+rejection. Declared status for all three: `@not-implemented`.
 
-=== UC-ATOMIC-REFERENCE — REQ-REF-001 (`features/atomic-reference.feature`)
+* Scenario: Upload creates an immutable Digest-addressed Blob +
+  `REQ-CAS-001#upload-creates-an-immutable-digest-addressed-blob`
+* Scenario: Deduplicate identical content +
+  `REQ-CAS-001#deduplicate-identical-content`
+* Scenario: Reject overwriting an existing Blob +
+  `REQ-CAS-001#reject-overwriting-an-existing-blob`
 
-Declared status per scenario: `@not-implemented`.
+[[UC-ATOMIC-REFERENCE]]
+=== UC-ATOMIC-REFERENCE — REQ-REF-001 (link:../../features/atomic-reference.feature[atomic-reference.feature])
 
-* Scenario: A pending Reference is invisible until publication
-* Scenario: Atomic Publication makes the Reference visible
-* Scenario: Reject a stale Revision publication with 409
-* Scenario: Identical re-publication is idempotent
+Capability tag: `@atomic-reference`. Classification: `@functional-requirement`.
+Rules: pending invisibility, atomic publication, conditional revision updates, stale
+revision rejection, and idempotency. Declared status for all four: `@not-implemented`.
 
-=== UC-MAVEN-HOSTED — REQ-MVN-001 (`features/maven-hosted.feature`)
+* Scenario: A pending Reference is invisible until publication +
+  `REQ-REF-001#a-pending-reference-is-invisible-until-publication`
+* Scenario: Atomic Publication makes the Reference visible +
+  `REQ-REF-001#atomic-publication-makes-the-reference-visible`
+* Scenario: Reject a stale Revision publication with 409 +
+  `REQ-REF-001#reject-a-stale-revision-publication-with-409`
+* Scenario: Identical re-publication is idempotent +
+  `REQ-REF-001#identical-re-publication-is-idempotent`
 
-Declared status per scenario: `@implemented-and-validated`.
+[[UC-MAVEN-HOSTED]]
+=== UC-MAVEN-HOSTED — REQ-MVN-001 (link:../../features/maven-hosted.feature[maven-hosted.feature])
 
-* Scenario: Upload a release artifact by Native Path
-* Scenario: Read a release artifact by Native Path
-* Scenario: Generate a checksum sidecar from the Registry-computed Digest
-* Scenario: Generate artifact-level metadata deterministically
-* Scenario: Reject a deploy to an unconfigured repository
-* Scenario: Concurrent publish enforces single-writer conditional update
+Capability tag: `@maven-hosted`. Classification: `@functional-requirement`.
+Rules: Native Path storage/read, Registry-computed checksum sidecars, and deterministic
+A-level metadata. Declared status for all six: `@implemented-and-validated`.
 
-=== UC-MAVEN-SNAPSHOT — REQ-MVN-002 (`features/maven-snapshot.feature`)
+* Scenario: Upload a release artifact by Native Path +
+  `REQ-MVN-001#upload-a-release-artifact-by-native-path`
+* Scenario: Read a release artifact by Native Path +
+  `REQ-MVN-001#read-a-release-artifact-by-native-path`
+* Scenario: Generate a checksum sidecar from the Registry-computed Digest +
+  `REQ-MVN-001#generate-a-checksum-sidecar-from-the-registry-computed-digest`
+* Scenario: Generate artifact-level metadata deterministically +
+  `REQ-MVN-001#generate-artifact-level-metadata-deterministically`
+* Scenario: Reject a deploy to an unconfigured repository +
+  `REQ-MVN-001#reject-a-deploy-to-an-unconfigured-repository`
+* Scenario: Concurrent publish enforces single-writer conditional update +
+  `REQ-MVN-001#concurrent-publish-enforces-single-writer-conditional-update`
 
-Declared status per scenario: `@not-implemented`.
+[[UC-MAVEN-SNAPSHOT]]
+=== UC-MAVEN-SNAPSHOT — REQ-MVN-002 (link:../../features/maven-snapshot.feature[maven-snapshot.feature])
 
-* Scenario: Stage and commit a Timestamped Deployment by validated V-level metadata-as-commit
-* Scenario: Reject a stale BuildNumber deployment with 409
-* Scenario: Identical repeated deployment is idempotent
-* Scenario: Serve V-level metadata from the per-GAV SnapshotState
+Capability tag: `@maven-snapshot`. Classification: `@functional-requirement`.
+Rules: staged metadata-as-commit, stale BuildNumber rejection, idempotent redeployment,
+and per-GAV SnapshotState metadata. Declared status for all four: `@not-implemented`.
 
-=== UC-REACTIVE-GUARD — REQ-ARCH-001 (`features/reactive-guard.feature`)
+* Scenario: Stage and commit a Timestamped Deployment by validated V-level metadata-as-commit +
+  `REQ-MVN-002#stage-and-commit-a-timestamped-deployment-by-validated-v-level-metadata-as-commit`
+* Scenario: Reject a stale BuildNumber deployment with 409 +
+  `REQ-MVN-002#reject-a-stale-buildnumber-deployment-with-409`
+* Scenario: Identical repeated deployment is idempotent +
+  `REQ-MVN-002#identical-repeated-deployment-is-idempotent`
+* Scenario: Serve V-level metadata from the per-GAV SnapshotState +
+  `REQ-MVN-002#serve-v-level-metadata-from-the-per-gav-snapshotstate`
 
-Declared status per scenario: `@not-implemented`.
+[[UC-OCI-HOSTED]]
+=== UC-OCI-HOSTED — REQ-OCI-001 (link:../../features/docker-registry-v2.feature[docker-registry-v2.feature])
 
-* Scenario: Production application chains never block
-* Scenario: Backend adapters bridge asynchronous I/O without get or join
+Capability tag: `@docker-registry-v2`. Classification: `@functional-requirement`.
+Rules: `/v2/` API and repository-name mapping, digest-addressed blobs, upload sessions,
+manifest refs, digest headers and absent-address responses, and tag listing.
+Declared status for all six: `@not-implemented`.
+
+* Scenario: Ping the Registry V2 API version +
+  `REQ-OCI-001#ping-the-registry-v2-api-version`
+* Scenario: Upload a blob through the Registry V2 upload session +
+  `REQ-OCI-001#upload-a-blob-through-the-registry-v2-upload-session`
+* Scenario: Download a blob by Digest +
+  `REQ-OCI-001#download-a-blob-by-digest`
+* Scenario: Upload a manifest by ref +
+  `REQ-OCI-001#upload-a-manifest-by-ref`
+* Scenario: Download a manifest by ref +
+  `REQ-OCI-001#download-a-manifest-by-ref`
+* Scenario: List tags for an image path +
+  `REQ-OCI-001#list-tags-for-an-image-path`
+
+These scenarios catalogue intended protocol behavior. Neither their presence nor a
+version-ping expectation proves real `docker push` / `docker pull` interoperability.
+No current native-client execution evidence is claimed.
+
+[[UC-REACTIVE-GUARD]]
+=== UC-REACTIVE-GUARD — REQ-ARCH-001 (link:../../features/reactive-guard.feature[reactive-guard.feature])
+
+Capability tag: `@reactive-guard`. Classification: `@non-functional-requirement`.
+Rules: non-blocking production chains and asynchronous adapters, runtime-only
+subscription, and natural reactive cardinality. Declared status for both:
+`@not-implemented`.
+
+* Scenario: Production application chains never block +
+  `REQ-ARCH-001#production-application-chains-never-block`
+* Scenario: Backend adapters bridge asynchronous I/O without get or join +
+  `REQ-ARCH-001#backend-adapters-bridge-asynchronous-i-o-without-get-or-join`
 
 == A.5 Validation modes
 
-The MVP declares Story BDD (Cucumber) as the validation mode for the functional and
-non-functional scenarios above. Focused pure-domain behavior (e.g. `SnapshotVersion`)
-uses Spec BDD (javaspec). Cucumber validation has been executed for REQ-MVN-001
-(`MavenHostedCucumberIT`, whole feature, glue `dev.magrathea.registry.acceptance`),
-REQ-PRO-001 (`ProfileCompilationCucumberIT`, tag filter `not @not-implemented`), and
-REQ-PRO-002 (`RepositoryMountingCucumberIT`, tag filter `not @not-implemented`); the
-remaining requirements are still `@not-implemented` and not yet executed.
+All scenarios above use Story BDD (Cucumber) as their declared validation mode,
+including functional, operational, and non-functional behavior. Focused pure-domain
+behavior such as `SnapshotVersion` uses Spec BDD (javaspec); those specifications are
+not extra Gherkin scenarios and cannot substitute for startup or protocol acceptance.
+
+The existing Cucumber runners use glue `dev.magrathea.registry.acceptance`:
+
+[cols="2,2,3",options="header"]
+|===
+|Requirement |Runner |Selection
+|REQ-MVN-001 |`MavenHostedCucumberIT` |Whole `maven-hosted.feature`
+|REQ-PRO-001 |`ProfileCompilationCucumberIT` |`profile-compilation.feature`, `not @not-implemented`
+|REQ-PRO-002 |`RepositoryMountingCucumberIT` |`repository-mounting.feature`, `not @not-implemented`
+|===
+
+The mounting filter does not exclude `@partial`. Its historical green counts predate
+the startup facet and must not be presented as a current green result for the now
+seven-scenario feature. Fresh static analysis of the startup facet finds four steps
+requiring new glue; analysis success is not Cucumber execution. Actual-bootstrap
+RED/GREEN, LATE documentation, and independent review remain pending for the bounded
+startup delivery. No successful-startup control or native-client validation is implied.
+
+No observed Cucumber validation is supplied here for REQ-CAS-001, REQ-REF-001,
+REQ-MVN-002, REQ-OCI-001, or REQ-ARCH-001; all their scenarios remain
+`@not-implemented`.
 
 == A.6 Declared and observed implementation status
 
-Declared status (from Gherkin tags): 14 production scenarios are
-`@implemented-and-validated` (all 6 REQ-MVN-001, all 4 REQ-PRO-001, and REQ-PRO-002
-scenarios "Mount a hosted Repository without an Upstream", "Mount a proxy Repository
-with a declared Upstream and a Cache", "Reject mounting a proxy Repository without an
-Upstream or a Cache", "Reject a duplicate Mount of a globally unique Repository name");
-the remaining 15 are `@not-implemented`. Totals reconcile with Gherkin at HEAD
-`b82ea838`: 7 feature files, 29 scenarios, 7 requirement IDs present (`REQ-PRO-001`,
-`REQ-PRO-002`, `REQ-CAS-001`, `REQ-REF-001`, `REQ-MVN-001`, `REQ-MVN-002`,
-`REQ-ARCH-001`).
+=== Current declarations and fresh inventory evidence
 
-Observed implementation status (recorded separately; never stronger than the declared
-status or actual evidence):
+Current declarations are tabulated in A.7. They were checked against all eight source
+features, including effective inherited tags, justified classifications, and
+requirement ownership within one feature. No Gherkin status was changed.
 
-* Cucumber: `MavenHostedCucumberIT` executed REQ-MVN-001 with 6 passed / 0 failed /
-  0 skipped / 0 pending; `ProfileCompilationCucumberIT` executed REQ-PRO-001 with
-  4 passed / 0 failed / 0 skipped / 0 pending; `RepositoryMountingCucumberIT` executed
-  REQ-PRO-002 with 6 tests / 0 failed / 0 errors / 0 pending, of which 2 were skipped
-  (`@not-implemented`) and 4 passed (`Mount a hosted Repository without an Upstream`,
-  `Mount a proxy Repository with a declared Upstream and a Cache`, `Reject mounting a
-  proxy Repository without an Upstream or a Cache`, `Reject a duplicate Mount of a
-  globally unique Repository name`); live HTTP evidence was additionally collected on a
-  deployed instance for the hosted and profile-compilation paths.
-* Spec BDD (javaspec): 10 specs / 10 passed (0 failed / 0 errors / 0 skipped) — Digest,
-  NativePath, ProfileKind, Profile, RepositoryKind, RepositoryRef, SnapshotVersion,
-  Cache, ProxyMountPolicy, Upstream. The `SnapshotVersion` ordering/successor slice
-  (commit `aeccf6682ce51c3288274a43a1ae17bfea286c84`) and the `SnapshotState` slices
-  remain **implementation-informed** at code level; the `SnapshotVersion` sealed raw
-  event stream is captured and dataset episode `0004` is recorded as `CURATED_SFT`.
-* Code-level evidence does not upgrade the declared Gherkin status of any scenario;
-  declared and observed statuses stay reconciled in A.7.
+The inspected working tree is based on commit
+`a67e0b02fa0366e7506e8d9c5d262265c09ad362`; this is not a claim that uncommitted
+feature changes are in that commit. The startup feature SHA-256 is
+`03c4030c49c0d8bf51e54cc5506c1c4c9382261c22d985c2f1cbb50cb5eba95a`;
+the Docker feature SHA-256 is
+`8be2ea3d03990d4e4793aaed5da85b421647a7f216631e9f2d78f955bcc91fd2`.
+These identify inventory inputs, not a tested production revision.
+
+Fresh direct installed CLI checks through `workflow_verify`:
+
+* `analyze-bdd-project.py --project-root <project> --feature features/repository-mounting.feature --scenario-id REQ-PRO-002#reject-registry-startup-for-duplicate-repository-names-in-bundled-concrete-profiles --fail-on-ambiguity`
+  exited 0: one selected case, four `NEW_REQUIRED` steps, zero exact/shared reuse
+  matches, no duplicate expressions or runner ambiguities. The project inventory
+  contains three runners, one shared glue root, and 65 existing step definitions.
+  This is static inventory evidence only, not startup acceptance or a test pass.
+* `validate-bdd-documentation.py --root <project>` exited 1 before reconciliation:
+  it correctly identified the omitted Docker feature and stale feature/scenario
+  totals, but also flagged 28 repeated same-feature requirement IDs. Those repetitions
+  are valid acceptance facets under the active workflow, not cross-feature ID
+  collisions. The post-reconciliation invocation also exited 1, reporting only
+  those 28 same-feature duplicate-ID findings: the missing-path and stale-total
+  findings are resolved. The whole command does not pass; the obsolete duplicate-ID
+  rule remains a tooling discrepancy, not permission to rename requirements.
+
+No compilation, Cucumber, JavaSpec, deployed HTTP, or native-client semantic test was
+run by this EARLY documentation reconciliation.
+
+=== Historical observations retained at their original scope
+
+The previous appendix associated its catalogue inventory with HEAD `b82ea838`.
+The following earlier summaries are retained as historical observations; their
+underlying reports and deployed instance were not revalidated or freshly pinned by
+this reconciliation. They are not current startup, full-suite, or native-client
+evidence:
+
+* Cucumber: `MavenHostedCucumberIT` was recorded with 6 passed / 0 failed /
+  0 skipped / 0 pending; `ProfileCompilationCucumberIT` with 4 passed / 0 failed /
+  0 skipped / 0 pending; `RepositoryMountingCucumberIT` with 6 tests / 0 failed /
+  0 errors / 0 pending, including 2 skipped (`@not-implemented`) and 4 passed
+  (`Mount a hosted Repository without an Upstream`, `Mount a proxy Repository with
+  a declared Upstream and a Cache`, `Reject mounting a proxy Repository without an
+  Upstream or a Cache`, `Reject a duplicate Mount of a globally unique Repository
+  name`). These mounting counts cover only the earlier six scenarios, not startup.
+  The earlier appendix also recorded live HTTP evidence on a deployed instance for
+  the hosted and profile-compilation paths; it is not new evidence here.
+* Spec BDD (javaspec): the earlier summary recorded 10 specs / 10 passed
+  (0 failed / 0 errors / 0 skipped) — Digest, NativePath, ProfileKind, Profile,
+  RepositoryKind, RepositoryRef, SnapshotVersion, Cache, ProxyMountPolicy, Upstream.
+  It described the `SnapshotVersion` ordering/successor slice (commit
+  `aeccf6682ce51c3288274a43a1ae17bfea286c84`) and `SnapshotState` slices as
+  **implementation-informed** at code level. That historical description does not
+  validate the still-unimplemented SNAPSHOT acceptance scenarios.
+* The earlier appendix recorded a sealed raw event stream for `SnapshotVersion` and
+  dataset episode `0004` as `CURATED_SFT`. This is a retained historical provenance
+  statement, not a new audit, capture, or curation decision; no dataset work is part
+  of this reconciliation.
+
+Neither historical code/test summaries nor fresh inventory checks upgrade declared
+Gherkin statuses. Fresh pinned semantic evidence is required before any status
+promotion by the owning agents.
 
 == A.7 Status reconciliation
 
-| Metric | Value |
-|---|---|
-| Feature files | 7 |
-| Production scenarios | 29 |
-| Requirement IDs present | 7 |
-| Declared status | 14 `@implemented-and-validated` (REQ-MVN-001, REQ-PRO-001, REQ-PRO-002 hosted + proxy-with-upstream-cache + proxy-rejected + duplicate-mount); 15 `@not-implemented` |
-| Observed validation | Cucumber green: MavenHostedCucumberIT 6/0/0/0, ProfileCompilationCucumberIT 4/0/0/0, RepositoryMountingCucumberIT 6/0/0/0 (2 skipped, 4 passed); javaspec 10/10 |
-| Deferred requirements | 3 (`REQ-MVN-003`, `REQ-MVN-004`, `REQ-OCI-001`) |
+[cols="2,1,1,1,1",options="header"]
+|===
+|Requirement / feature capability |Scenarios |`@implemented-and-validated` |`@not-implemented` |`@partial`
+|REQ-PRO-001 / profile compilation |4 |4 |0 |0
+|REQ-PRO-002 / repository mounting |7 |4 |2 |1
+|REQ-CAS-001 / blob store |3 |0 |3 |0
+|REQ-REF-001 / atomic reference |4 |0 |4 |0
+|REQ-MVN-001 / Maven hosted |6 |6 |0 |0
+|REQ-MVN-002 / Maven SNAPSHOT |4 |0 |4 |0
+|REQ-OCI-001 / Docker Registry V2 |6 |0 |6 |0
+|REQ-ARCH-001 / reactive guard |2 |0 |2 |0
+|Total |36 |14 |21 |1
+|===
 
-This appendix will be regenerated/updated by arc42 as Gherkin scenarios are implemented
-and validated, upgrading declared statuses to `implementation-informed` only on pinned
-semantic evidence.
+[cols="2,5",options="header"]
+|===
+|Metric |Value
+|Feature files |8
+|Production scenarios |36
+|Requirement IDs present |8
+|Derived scenario identities |36, unique as `<REQ>#<scenario-slug>`
+|Classification |34 functional, 2 non-functional; the functional startup facet additionally carries `@operational`
+|Declared status |14 `@implemented-and-validated`; 21 `@not-implemented`; 1 `@partial`
+|Fresh observation |Source inventory and static startup-glue analysis only; no fresh semantic validation
+|Historical observation |MavenHostedCucumberIT 6 passed; ProfileCompilationCucumberIT 4 passed; earlier RepositoryMountingCucumberIT 4 passed / 2 skipped; javaspec 10/10 (A.6 historical scope only)
+|Deferred requirements without features |2 (`REQ-MVN-003`, `REQ-MVN-004`), excluded from present requirement/scenario totals
+|===
+
+=== Outstanding evidence and tooling gaps
+
+[cols="1,4,3",options="header"]
+|===
+|Status |Gap / impact |Owner / next review point
+|stale |The installed documentation validator treats repeated same-feature `@REQ-*` facets as duplicate requirements; its exit 1 cannot be reported as a complete documentation pass. |Tooling maintainer via `bdd-java-planner`; reconcile the validator with the active identity rule outside this documentation-only scope.
+|actionable |The `@partial` startup facet has no fresh actual-bootstrap RED/GREEN evidence here. Historical service-level duplicate rejection is not a substitute. |`story-driven` for the one admitted startup scenario; then `arc42` LATE and independent `requirements-quality-reviewer`.
+|out-of-scope |Successful-startup acceptance and the Docker/native-client backlog are not covered by this startup duplicate-rejection delivery. |`bdd-java-planner` for separate future slices; keep existing declared statuses until pinned semantic evidence exists.
+|===
+
+ARC42 maintains this catalogue from Gherkin and records observed validation separately.
+Documentation reconciliation alone neither completes a requirement nor promotes a
+Gherkin implementation-status tag.

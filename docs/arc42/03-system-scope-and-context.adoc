@@ -32,8 +32,8 @@ stores; it excludes authentication/authorization (deferred) and proxy/group/OCI 
 
 == 3.4 System Context diagram (C1)
 
-Delegated to `c4model`; source of truth: `docs/architecture/c4/workspace.dsl`.
-Rendered diagram: `docs/architecture/c4/C1-system-context.puml`.
+Delegated to `c4model`; source of truth: link:../architecture/c4/workspace.dsl[workspace.dsl].
+Rendered diagram: link:../architecture/c4/C1-system-context.puml[C1-system-context.puml].
 
 image::../architecture/c4/C1-system-context.puml[C1 System Context,align=center]
 
@@ -53,4 +53,4 @@ GC and retention policies, proxy/group and OCI hosted behavior in v0.1.
 
 NOTE: The detailed executable use-case catalogue, use-case diagram, and use-case-to-Gherkin
 mapping are NOT duplicated here. They live in the requirements appendix
-(`appendix-requirements.adoc`).
+(link:appendix-requirements.adoc[appendix-requirements.adoc]).

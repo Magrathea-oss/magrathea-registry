@@ -20,7 +20,7 @@ The decision between **final-class aggregate root** versus **immutable state
 record/projection** is **not yet made**. This ADR is recorded OPEN with the options and
 the required human decision; it does not fake a resolution.
 
-Related evidence: `features/maven-snapshot.feature` (`REQ-MVN-002`, `@not-implemented`),
+Related evidence: link:../../features/maven-snapshot.feature[maven-snapshot.feature] (`REQ-MVN-002`, `@not-implemented`),
 baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` (REQ-MVN-002, ubiquitous language:
 SnapshotState, BuildNumber, metadata-as-commit), and `AGENTS.md` aggregate rules.
 A `SnapshotVersion` value object slice exists as a javaspec data point but does not
@@ -83,7 +83,7 @@ Java shape before `spec-driven` implements the aggregate.
 
 - Baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` — REQ-MVN-002, ubiquitous
   language.
-- `features/maven-snapshot.feature` — `REQ-MVN-002` scenarios (`@not-implemented`).
+- link:../../features/maven-snapshot.feature[maven-snapshot.feature] — `REQ-MVN-002` scenarios (`@not-implemented`).
 - `AGENTS.md` — DDD classification and aggregate rules.
 
 ## Related Requirements

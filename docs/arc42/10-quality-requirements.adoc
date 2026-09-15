@@ -51,3 +51,7 @@ keeps the current state; identical re-publication/redeployment is idempotent.
 Quality goals are **confirmed** from the baseline. The executable quality scenarios above
 are **planned** — their Gherkin scenarios exist but are tagged `@not-implemented`. They
 will be marked `implementation-informed` when semantic validation evidence exists.
+
+Repository-type compatibility and qualification status are recorded separately in
+link:appendix-compatibility.adoc[the repository compatibility appendix], which must not be
+read as protocol qualification for any technology beyond the Registry V2 evidence it cites.

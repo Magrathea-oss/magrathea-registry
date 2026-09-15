@@ -1,0 +1,367 @@
+= Appendix — Repository Compatibility and Qualification Status
+
+*Status: current verification evidence for hosted repository profiles, retained as history
+where superseded. Owner: arc42.*
+
+This appendix carries the repository-type compatibility survey and its qualification status.
+It is a companion to link:appendix-requirements.adoc[appendix-requirements.adoc], which owns the executable requirements
+catalogue. Both appendices are registered in the documentation index.
+
+== B.1 Purpose, scope and verification level
+
+The survey groups the requirements of every repository in the candidate list and checks them
+against what the registry already provides. The kernel never names a package manager (Maven,
+Docker, Git LFS, and so on): the repository type is declared **in the YAML profile**, not in
+code. Code exposes only `repository-kind` (hosted, proxy or group) plus a generic protocol
+(checksum sidecar and metadata suffix) carried by the profile.
+
+Verification level matters, because the two levels below are distinct and were once conflated:
+
+1. **Generic blob-storage level** — arbitrary blobs addressed by digest, with checksum
+   sidecar and metadata. The registry covers this level for every repository type.
+2. **Real protocol level** — the endpoints, layouts, media types and headers that a real
+   client actually speaks. The registry covers this level only where a protocol is
+   implemented, as recorded in B.4.
+
+The compatibility tables in B.3 describe level 1. They must not be read as protocol
+qualification.
+
+== B.2 Current verification of the Registry V2 protocol (2026-09-14)
+
+*Status: `@partial`, not complete native qualification.*
+
+The living requirements are in link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] (`REQ-OCI-001`). All six
+original scenario identities execute, together with isolation, retry, cancellation, range,
+concurrency, representation, restart and conditional-update examples: **56 expanded V2 cases
+pass**. Their status remains `@partial`; independent reviews are deferred until the end.
+
+Validated application and HTTP behavior:
+
+* Ordered PATCH chunks plus the final PUT body; computed digest validation, retry after a
+  mismatch, inclusive ranges, session status and cancellation, and owner-scoped
+  GET/PATCH/PUT/DELETE. Concurrent commits have a single winner.
+* Invalid PATCH and final PUT ranges return `416` with the accepted range, the upload UUID and
+  the continuation `Location`. Malformed or empty encodings and numeric overflow are rejected
+  without accepting bytes or consuming the session, and a valid retry publishes the exact
+  content. Out-of-scope requests return an unknown-session error without disclosing those
+  headers, even when their range is invalid. This follows the
+  https://github.com/distribution/distribution/blob/v3.0.0/docs/content/spec/api.md#chunked-upload[Distribution
+  v3.0.0 upload contract].
+* Cross-repository Blob mount (`POST ...?mount=<digest>&from=<name>`) reuses a Digest the
+  source Docker name publishes and adds only a repository/image-scoped reference for the
+  target, without copying shared CAS content. A malformed Digest, an unmounted source
+  repository or an absent source Blob falls back to an ordinary upload session, so
+  availability is never disclosed. The `from` value is a Docker name, not a bare repository
+  id.
+* Blob GET and HEAD bytes and metadata. HEAD obtains the size without loading the Blob.
+* Manifest Tag and Digest aliases, persisted declared media type, matching GET/HEAD metadata,
+  and `Accept` handling including wildcard precedence and `q=0`.
+* Manifest publication validates descriptor visibility: every Blob an image Manifest
+  references through `config` and `layers` must already be published for the same repository
+  and image path, so a published Manifest never dangles. Visibility is resolved through the
+  published references before any content is stored or published; a rejected Manifest returns
+  `400 MANIFEST_INVALID` and leaves no Tag, Digest or media-type reference behind, and a
+  malformed descriptor Digest or a document that is not valid JSON is rejected the same way.
+  A document that references none of those descriptors (for example an index Manifest with a
+  `manifests` key) is accepted unchanged.
+* Conditional Tag updates, stale or conflicting update rejection without publishing the
+  rejected Digest alias, current-revision identical publication, and retained earlier Digest
+  references. This is current-state CAS, not event sourcing.
+* Persistent, lexically ordered tag pages with bounded result memory and image identity; no
+  separate in-memory tag visibility index. Page size is 1..1000.
+
+Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 73 Cucumber**, with two
+group-mount scenarios skipped. Passing test totals are distinct from the feature status
+inventory: eight requirements, 58 scenarios, 14 `@implemented-and-validated`, 29 `@partial`,
+and 15 `@not-implemented`.
+
+=== B.2.1 Native Docker evidence (bounded, supplementary)
+
+Docker client and daemon **29.7.2**, Linux/amd64, used a temporary loopback registry and two
+unique one-layer images. Both versions were pushed to the same `latest` Tag. Source images
+were removed locally; after a graceful registry restart, Docker pulled the new `latest` and
+the original Digest. Native image identities and exported fixture bytes matched. Access logs
+verified retrieval of every exact config and layer Digest and byte length from the
+corresponding native Manifest, rather than a cached-image fallback. Test image references and
+the registry process were removed afterward; no deployment or external publication was
+performed.
+
+A second bounded probe exercised the cross-repository mount with the same client. An image was
+pushed to `docker-releases`, pulled by Digest, re-tagged into `oci-releases`, and pushed there.
+Docker issued `?mount=<digest>&from=<source name>` for both the config and the layer Digest;
+both returned `201` and **no Blob bytes were uploaded** for the target image. The target image
+then pulled back with an identical image identity and exact exported marker bytes.
+
+Both probes were re-run unchanged against this build after Manifest descriptor validation was
+added: Docker publishes every referenced config and layer Blob before the Manifest, so a native
+push still succeeds, and the mount probe still reuses both mounted Digests with no Blob bytes
+uploaded for the target image.
+
+The tested executable SHA-256 is
+`4c166eace2f6a968effcd74e5a7ab314786471909b72411d51a307abe1aa13a0`. Raw diagnostic commands
+and output are under `acceptance-tests/target/native-v2-lifecycle-6cuyc7ou/` and
+`acceptance-tests/target/native-v2-mount-nwq1imdj/`; the supplementary probes are
+link:../../acceptance-tests/target/native-v2-lifecycle.py[native-v2-lifecycle.py] and link:../../acceptance-tests/target/native-v2-mount.py[native-v2-mount.py].
+Those target artifacts are build-disposable, not workflow receipts, training episodes, or a
+permanent native Cucumber validation mode.
+
+== B.3 Repository compatibility at the generic blob-storage level
+
+=== B.3.1 What the registry already implements
+
+| Capability | Where | Status |
+|---|---|---|
+| `repository-kind: hosted` (kind, not technology) | `RepositoryKind.Hosted` | implemented |
+| Profile `id` / `kind` (abstract or concrete) / `repository-kind` / `native-path` | `Profile` (domain) | implemented |
+| `inherits` (concrete profile inherits abstract) | `ProfileDocument` | implemented |
+| Generic protocol: `checksum-sidecar-suffix` plus `metadata-suffix` | `ProtocolBehavior` (carried by the profile) | implemented |
+| Compilation: abstract to `VALIDATED_ABSTRACT`, concrete to `INSTANTIATED_REPOSITORY` | `ProfileCompilationService` | implemented |
+| Immutable artifact storage (content-addressed Blob) under a Native Path | `HostedArtifactService`, `FilesystemBlobStore`, `FilesystemReferenceStore` | implemented |
+| Checksum sidecar and metadata generation (port adapter) | `ChecksumSidecarGenerator`, `AlevelMetadataGenerator` | implemented |
+| Mounting: hosted, proxy or group; proxy requires Upstream and Cache; duplicates rejected | `RepositoryMountService`, `ProxyMountPolicy`, `DuplicateMountException` | implemented (validated through Cucumber) |
+
+The key point: the registry is technology-neutral. An artifact is an immutable Blob under an
+arbitrary Native Path, with a checksum sidecar and metadata. The registry neither knows nor
+needs to know whether that Blob is a `.jar`, a `.tgz`, a Docker layer or a `.deb`; the
+technology lives in the profile (identifier, Native Path layout, protocol).
+
+=== B.3.2 The 25 candidate repositories
+
+==== Group A — content-addressed Blob (immutable, addressed by digest)
+
+| Repository | Native Path layout | Artifact | Addressing | Protocol | Hosted-compatible? | Creatable now? |
+|---|---|---|---|---|---|---|
+| **Docker** | `blobs/{digest}` / `manifests/{tag}` | layers and images (Blobs) | content-addressed (digest) | checksum sidecar (digest) plus metadata | yes | yes |
+| **OCI** | `blobs/{digest}` / `manifests/{tag}` | OCI Blobs | content-addressed (digest) | checksum sidecar (digest) plus metadata | yes | yes |
+| **Git LFS** | `{sha256[0:2]}/{sha256[2:4]}/{sha256[4:]}` | LFS objects | content-addressed (SHA-256) | checksum sidecar (SHA-256) plus metadata | yes | yes |
+| **Hugging Face** | `{org}/{model}/files/{path}` | models, safetensors, config (Blobs) | content-addressed (hash) | checksum sidecar plus metadata | yes | yes |
+
+Requirements common to Group A: an immutable Blob addressed by content (digest or hash); the
+checksum sidecar is the Blob identity; metadata is optional. The registry already covers them:
+the Blob store is a content-addressed CAS store, the checksum sidecar is the digest, and
+metadata is stored separately.
+
+==== Group B — version-addressed package (tarball or artifact per version)
+
+| Repository | Native Path layout | Artifact | Addressing | Protocol | Hosted-compatible? | Creatable now? |
+|---|---|---|---|---|---|---|
+| **Maven** | `{group}/{artifact}/{version}/{artifact}-{version}.jar` plus `.pom` and metadata | jar, pom, metadata | version-addressed (GAV) | checksum sidecar plus metadata | yes | yes |
+| **Gradle** | Maven-compatible GAV (`{group}/{artifact}/{version}/...`) | jar, pom, metadata | version-addressed (GAV) | checksum sidecar plus metadata | yes | yes |
+| **NPM** | `{package}/{version}/...` | tarball | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **Cargo** | `{crate}/{version}/...` | `.crate` (tarball) | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **CocoaPods** | `{pod}/{version}/...` | pod tarball | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **Composer** | `{vendor}/{package}/...` | zip or dist | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **Conan** | `{recipe}/{version}/...` | Conan package | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **Conda** | `{channel}/{subdir}/{package}/...` | `.conda` or `.tar.bz2` | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **Helm Charts** | `charts/{chart}/{version}/...` | `.tgz` (chart) | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **Pub/Flutter** | `{package}/{version}/...` | tarball | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **PyPI** | `{package}/{version}/...` | wheel or sdist | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **RubyGems** | `gems/{name}-{version}.gem` | `.gem` | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **R (CRAN)** | `{package}/{version}/...` | tarball | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **NuGet** | `{package}/{version}/{package}.{version}.nupkg` | `.nupkg` | version-addressed | checksum sidecar plus metadata | yes | yes |
+| **Go Modules** | `{module}/@v/{version}.info`, `.mod`, `.zip` | `.mod`, `.zip`, `.info` | version-addressed | checksum sidecar plus metadata | yes | yes |
+
+Requirements common to Group B: the artifact is version-addressed, so the version is part of
+the Native Path; the registry does not interpret the content, it stores it as an immutable
+Blob with checksum sidecar and metadata. The registry already covers them: the Native Path is
+arbitrary, the artifact is a Blob, and the version is in the path.
+
+==== Group C — distribution and ecosystem repositories
+
+| Repository | Native Path layout | Artifact | Addressing | Protocol | Hosted-compatible? | Creatable now? |
+|---|---|---|---|---|---|---|
+| **Apt-Get** | `dists/{codename}/...` plus `pool/{...}` | `.deb` | distribution | checksum sidecar plus metadata | yes | yes |
+| **Pacman** | `{repo}/os/{arch}/...` | `.pkg.tar.zst` | distribution | checksum sidecar plus metadata | yes | yes |
+| **Yum** | `{repo}/os/{arch}/...` | `.rpm` | distribution | checksum sidecar plus metadata | yes | yes |
+| **Ansible** | `{namespace}/{collection}/...` | collection tarball | ecosystem | checksum sidecar plus metadata | yes | yes |
+| **Terraform** | `{host}/{namespace}/{name}/{provider-or-module}/{version}/...` | provider binary or module tarball | ecosystem | checksum sidecar plus metadata | yes | yes |
+| **P2 (Eclipse)** | `plugins/{...}` / `features/{...}` | p2 bundle | ecosystem | checksum sidecar plus metadata | yes | yes |
+
+Requirements common to Group C: a distribution or ecosystem layout; the registry does not
+interpret the layout, it stores immutable Blobs under a Native Path with checksum sidecar and
+metadata. The registry already covers them.
+
+=== B.3.3 Requirements common to all 25 repositories
+
+| Common requirement | Implemented? | Where |
+|---|---|---|
+| Hosted repository (kind hosted, not a technology) | yes | `RepositoryKind.Hosted` |
+| Immutable Blob (content-addressed CAS, no overwrite) | yes | `FilesystemBlobStore` (CREATE_NEW dedup) |
+| Arbitrary Native Path (the layout is technology-specific and lives in the profile) | yes | `NativePath` and `HostedArtifactController` PUT/GET `{repo}/{*path}` |
+| Checksum sidecar (digest as identity and verification) | yes | `ChecksumSidecarGenerator` (`.sha256`) |
+| Metadata (registry-owned document) | yes | `AlevelMetadataGenerator` (`.metadata`) |
+| Profile-carried protocol (suffixes carried by the YAML profile) | yes | `ProtocolBehavior` and `SnakeYamlProfileParser` |
+| Compilation: abstract validated, concrete instantiated | yes | `ProfileCompilationService` |
+| Hosted mounting (no upstream or cache) | yes | `RepositoryMountService` |
+
+== B.4 Protocol-level reality and results with real clients
+
+The registry exposes only `/repository/{repo}/{*path}` (Blob PUT and GET) and
+`/profiles/compile`. It exposes the protocol of no real package manager: Docker Registry V2
+(`/v2/`), the PyPI simple API (`/simple/`), the NPM registry API (`/<package>`), the RubyGems
+index (`specs.4.8.gz`), git smart HTTP, the Maven layout (`maven-metadata.xml`, `.pom`,
+`.jar`), the crates.io index, the Pacman repository database, and so on.
+
+Results observed with real clients and real artifacts against the running registry (executable
+JAR, port 18082, 25 repositories mounted):
+
+| Technology | Real client | Real artifact | Real outcome | Generic blob-storage level |
+|---|---|---|---|---|
+| **Docker** | `docker push` plus `docker pull` | real image with real layer, config and Manifest | **PASS** (exit 0): Registry V2 protocol implemented — `/v2/` version check, POST/PATCH/PUT Blob upload, GET/HEAD Blob, GET/PUT/HEAD Manifest, `tags/list` | yes (Blob storage plus Registry V2 adapter) |
+| **NPM** | `npm install` | `lodash` | **FAIL**: `GET /npm-releases/lodash` returned `404`, because no NPM registry API is exposed | yes (arbitrary Blob) |
+| **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
+| **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
+| **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
+
+The earlier compatibility matrix was wrong because it equated generic blob storage with the
+real protocol a client speaks. The two levels are distinct, as stated in B.1:
+
+1. **Generic blob-storage level** — the registry stores arbitrary Blobs addressed by digest,
+   with checksum sidecar and metadata. It works for all 25 repository types (verified for
+   Docker: PUT, GET, sidecar and metadata).
+2. **Real protocol level** — every real client speaks its own protocol (endpoints, layout,
+   headers, media types). Only the first protocol now works: Registry V2 (the shared
+   specification of macro-group A) is implemented, and a real `docker push` plus `docker pull`
+   of a real image pass. The others remain unimplemented: `npm install`, `pip install`,
+   `gem install` and `git lfs push` fail because their protocols are absent.
+
+=== B.4.1 Honest status per technology
+
+* **Docker**: `@implemented-and-validated` — the Registry V2 protocol is implemented and a real
+  `docker push` plus `docker pull` of a real image pass. Current scope is recorded in B.2.
+* **NPM**: `@partial` — Blob storage works; the registry API is `@absent`.
+* **PyPI**: `@partial` — Blob storage works; the simple API is `@absent`.
+* **RubyGems**: `@partial` — Blob storage works; the index is `@absent`.
+* **Git LFS**: `@partial` — Blob storage works; git smart HTTP is `@absent`.
+* Every other repository type in B.3.2 is configuration-only: its hosted profile compiles and
+  mounts, but no protocol adapter exists.
+
+=== B.4.2 Next work at the real protocol level
+
+Making a real client work requires implementing the protocol that client speaks, per
+macro-group, as a dedicated adapter and route set — not only the generic Blob store. Each
+protocol case is discovered and recorded in this appendix incrementally, one case at a time.
+
+== B.5 Protocol macro-groups: one shared specification, per-technology details
+
+The 25 technologies are **not** 25 separate protocols. Their protocols belong to macro-groups
+that share one specification and differ in a bounded set of per-technology details. The
+registry implements the **shared specification once per macro-group**, and the per-technology
+details stay in the profile (paths, media types, index and metadata formats). One adapter per
+technology is not required.
+
+=== B.5.1 Macro-group A — content-addressed Blob (CAS)
+
+Technologies: Docker, OCI, Git LFS, Hugging Face.
+
+Shared specification: identity is the content digest (SHA-256); the Blob is immutable and
+addressed by digest; deduplication is by digest; a manifest or config document references the
+Blobs by digest; the upload flow starts, uploads and then commits with digest verification;
+HEAD on the digest supports deduplication. Media types and layout are per technology.
+
+| Technology | Real endpoint and layout | Media type | Index or reference |
+|---|---|---|---|
+| Docker/OCI | `/v2/<name>/manifests/<ref>`, `/v2/<name>/blobs/<digest>`, upload `POST/PATCH/PUT` | `application/vnd.docker.*` or `application/vnd.oci.*` | tag as reference |
+| Git LFS | `POST /<repo>/info/lfs/objects/batch`, upload and download through `href` | `application/vnd.git-lfs+json` | LFS pointer file |
+| Hugging Face | `/<repo>/resolve/<path>`, `POST /api/...` | `X-Linked-Size`, `X-Linked-ETag` | metadata through `?expand=` |
+
+=== B.5.2 Macro-group B — version-addressed package
+
+Technologies: Maven, Gradle, NPM, Cargo, CocoaPods, Composer, Conan, Conda, Helm, Pub/Flutter,
+PyPI, RubyGems, R, NuGet, Go Modules.
+
+Shared specification: identity is package name plus version, bound to the artifact path, which
+is immutable per version; a version index lists the available versions so a client can resolve
+them; the artifact is downloaded by name and version.
+
+| Technology | Index | Artifact layout | Format |
+|---|---|---|---|
+| Maven | `maven-metadata.xml` | `groupId/artifactId/version/artifact-version.jar` (plus `.pom`) | XML |
+| PyPI | `/simple/<pkg>/` (HTML) | `<pkg>-<ver>.whl` or `.tar.gz` | wheel or sdist |
+| NPM | `GET /<pkg>` (JSON) | `/<pkg>/-/<tarball>` | `application/vnd.npm.install-v1+json` |
+| RubyGems | `specs.4.8.gz` | `gems/<name>-<ver>.gem` | gem |
+| Cargo | sparse index (`index.crates.io/config.json`, `index/<name>/<ver>`) | `GET /api/v1/crates/<name>/<ver>/download` | crate |
+| Go Modules | `/<mod>/@v/list`, `@latest`, `@v/<ver>.info`, `.mod`, `.zip` | `/<mod>/@v/<ver>.zip` | go.mod |
+| NuGet | `v3-flatcontainer/<id>/index.json` | `/<id>/<ver>/<id>.<ver>.nupkg` | nupkg |
+| Helm | `index.yaml` | `/<chart>-<ver>.tgz` | chart |
+| Conda | `repodata.json` per channel | `/<channel>/linux-64/<pkg>.conda` | conda |
+| CocoaPods | `all_pods_versions_*.txt` | `/<name>/<ver>/<name>-<ver>.tar.gz` | pod |
+| Composer | `packages.json` | `p2/<vendor>/<name>.json`, `dist/...` | composer |
+| Conan | `GET /v2/conans/<pkg>/<ver>/...` | `GET /v1/conans/...` | conan |
+| Pub/Flutter | `GET /api/packages/<name>` | `packages/<name>/versions/<ver>/<name>-<ver>.tar.gz` | pub |
+| R | `PACKAGES` | `src/contrib/<pkg>_<ver>.tar.gz` | R package |
+| Gradle | Maven layout | as Maven | as Maven |
+
+=== B.5.3 Macro-group C — distribution and ecosystem
+
+Technologies: Apt-Get, Pacman, Yum, Ansible, Terraform, P2.
+
+Shared specification: repository metadata is an index that describes the whole package set and
+carries a signature; package files sit at known paths referenced by that metadata; the metadata
+signature carries trust.
+
+| Technology | Metadata | Package layout | Signature |
+|---|---|---|---|
+| Apt-Get | `Packages.gz` plus `Release`/`InRelease` | `pool/.../pkg.deb` | InRelease (signed) |
+| Yum | `repodata/repomd.xml` plus `primary.xml.gz`/`filelists.xml.gz` | `Packages/.../pkg.rpm` | repomd.xml (signed) |
+| Pacman | `{repo}.db.tar.gz` plus `{repo}.files.tar.gz` | `os/<arch>/pkg.pkg.tar.zst` | `.db` (signed) |
+| Ansible | `collections/index.json` plus `collections/ansible_collections/<ns>/<name>/...` | `GET /api/v3/...` | collection |
+| Terraform | `/v1/...` registry protocol | provider or version download | `.terraform` metadata |
+| P2 | `artifacts.xml` plus `content.xml` | `plugins/...jar` | p2 (signed) |
+
+=== B.5.4 Consequence for implementation
+
+* Do not implement 25 adapters. Implement the shared specification once per macro-group (A, B
+  and C).
+* Per-technology details (paths, media types, index and metadata formats) are carried by the
+  YAML profile, or by an extended `protocol` entry in the profile, not by code.
+* The registry stays package-manager-agnostic: code exposes macro-group specifications and
+  never the name of a technology.
+
+== B.6 Historical survey, retained as history
+
+The earlier survey in this appendix is superseded by the current verification in B.2 and must
+not be used to promote any technology to supported status. It is retained because it explains
+how the compatibility question was first framed and which part of it was wrong.
+
+* The earlier survey claimed that no code capability was missing for hosted profiles. That
+  claim holds only at the generic blob-storage level, not at the real protocol level, as
+  recorded in B.4.
+* Fifty profiles were created and committed (25 abstract plus 25 concrete). All of them
+  compile through `ProfileCompilationMain` and the runtime mounts 25 concrete repositories.
+  Compilation proves syntax only, never the real protocol.
+* The earlier suggested implementation order (macro-group A with Docker Registry V2 as pilot,
+  then macro-group B with the Maven layout, then macro-group C with Apt-Get or Pacman) is
+  **historical and not an approved priority order**. The programme priorities remain Maven,
+  Docker, Pacman, Git LFS and Hugging Face, without an imposed ordering.
+
+== B.7 Qualification and documentation gaps
+
+* `actionable`: streaming upload and download, and explicit capacity and expiry limits. Upload
+  sessions still accumulate byte arrays, and the Blob body read API still materializes content.
+  HEAD metadata and bounded tag pages do not solve these separate resource limits. Payload
+  staging must be reconciled with ADR 005.
+* `actionable`: transport-cancellation, forced-crash, corruption and power-loss matrices.
+  Graceful restart and the exercised concurrency cases are not proof of those properties; the
+  existing reference history scan and CAS write and recovery implementation retain unqualified
+  durability and resource behavior.
+* `actionable`: remaining Manifest and descriptor validation, broader media-type and
+  multi-platform native cases, remaining Distribution operations, and a permanent native-client
+  validation mode. Referenced-Blob visibility is now checked for image Manifest `config` and
+  `layers` descriptors; child Manifest references of an index Manifest, declared sizes and
+  declared media types are still not validated against stored content. Legacy Manifest
+  references without a persisted media type retain the previous generic JSON default, not
+  inferred native qualification.
+* `actionable`: profile capability enforcement and contractual binding and listener composition.
+  The V2 facade still checks hosted kind rather than protocol capability; YAML cannot supply
+  missing executable protocol behavior.
+* `actionable`: the mount performs no authorization and no repository-relationship check, which
+  the Distribution specification leaves to access control; that is deferred with the rest of
+  authentication. Only the hosted-kind check applies.
+* `stale`: the ARC42 runtime chapter and this appendix needed reconciliation. Chapter 6 has been
+  realigned for the startup, range and mount increments; the remaining reconciliation is
+  tracked in chapter 11 (R8).
+
+This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. The
+historical tables and protocol groupings in B.3 and B.5 must not be used to promote any of those
+technologies to supported status.

@@ -3,7 +3,7 @@
 *Status: INTEGRATED from `c4model` C2/C3 (planned architecture, pre-implementation). Owner: arc42 (with c5model/c4model).*
 
 This chapter integrates the C2 Container and C3 Component diagrams delegated to
-`c4model`. Source of truth: `docs/architecture/c4/workspace.dsl`.
+`c4model`. Source of truth: link:../architecture/c4/workspace.dsl[workspace.dsl].
 
 == 5.1 C2 — Container view (bounded contexts)
 

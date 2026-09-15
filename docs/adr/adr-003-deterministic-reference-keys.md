@@ -14,7 +14,7 @@ writers cannot silently overwrite each other.
 
 Evidence: baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` (constraint 4, quality
 constraints "deterministic canonical metadata, single-writer with conditional update")
-and `features/atomic-reference.feature` (`REQ-REF-001`).
+and link:../../features/atomic-reference.feature[atomic-reference.feature] (`REQ-REF-001`).
 
 ## Decision
 
@@ -54,7 +54,7 @@ holds the current resolved binding per Native Path.
 
 - Baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` — constraint 4 and quality
   constraints.
-- `features/atomic-reference.feature` — `REQ-REF-001` scenarios
+- link:../../features/atomic-reference.feature[atomic-reference.feature] — `REQ-REF-001` scenarios
   (`@not-implemented`).
 
 ## Related Requirements

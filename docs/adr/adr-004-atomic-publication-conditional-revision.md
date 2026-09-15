@@ -15,7 +15,7 @@ Revision is idempotent.
 
 Evidence: baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` (quality constraints
 "409 Conflict on stale; idempotent on identical duplicate") and
-`features/atomic-reference.feature` (`REQ-REF-001`).
+link:../../features/atomic-reference.feature[atomic-reference.feature] (`REQ-REF-001`).
 
 ## Decision
 
@@ -49,7 +49,7 @@ Publication is atomic and conditional:
 ## Evidence
 
 - Baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` — quality constraints.
-- `features/atomic-reference.feature` — `REQ-REF-001` scenarios
+- link:../../features/atomic-reference.feature[atomic-reference.feature] — `REQ-REF-001` scenarios
   (`@not-implemented`).
 
 ## Related Requirements

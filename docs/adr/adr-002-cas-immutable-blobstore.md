@@ -13,7 +13,7 @@ rejected.
 
 Evidence: baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` (constraint 4
 "database-free MVP", persistence classification) and
-`features/cas-blobstore.feature` (`REQ-CAS-001`).
+link:../../features/cas-blobstore.feature[cas-blobstore.feature] (`REQ-CAS-001`).
 
 ## Decision
 
@@ -54,7 +54,7 @@ transactional outbox; it is a write-once content store.
 ## Evidence
 
 - Baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` — constraint 4.
-- `features/cas-blobstore.feature` — `REQ-CAS-001` scenarios
+- link:../../features/cas-blobstore.feature[cas-blobstore.feature] — `REQ-CAS-001` scenarios
   (`@not-implemented`).
 
 ## Related Requirements

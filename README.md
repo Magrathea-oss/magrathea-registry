@@ -6,19 +6,23 @@ Reactive + Java 21 with a database-free MVP. The code never names a package mana
 
 ## Status (headline)
 
-**MVP implementation started.** MVP scope: hosted + Maven SNAPSHOT scheduled;
-proxy/group/OCI deferred. Gherkin status: REQ-MVN-001 and REQ-PRO-001 scenarios are
-`@implemented-and-validated`; the remaining scenarios are `@not-implemented` (see the
-requirements appendix for declared/observed reconciliation).
+**MVP implementation started.** MVP scope: hosted Maven release and scheduled Maven
+SNAPSHOT behavior; hosted OCI is partially validated (`@partial`); proxy and group
+repositories are deferred. Gherkin status: eight requirements and 58 scenarios — 14
+`@implemented-and-validated`, 29 `@partial`, 15 `@not-implemented` (see the requirements
+appendix for the declared/observed reconciliation and the compatibility appendix for
+repository-type qualification).
 
 ## Architecture
 
 The ARC42 architecture documentation is the central integrated narrative:
 
 - [ARC42 index and chapters](docs/arc42/) — chapters 01–12 plus the executable
-  requirements appendix.
+  requirements appendix and the repository compatibility appendix.
 - [C4 model](docs/architecture/c4/) — Structurizr DSL and generated diagrams (C1 System
-  Context, C2 Containers, C3 Components, runtime views, deployment view).
+  Context, C2 Containers, C3 Components, runtime views, deployment view). Realignment to a
+  single `docs/c4/workspace.dsl` with static image exports is tracked as debt in chapter 11
+  (R8).
 - [Architecture Decision Records](docs/adr/) — ADR index in chapter 9; bodies in
   `docs/adr/`.
 
@@ -26,7 +30,9 @@ The ARC42 architecture documentation is the central integrated narrative:
 
 - [Requirements appendix](docs/arc42/appendix-requirements.adoc) — use-case catalogue,
   use-case-to-Gherkin mapping, and Gherkin scenario listing.
-- Feature files: `features/*.feature` (7 files, 29 scenarios).
+- [Repository compatibility appendix](docs/arc42/appendix-compatibility.adoc) — repository-type
+  compatibility survey, protocol macro-groups, real-client results, and qualification gaps.
+- Feature files: `features/*.feature` (8 files, 58 scenarios).
 
 ## Build and run
 

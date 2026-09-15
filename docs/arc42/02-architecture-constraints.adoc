@@ -20,7 +20,7 @@ Each constraint is an active architectural boundary; several are also explained 
   value objects (`SnapshotVersion`, `MavenMetadataModel`, `NativePath`, `RepositoryRef`).
   Wire-format parsing/serialization lives in adapters behind application ports; no
   hand-written structured-string concatenation. Digest derivation delegates hashing to
-  an application port.
+  an application port. One user-approved exception is recorded in 2.4.
 * **T4 — Database-free MVP.** No SQL database. Persistence is replaced by explicit
   stores: immutable SHA-256 blob store, small durable reference store, transient upload
   sessions. (see ADR 005)
@@ -55,8 +55,25 @@ Each constraint is an active architectural boundary; several are also explained 
 * **C5 — Documentation language.** All generated project artifacts, documentation, ADRs,
   C4 descriptions, and reports are written in English.
 
-== 2.4 Status notes
+== 2.4 Requirements baseline and approved changes
+
+The bounded requirements baseline for v0.1 is `MAGRT-REG-BASELINE-V0.1-20260819`. It is
+immutable until an explicit user-approved change is recorded in this section; chapters 1,
+9 and 10 cite it by identity. Its v0.1 boundary is the one stated in 2.1 to 2.3: hosted
+Maven release behavior and scheduled Maven SNAPSHOT behavior, database-free persistence,
+and no authentication/authorization or TLS. Proxy and group repositories, OCI hosted
+behavior, non-Maven and non-OCI formats, garbage collection and retention policies remain
+explicitly outside v0.1.
+
+=== Approved changes
+
+| Date | Change | Approval |
+|---|---|---|
+| 2026-08-19 | Baseline created from the user design conversation; no approved change recorded | User |
+| 2026-09-02 | Approved exception to T3 for the Maven checksum sidecar wire format `<digest-hex>  <basename>`: that layout may be constructed manually inside the infrastructure adapter `Sha256ChecksumSidecarGenerator` (application port `ChecksumSidecarGenerator`), because no maintained library produces the standard sidecar layout. The exception applies only to that sidecar generator and relaxes no other wire-format or domain rule | User; recorded after the requirements-quality-reviewer finding `UNAPPROVED_REQUIREMENT_DRIFT` |
+
+== 2.5 Status notes
 
 Constraints T1–T6 and O1–O2 are **confirmed** from the bounded baseline receipt. They are
 active constraints, not merely ADR prose. If a constraint changes, it must be recorded as
-an approved baseline change before chapter 2 is updated.
+an approved baseline change in 2.4 before chapter 2 is updated.

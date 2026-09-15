@@ -56,7 +56,7 @@ carried by Gherkin requirement `REQ-PRO-001` (profile compilation).
 - Baseline receipt `MAGRT-REG-BASELINE-V0.1-20260819` — initial user intent and
   constraint 5.
 - `AGENTS.md` — repository policy on domain/behavior classification.
-- `features/profile-compilation.feature` — `REQ-PRO-001` scenarios
+- link:../../features/profile-compilation.feature[profile-compilation.feature] — `REQ-PRO-001` scenarios
   (`@not-implemented`).
 
 ## Related Requirements

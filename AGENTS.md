@@ -63,9 +63,41 @@ Do not delete or weaken a behavior-backed implementation until its replacement p
 
 Do not create fake functionality or overclaim support. A mapped route, handler method, DTO, enum, generated list, status-code-only smoke test, no-op implementation, hardcoded response, placeholder, or config-only persistence is not completion evidence. Use explicit status tags and wording: `@implemented-and-validated`, `@implemented-not-e2e-validated`, `@partial`, `@config-only`, `@placeholder`, `@absent`, `@not-implemented`.
 
+## Documentation authority and structure
+
+ARC42 is the primary documentation reference for this repository. Documentation is
+written for human readers, in prose a person can follow, and uses technical
+terminology that exists in established bibliographic references. Machine-dialect or
+LLM-specific vocabulary, invented terminology, and machine-oriented phrasing are not
+documentation.
+
+- Content that cannot be introduced in an ARC42 chapter is introduced in an
+  appropriate ARC42 appendix, and that appendix is entered in the ARC42 index.
+  ARC42 already carries its index; every appendix and every document linked from a
+  chapter is entered there.
+- Content currently carried by a document outside ARC42 is written into the
+  appropriate ARC42 chapter where such a section exists; an appendix is created
+  only when no ARC42 chapter has a suitable section.
+- Architecture Decision Records are linked documents: their bodies stay in
+  `docs/adr/` and the ARC42 ADR index in chapter 9 links them.
+- The C4Model parent document is the single Structurizr DSL `docs/c4/workspace.dsl`.
+  The DSL already carries every projection, so PlantUML variants are not kept.
+  Exported views are static SVG or PNG images produced with the Synapse Chart
+  compiler (`synapse-chart build`, then `synapse-chart export`) and are linked from
+  the appropriate ARC42 sections.
+- A referenced document must live inside this repository, in the same commit as the
+  document that references it. References to commits or hashes outside this
+  repository are not allowed, except where the reference is a web link to material
+  published online.
+- Every reference to another document is a clickable link. A link is not verified
+  with a SHA-256 digest or a commit reference; it is sufficient that the referenced
+  document is in the same commit as the referencing parent document.
+- Any document that diverges from these rules must be realigned before it is treated
+  as documentation authority.
+
 ## Documentation gap reporting
 
-Report missing documentation even when no current agent owns creating it. Use statuses: `actionable`, `blocked`, `missing-agent-capability`, `out-of-scope`, `stale`, `unknown`. ARC42 chapters and the Gherkin requirements appendix are owned by `arc42`; C4 diagrams by `arc42` through `c4model`; ADRs by `arc42` through `adr-writer`.
+Report missing documentation even when no current agent owns creating it. Use statuses: `actionable`, `blocked`, `missing-agent-capability`, `out-of-scope`, `stale`, `unknown`. ARC42 chapters and the Gherkin requirements appendix are owned by `arc42`; C4 diagrams by `arc42` through `c4model`; ADRs by `arc42` through `adr-writer`. Report each gap against its ARC42 chapter or appendix, never against a separate documentation root.
 
 ## Dataset provenance
 
