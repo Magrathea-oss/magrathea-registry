@@ -79,6 +79,14 @@ public final class FilesystemBlobStore implements BlobStore {
             .subscribeOn(Schedulers.boundedElastic());
     }
 
+    @Override
+    public Mono<Long> size(Digest digest) {
+        return Mono.fromCallable(() -> {
+            Path target = resolveBlob(digest);
+            return Files.isRegularFile(target) ? Files.size(target) : null;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
     private byte[] readBlocking(Digest digest) throws IOException {
         Path target = resolveBlob(digest);
         if (!Files.exists(target)) {

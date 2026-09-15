@@ -1,0 +1,397 @@
+package dev.magrathea.registry.acceptance;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.cucumber.java.After;
+import io.cucumber.java.en.Given;
+import io.cucumber.java.en.Then;
+import io.cucumber.java.en.When;
+
+import java.net.http.HttpResponse;
+import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
+
+/** Manifest documents are exercised over HTTP with real CAS and reference persistence. */
+public class RegistryV2ManifestSteps {
+    private static final String OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
+    private final RegistryV2HttpFixture registry = new RegistryV2HttpFixture();
+    private String name;
+    private byte[] manifest;
+    private String manifestDigest;
+    private String configDigest;
+    private int configLength;
+    private String ref;
+    private HttpResponse<byte[]> publication;
+    private final List<HttpResponse<byte[]>> reads = new ArrayList<>();
+    private HttpResponse<byte[]> negotiatedGet;
+    private HttpResponse<byte[]> negotiatedHead;
+    private HttpResponse<byte[]> tagList;
+    private final List<HttpResponse<byte[]>> tagPages = new ArrayList<>();
+    private byte[] previousManifest;
+    private String previousDigest;
+    private HttpResponse<byte[]> stalePublication;
+    private String staleDigest;
+    private final List<HttpResponse<byte[]>> concurrentUpdates = new ArrayList<>();
+    private final List<byte[]> candidates = new ArrayList<>();
+
+    @Given("an OCI Manifest with a stored config Blob for image {string}")
+    public void manifestWithConfig(String image) throws Exception {
+        registry.start();
+        name = image;
+        byte[] config = bytes("{\"architecture\":\"amd64\",\"os\":\"linux\",\"config\":{},"
+            + "\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[]}}");
+        configDigest = registry.publishBlob(name, config);
+        configLength = config.length;
+        manifest = bytes("{\"schemaVersion\":2,\"mediaType\":\"" + OCI_MANIFEST + "\","
+            + "\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\","
+            + "\"digest\":\"" + configDigest + "\",\"size\":" + configLength + "},\"layers\":[]}");
+        manifestDigest = digest(manifest);
+    }
+
+    @Given("an OCI Manifest with a stored config Blob and a stored layer Blob for image {string}")
+    public void manifestWithConfigAndLayer(String image) throws Exception {
+        manifestWithConfig(image);
+        byte[] layer = bytes("registry-v2-layer-content");
+        String layerDigest = registry.publishBlob(name, layer);
+        manifest = bytes("{\"schemaVersion\":2,\"mediaType\":\"" + OCI_MANIFEST + "\","
+            + "\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\","
+            + "\"digest\":\"" + configDigest + "\",\"size\":" + configLength + "},\"layers\":["
+            + "{\"mediaType\":\"application/vnd.oci.image.layer.v1.tar+gzip\","
+            + "\"digest\":\"" + layerDigest + "\",\"size\":" + layer.length + "}]}");
+        manifestDigest = digest(manifest);
+    }
+
+    @When("a client publishes that Manifest with {word} referencing an unpublished Blob")
+    public void publishWithUnpublishedReference(String descriptor) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        var document = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(manifest);
+        String unpublished = digest(bytes("unpublished-" + descriptor + "-blob"));
+        if (descriptor.equals("config")) {
+            document.putObject("config").put("mediaType", "application/vnd.oci.image.config.v1+json")
+                .put("digest", unpublished).put("size", 1);
+        } else if (descriptor.equals("layer")) {
+            document.putArray("layers").addObject()
+                .put("mediaType", "application/vnd.oci.image.layer.v1.tar+gzip")
+                .put("digest", unpublished).put("size", 1);
+        } else {
+            throw new AssertionError("Unsupported descriptor " + descriptor);
+        }
+        manifest = mapper.writeValueAsBytes(document);
+        manifestDigest = digest(manifest);
+        ref = "latest";
+        publication = registry.request("PUT", manifestPath(ref), manifest, "Content-Type", OCI_MANIFEST);
+    }
+
+    @Then("the Registry rejects the Manifest as invalid without publishing any reference")
+    public void rejectedInvalidManifest() throws Exception {
+        status(publication, 400);
+        equal("MANIFEST_INVALID", new ObjectMapper().readTree(publication.body())
+            .path("errors").path(0).path("code").asText(), "invalid Manifest error");
+        for (String reference : List.of(ref, manifestDigest)) {
+            status(registry.request("GET", manifestPath(reference)), 404);
+            status(registry.request("HEAD", manifestPath(reference)), 404);
+        }
+    }
+
+    @When("a client publishes that Manifest at ref {string}")
+    public void publish(String reference) throws Exception {
+        ref = reference;
+        publication = registry.request("PUT", manifestPath(ref), manifest, "Content-Type", OCI_MANIFEST);
+    }
+
+    @Then("the Registry publishes the exact Manifest by Tag and computed Digest")
+    public void publishedManifest() throws Exception {
+        status(publication, 201);
+        for (String reference : new String[]{ref, manifestDigest}) {
+            HttpResponse<byte[]> response = registry.request("GET", manifestPath(reference),
+                new byte[0], "Accept", OCI_MANIFEST);
+            status(response, 200);
+            if (!Arrays.equals(manifest, response.body())) {
+                throw new AssertionError("Manifest bytes changed at ref " + reference);
+            }
+            equal(manifestDigest, header(response, "Docker-Content-Digest"), "Manifest digest");
+        }
+    }
+
+    @Then("the Manifest publication returns its computed Digest and canonical Location")
+    public void publicationHeaders() {
+        equal(manifestDigest, header(publication, "Docker-Content-Digest"), "publication digest");
+        equal(manifestPath(manifestDigest), header(publication, "Location"), "Manifest Location");
+    }
+
+    @Given("a published OCI Manifest at tag {string} for image {string}")
+    public void storedManifest(String tag, String image) throws Exception {
+        manifestWithConfig(image);
+        publish(tag);
+        status(publication, 201);
+    }
+
+    @When("a client reads that Manifest by Tag and Digest without an Accept preference")
+    public void readBothRefs() throws Exception {
+        for (String reference : List.of(ref, manifestDigest)) {
+            reads.add(registry.request("GET", manifestPath(reference)));
+        }
+    }
+
+    @Then("GET and HEAD return the stored Manifest representation with consistent metadata")
+    public void manifestReadMetadata() throws Exception {
+        equal(2, reads.size(), "Tag and Digest reads");
+        for (HttpResponse<byte[]> response : reads) {
+            status(response, 200);
+            if (!Arrays.equals(manifest, response.body())) {
+                throw new AssertionError("Manifest representation bytes changed");
+            }
+            equal(OCI_MANIFEST, header(response, "Content-Type"), "stored Manifest media type");
+            equal(manifestDigest, header(response, "Docker-Content-Digest"), "Manifest digest");
+            equal(Integer.toString(manifest.length), header(response, "Content-Length"), "Manifest length");
+            HttpResponse<byte[]> head = registry.request("HEAD", response.uri().getRawPath());
+            status(head, 200);
+            for (String field : List.of("Content-Type", "Content-Length", "Docker-Content-Digest")) {
+                equal(header(response, field), header(head, field), "HEAD " + field);
+            }
+            equal(0, head.body().length, "HEAD body length");
+        }
+    }
+
+    @Then("GET and HEAD reject absent Manifest refs and other Repository or image scopes")
+    public void absentManifestRefs() throws Exception {
+        for (String path : List.of(manifestPath("missing"),
+                "/v2/oci-releases/real-image/manifests/" + manifestDigest,
+                "/v2/docker-releases/other-image/manifests/" + manifestDigest)) {
+            for (String method : List.of("GET", "HEAD")) {
+                status(registry.request(method, path), 404);
+            }
+        }
+    }
+
+    @When("the client requests that Manifest with Accept {string}")
+    public void negotiate(String accept) throws Exception {
+        negotiatedGet = registry.request("GET", manifestPath(ref), new byte[0], "Accept", accept);
+        negotiatedHead = registry.request("HEAD", manifestPath(ref), new byte[0], "Accept", accept);
+    }
+
+    @Then("GET and HEAD respond {int} without relabelling the Manifest")
+    public void negotiated(int expectedStatus) {
+        status(negotiatedGet, expectedStatus);
+        status(negotiatedHead, expectedStatus);
+        equal(0, negotiatedHead.body().length, "HEAD body length");
+        if (expectedStatus == 200) {
+            equal(OCI_MANIFEST, header(negotiatedGet, "Content-Type"), "stored representation type");
+            for (String field : List.of("Content-Type", "Content-Length", "Docker-Content-Digest")) {
+                equal(header(negotiatedGet, field), header(negotiatedHead, field), "negotiated HEAD " + field);
+            }
+            if (!Arrays.equals(manifest, negotiatedGet.body())) {
+                throw new AssertionError("Negotiation transformed the Manifest bytes");
+            }
+        } else {
+            equal(0, negotiatedGet.body().length, "unacceptable representation body length");
+        }
+    }
+
+    @When("the Registry restarts with its existing data")
+    public void restartRegistry() {
+        registry.restart();
+    }
+
+    @Then("the Registry rejects the Manifest Digest and publishes neither Digest reference")
+    public void rejectManifestDigest() throws Exception {
+        status(publication, 400);
+        equal("DIGEST_INVALID", new ObjectMapper().readTree(publication.body())
+            .path("errors").path(0).path("code").asText(), "Manifest digest error");
+        for (String reference : List.of(ref, manifestDigest)) {
+            status(registry.request("GET", manifestPath(reference)), 404);
+            status(registry.request("HEAD", manifestPath(reference)), 404);
+        }
+    }
+
+    @Given("that Manifest is also published at tag {string}")
+    public void publishAdditionalTag(String tag) throws Exception {
+        publish(tag);
+        status(publication, 201);
+    }
+
+    @When("a client lists the Tags for that image")
+    public void listTags() throws Exception {
+        tagList = registry.request("GET", "/v2/" + name + "/tags/list");
+    }
+
+    @Then("the Registry identifies the image and returns only Tags {string} and {string}")
+    public void listedTags(String first, String second) throws Exception {
+        status(tagList, 200);
+        var document = new ObjectMapper().readTree(tagList.body());
+        List<String> actualTags = new ArrayList<>();
+        document.path("tags").forEach(tag -> actualTags.add(tag.asText()));
+        equal(List.of(first, second), actualTags, "persisted, lexically ordered Tags without Digest refs");
+        equal(name, document.path("name").asText(), "tag list image name");
+    }
+
+    @When("a client traverses the image Tags one per page")
+    public void pageTags() throws Exception {
+        HttpResponse<byte[]> first = registry.request("GET", "/v2/" + name + "/tags/list?n=1");
+        tagPages.add(first);
+        status(first, 200);
+        String link = header(first, "Link");
+        equal("</v2/" + name + "/tags/list?n=1&last=1.0.0>; rel=\"next\"", link, "continuation Link");
+        tagPages.add(registry.request("GET", link.substring(1, link.indexOf('>'))));
+    }
+
+    @Then("the pages contain each Tag once with a bounded continuation and no Digest aliases")
+    public void boundedTagPages() throws Exception {
+        List<String> names = new ArrayList<>();
+        for (HttpResponse<byte[]> response : tagPages) {
+            status(response, 200);
+            var page = new ObjectMapper().readTree(response.body());
+            equal(name, page.path("name").asText(), "page image name");
+            equal(1, page.path("tags").size(), "bounded page size");
+            names.add(page.path("tags").path(0).asText());
+        }
+        equal(List.of("1.0.0", "latest"), names, "paged Tags");
+        equal(false, tagPages.getLast().headers().firstValue("Link").isPresent(), "terminal page Link");
+        status(registry.request("GET", "/v2/" + name + "/tags/list?n=0"), 400);
+        status(registry.request("GET", "/v2/" + name + "/tags/list?n=1001"), 400);
+    }
+
+    @Then("another Repository or image exposes none of those Tags")
+    public void isolatedTagLists() throws Exception {
+        for (String image : List.of("oci-releases/real-image", "docker-releases/other-image")) {
+            HttpResponse<byte[]> response = registry.request("GET", "/v2/" + image + "/tags/list");
+            status(response, 200);
+            var page = new ObjectMapper().readTree(response.body());
+            equal(image, page.path("name").asText(), "isolated page image name");
+            equal(0, page.path("tags").size(), "isolated Tags");
+        }
+    }
+
+    @When("a client publishes a newer Manifest at the same Tag")
+    public void updateManifest() throws Exception {
+        previousManifest = manifest;
+        previousDigest = manifestDigest;
+        ObjectMapper mapper = new ObjectMapper();
+        var document = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(manifest);
+        document.putObject("annotations").put("org.opencontainers.image.version", "2");
+        manifest = mapper.writeValueAsBytes(document);
+        manifestDigest = digest(manifest);
+        publish(ref);
+    }
+
+    @Then("the previous Digest still returns the original Manifest after Registry restart")
+    public void previousDigestUnchanged() throws Exception {
+        registry.restart();
+        publishedManifest();
+        HttpResponse<byte[]> previous = registry.request("GET", manifestPath(previousDigest));
+        status(previous, 200);
+        equal(previousDigest, header(previous, "Docker-Content-Digest"), "previous digest");
+        if (!Arrays.equals(previousManifest, previous.body())) {
+            throw new AssertionError("Updating a Tag rewrote the previous immutable Manifest");
+        }
+    }
+
+    @When("a second publisher updates the Tag using a revision superseded by the first publisher")
+    public void staleTagUpdate() throws Exception {
+        String expectedRevision = manifestDigest;
+        updateManifest();
+        status(publication, 201);
+        ObjectMapper mapper = new ObjectMapper();
+        var stale = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(manifest);
+        stale.putObject("annotations").put("org.opencontainers.image.version", "3");
+        byte[] body = mapper.writeValueAsBytes(stale);
+        staleDigest = digest(body);
+        stalePublication = registry.request("PUT", manifestPath(ref), body,
+            "Content-Type", OCI_MANIFEST, "If-Match", "\"" + expectedRevision + "\"");
+    }
+
+    @Then("the Registry rejects the stale Tag update with a conflict and preserves the current Manifest")
+    public void rejectedStaleTag() throws Exception {
+        status(stalePublication, 409);
+        equal("MANIFEST_INVALID", new ObjectMapper().readTree(stalePublication.body())
+            .path("errors").path(0).path("code").asText(), "stale revision error");
+        publishedManifest();
+    }
+
+    @Then("the stale publisher's Manifest has no visible Digest reference")
+    public void noStaleDigestAlias() throws Exception {
+        status(registry.request("GET", manifestPath(staleDigest)), 404);
+        status(registry.request("HEAD", manifestPath(staleDigest)), 404);
+    }
+
+    @When("two publishers concurrently replace that Tag using the same current revision")
+    public void competingTagUpdates() throws Exception {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ObjectMapper mapper = new ObjectMapper();
+        for (String version : List.of("candidate-a", "candidate-b")) {
+            var candidate = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(manifest);
+            candidate.putObject("annotations").put("org.opencontainers.image.version", version);
+            candidates.add(mapper.writeValueAsBytes(candidate));
+        }
+        String revision = "\"" + manifestDigest + "\"";
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<HttpResponse<byte[]>>> tasks = new ArrayList<>();
+            for (byte[] body : candidates) {
+                tasks.add(executor.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("Tag update start timed out");
+                    }
+                    return registry.request("PUT", manifestPath(ref), body,
+                        "Content-Type", OCI_MANIFEST, "If-Match", revision);
+                }));
+            }
+            if (!ready.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("Publishers did not become ready");
+            }
+            start.countDown();
+            for (var task : tasks) {
+                concurrentUpdates.add(task.get(15, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Then("one replacement wins and the conflicting Manifest has no visible Digest alias")
+    public void oneTagWinner() throws Exception {
+        equal(1L, concurrentUpdates.stream().filter(response -> response.statusCode() == 201).count(), "winning updates");
+        equal(1L, concurrentUpdates.stream().filter(response -> response.statusCode() == 409).count(), "conflicting updates");
+        for (int index = 0; index < concurrentUpdates.size(); index++) {
+            HttpResponse<byte[]> publication = concurrentUpdates.get(index);
+            String candidateDigest = digest(candidates.get(index));
+            HttpResponse<byte[]> read = registry.request("GET", manifestPath(candidateDigest));
+            if (publication.statusCode() == 201) {
+                status(read, 200);
+                HttpResponse<byte[]> latest = registry.request("GET", manifestPath(ref));
+                status(latest, 200);
+                equal(candidateDigest, header(latest, "Docker-Content-Digest"), "winning Tag revision");
+                if (!Arrays.equals(candidates.get(index), read.body()) || !Arrays.equals(read.body(), latest.body())) {
+                    throw new AssertionError("Tag and Digest do not expose the same winning Manifest");
+                }
+            } else {
+                status(read, 404);
+                equal("MANIFEST_INVALID", new ObjectMapper().readTree(publication.body())
+                    .path("errors").path(0).path("code").asText(), "conditional update error");
+            }
+        }
+    }
+
+    @When("a client republishes the identical Manifest using its current ETag")
+    public void identicalPublication() throws Exception {
+        HttpResponse<byte[]> current = registry.request("GET", manifestPath(ref));
+        status(current, 200);
+        equal("\"" + manifestDigest + "\"", header(current, "ETag"), "current revision ETag");
+        publication = registry.request("PUT", manifestPath(ref), manifest,
+            "Content-Type", OCI_MANIFEST, "If-Match", header(current, "ETag"));
+    }
+
+    private String manifestPath(String reference) {
+        return "/v2/" + name + "/manifests/" + reference;
+    }
+
+    @After
+    public void cleanup() throws Exception {
+        registry.close();
+    }
+}

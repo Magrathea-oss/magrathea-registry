@@ -1,0 +1,237 @@
+package dev.magrathea.registry.acceptance;
+
+import dev.magrathea.registry.application.RepositoryRegistry;
+import dev.magrathea.registry.bootstrap.MagratheaRegistryApplication;
+import io.cucumber.java.After;
+import io.cucumber.java.en.Given;
+import io.cucumber.java.en.Then;
+import io.cucumber.java.en.When;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.web.reactive.context.ReactiveWebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HexFormat;
+
+/** Blob read acceptance over real HTTP, application composition and filesystem stores. */
+public class RegistryV2BlobReadSteps {
+
+    private ConfigurableApplicationContext context;
+    private HttpClient client;
+    private Path dataDirectory;
+    private URI endpoint;
+    private String repositoryId;
+    private String imagePath;
+    private String blobPath;
+    private String expectedDigest;
+    private byte[] expectedBytes;
+    private String mountTarget;
+    private HttpResponse<byte[]> download;
+    private HttpResponse<byte[]> mount;
+
+    @Given("hosted Repository {string} stores Blob content {string} for image {string}")
+    public void storedBlob(String repositoryId, String content, String image) throws Exception {
+        this.repositoryId = repositoryId;
+        this.imagePath = image;
+        Path target = Path.of("target").toAbsolutePath();
+        Files.createDirectories(target);
+        dataDirectory = Files.createTempDirectory(target, "registry-v2-read-");
+        SpringApplication application = new SpringApplication(MagratheaRegistryApplication.class);
+        application.setWebApplicationType(WebApplicationType.REACTIVE);
+        application.setRegisterShutdownHook(false);
+        application.addInitializers(applicationContext -> context = applicationContext);
+        application.run("--server.address=127.0.0.1", "--server.port=0",
+            "--registry.data-dir=" + dataDirectory, "--spring.main.banner-mode=off");
+        context.getBean(RepositoryRegistry.class).find(repositoryId)
+            .orElseThrow(() -> new AssertionError("The bundled Repository is not mounted: " + repositoryId));
+        int port = ((ReactiveWebServerApplicationContext) context).getWebServer().getPort();
+        endpoint = URI.create("http://127.0.0.1:" + port + "/");
+        client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NEVER).build();
+        expectedBytes = content.getBytes(StandardCharsets.UTF_8);
+        expectedDigest = "sha256:" + HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest(expectedBytes));
+        String uploadPath = "/v2/" + repositoryId + "/" + image + "/blobs/uploads/";
+        HttpResponse<byte[]> start = request("POST", endpoint.resolve(uploadPath), new byte[0]);
+        assertStatus(start, 202);
+        URI location = endpoint.resolve(start.headers().firstValue("Location")
+            .orElseThrow(() -> new AssertionError("Upload Location is missing")));
+        if (!endpoint.getAuthority().equals(location.getAuthority())
+                || !endpoint.getScheme().equals(location.getScheme())) {
+            throw new AssertionError("Fixture upload must remain on the local Registry");
+        }
+        HttpResponse<byte[]> committed = request("PUT",
+            URI.create(location + "?digest=" + expectedDigest), expectedBytes);
+        assertStatus(committed, 201);
+        assertDigest(committed);
+        blobPath = "/v2/" + repositoryId + "/" + image + "/blobs/";
+    }
+
+    @When("a Docker client downloads that Blob by its SHA-256 Digest")
+    public void downloadBlob() throws Exception {
+        download = request("GET", endpoint.resolve(blobPath + expectedDigest), new byte[0]);
+    }
+
+    @Then("the Registry responds 200 with the original Blob bytes and its computed Digest")
+    public void downloadedBlob() {
+        assertStatus(download, 200);
+        if (!Arrays.equals(expectedBytes, download.body())) {
+            throw new AssertionError("Downloaded Blob bytes differ from the stored content");
+        }
+        if (!download.headers().firstValue("Content-Type").orElse("")
+                .equals("application/octet-stream")) {
+            throw new AssertionError("Blob response is not application/octet-stream");
+        }
+        assertDigest(download);
+    }
+
+    @Then("HEAD finds the same Blob with its Digest while GET and HEAD reject an absent Digest")
+    public void blobProbes() throws Exception {
+        HttpResponse<byte[]> head = request("HEAD", endpoint.resolve(blobPath + expectedDigest), new byte[0]);
+        assertStatus(head, 200);
+        assertDigest(head);
+        if (!Integer.toString(expectedBytes.length).equals(head.headers().firstValue("Content-Length").orElse(""))) {
+            throw new AssertionError("HEAD Content-Length must describe the stored Blob, not an empty response");
+        }
+        if (!"application/octet-stream".equals(head.headers().firstValue("Content-Type").orElse(""))) {
+            throw new AssertionError("HEAD must report the Blob media type");
+        }
+        if (head.body().length != 0) {
+            throw new AssertionError("HEAD returned a response body");
+        }
+        String absentDigest = "sha256:" + "0".repeat(64);
+        if (absentDigest.equals(expectedDigest)) {
+            throw new AssertionError("The absent fixture Digest collides with the stored Blob");
+        }
+        URI absent = endpoint.resolve(blobPath + absentDigest);
+        assertStatus(request("GET", absent, new byte[0]), 404);
+        HttpResponse<byte[]> missingHead = request("HEAD", absent, new byte[0]);
+        assertStatus(missingHead, 404);
+        if (missingHead.body().length != 0) {
+            throw new AssertionError("HEAD for an absent Blob returned a response body");
+        }
+    }
+
+    @When("a Docker client mounts that Blob from its source Repository into Repository {string} image {string}")
+    public void mountStoredBlob(String targetRepository, String targetImage) throws Exception {
+        mount(repositoryId + "/" + imagePath, targetRepository, targetImage, expectedDigest);
+    }
+
+    @When("a Docker client mounts {string} from {string} into Repository {string} image {string}")
+    public void mountDigest(String digest, String sourceName, String targetRepository, String targetImage)
+            throws Exception {
+        mount(sourceName, targetRepository, targetImage, digest);
+    }
+
+    private void mount(String sourceName, String targetRepository, String targetImage, String digest)
+            throws Exception {
+        mountTarget = targetRepository + "/" + targetImage;
+        mount = request("POST", endpoint.resolve("/v2/" + mountTarget + "/blobs/uploads/?mount="
+            + digest + "&from=" + sourceName), new byte[0]);
+    }
+
+    @Then("the Registry responds 201 with the mounted Blob Digest and canonical Location")
+    public void mountedBlob() {
+        assertStatus(mount, 201);
+        assertDigest(mount);
+        String expectedLocation = "/v2/" + mountTarget + "/blobs/" + expectedDigest;
+        String location = mount.headers().firstValue("Location").orElse("<missing>");
+        if (!expectedLocation.equals(location)) {
+            throw new AssertionError("Mounted Blob Location: expected " + expectedLocation + ", got " + location);
+        }
+    }
+
+    @Then("the mounted Blob returns the original bytes while the source Repository keeps its own reference")
+    public void mountedBlobIsolation() throws Exception {
+        HttpResponse<byte[]> mounted = request("GET",
+            endpoint.resolve("/v2/" + mountTarget + "/blobs/" + expectedDigest), new byte[0]);
+        assertStatus(mounted, 200);
+        if (!Arrays.equals(expectedBytes, mounted.body())) {
+            throw new AssertionError("Mounted Blob bytes differ from the source content");
+        }
+        assertDigest(mounted);
+        HttpResponse<byte[]> original = request("GET", endpoint.resolve(blobPath + expectedDigest), new byte[0]);
+        assertStatus(original, 200);
+        if (!Arrays.equals(expectedBytes, original.body())) {
+            throw new AssertionError("The source Repository lost its own Blob reference");
+        }
+        String targetRepository = mountTarget.substring(0, mountTarget.indexOf('/'));
+        HttpResponse<byte[]> otherImage = request("GET",
+            endpoint.resolve("/v2/" + targetRepository + "/other-image/blobs/" + expectedDigest), new byte[0]);
+        assertStatus(otherImage, 404);
+    }
+
+    @Then("the Registry starts an ordinary Upload Session without publishing the Blob")
+    public void mountFallback() throws Exception {
+        assertStatus(mount, 202);
+        String id = mount.headers().firstValue("Docker-Upload-UUID").orElse("<missing>");
+        String expectedLocation = "/v2/" + mountTarget + "/blobs/uploads/" + id;
+        String location = mount.headers().firstValue("Location").orElse("<missing>");
+        if (id.equals("<missing>") || !expectedLocation.equals(location)) {
+            throw new AssertionError("Mount fallback did not start an ordinary Upload Session: " + location);
+        }
+        HttpResponse<byte[]> absent = request("GET",
+            endpoint.resolve("/v2/" + mountTarget + "/blobs/" + expectedDigest), new byte[0]);
+        assertStatus(absent, 404);
+    }
+
+    @After
+    public void cleanup() throws IOException {
+        try {
+            if (client != null) {
+                client.close();
+            }
+        } finally {
+            try {
+                if (context != null) {
+                    context.close();
+                }
+            } finally {
+                if (dataDirectory != null) {
+                    try (var paths = Files.walk(dataDirectory)) {
+                        for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                            Files.delete(path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private HttpResponse<byte[]> request(String method, URI uri, byte[] body) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10))
+            .header("Content-Type", "application/octet-stream")
+            .method(method, body.length == 0 ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofByteArray(body))
+            .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private void assertStatus(HttpResponse<byte[]> response, int expected) {
+        if (response.statusCode() != expected) {
+            throw new AssertionError("Expected HTTP " + expected + " from " + response.uri()
+                + ", got " + response.statusCode() + ": "
+                + new String(response.body(), StandardCharsets.UTF_8));
+        }
+    }
+
+    private void assertDigest(HttpResponse<byte[]> response) {
+        String actual = response.headers().firstValue("Docker-Content-Digest").orElse("<missing>");
+        if (!expectedDigest.equals(actual)) {
+            throw new AssertionError(response.request().method() + " expected Docker-Content-Digest "
+                + expectedDigest + ", got " + actual);
+        }
+    }
+}

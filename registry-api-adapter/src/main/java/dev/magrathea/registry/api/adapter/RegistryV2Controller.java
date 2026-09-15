@@ -1,11 +1,19 @@
 package dev.magrathea.registry.api.adapter;
 
 import dev.magrathea.registry.application.RegistryV2DigestMismatchException;
+import dev.magrathea.registry.application.RegistryV2InvalidManifestException;
+import dev.magrathea.registry.domain.Digest;
+import dev.magrathea.registry.repositoryapplication.ReferenceExistsException;
 import dev.magrathea.registry.application.RegistryV2Service;
+import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadUnknownException;
+import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadBusyException;
+import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadRangeException;
+import dev.magrathea.registry.application.RegistryV2UploadSessionStore.ChunkRange;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -16,10 +24,15 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import reactor.core.publisher.Mono;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 @RestController
 public final class RegistryV2Controller {
@@ -28,6 +41,8 @@ public final class RegistryV2Controller {
     private static final String CONTENT_DIGEST_HEADER = "Docker-Content-Digest";
     private static final String LOCATION_HEADER = "Location";
     private static final String RANGE_HEADER = "Range";
+    private static final String UPLOAD_UUID_HEADER = "Docker-Upload-UUID";
+    private static final ObjectMapper MANIFEST_DOCUMENTS = new ObjectMapper();
 
     private final RegistryV2Service service;
 
@@ -45,31 +60,46 @@ public final class RegistryV2Controller {
 
     @GetMapping("/v2/{*path}")
     public Mono<ResponseEntity<Object>> get(@PathVariable String path,
-            @RequestHeader(value = "Accept", required = false) String accept) {
+            @RequestHeader(value = "Accept", required = false) String accept,
+            @RequestParam(value = "n", defaultValue = "100") int pageSize,
+            @RequestParam(value = "last", defaultValue = "") String last) {
         return Mono.defer(() -> {
             NameAndTail parsed = parse(path);
             List<String> tail = parsed.tail();
             if (tail.size() == 2 && tail.get(0).equals("blobs")) {
-                return service.readBlob(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
-                    .map(bytes -> ResponseEntity.ok()
+                return service.readBlobWithDigest(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
+                    .map(result -> ResponseEntity.ok()
+                        .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
                         .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                        .body((Object) bytes))
+                        .body((Object) result.bytes()))
                     .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
-                return service.readManifest(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
-                    .flatMap(bytes -> service.manifestDigest(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
-                        .map(digest -> ResponseEntity.ok()
-                            .header(CONTENT_DIGEST_HEADER, "sha256:" + digest.hex())
-                            .contentType(MediaType.parseMediaType(firstAccepted(accept)))
-                            .body((Object) bytes)))
+                return service.readManifestWithMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
+                    .map(result -> manifestResponse(result, accept, false))
                     .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
             }
+            if (tail.size() == 3 && tail.get(0).equals("blobs") && tail.get(1).equals("uploads")) {
+                return service.uploadOffset(parsed.repositoryId(), parsed.imagePath(), tail.get(2))
+                    .map(offset -> ResponseEntity.status(HttpStatus.NO_CONTENT)
+                        .header(UPLOAD_UUID_HEADER, tail.get(2))
+                        .header(RANGE_HEADER, "0-" + Math.max(0, offset - 1))
+                        .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/uploads/" + tail.get(2))
+                        .build());
+            }
             if (tail.size() == 2 && tail.get(0).equals("tags") && tail.get(1).equals("list")) {
-                return service.listTags(parsed.repositoryId(), parsed.imagePath())
-                    .map(tags -> ResponseEntity.ok()
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body((Object) new TagListResponse(tags)));
+                return service.listTagPage(parsed.repositoryId(), parsed.imagePath(), pageSize, last)
+                    .map(page -> {
+                        ResponseEntity.BodyBuilder response = ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON);
+                        if (page.hasMore()) {
+                            String next = org.springframework.web.util.UriComponentsBuilder
+                                .fromPath("/v2/" + parsed.name() + "/tags/list")
+                                .queryParam("n", pageSize).queryParam("last", page.tags().getLast())
+                                .build().encode().toUriString();
+                            response.header("Link", "<" + next + ">; rel=\"next\"");
+                        }
+                        return response.body((Object) new TagListResponse(parsed.name(), page.tags()));
+                    });
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
         }).onErrorResume(IllegalArgumentException.class,
@@ -78,15 +108,32 @@ public final class RegistryV2Controller {
     }
 
     @PostMapping("/v2/{*path}")
-    public Mono<ResponseEntity<Object>> post(@PathVariable String path) {
+    public Mono<ResponseEntity<Object>> post(@PathVariable String path,
+            @RequestParam(value = "mount", required = false) String mount,
+            @RequestParam(value = "from", required = false) String from) {
         return Mono.defer(() -> {
             NameAndTail parsed = parse(path);
             List<String> tail = parsed.tail();
             if (tail.size() == 2 && tail.get(0).equals("blobs") && tail.get(1).equals("uploads")) {
-                return service.startUpload(parsed.repositoryId(), parsed.imagePath())
+                // The session is only started when subscribed, so a successful
+                // mount never creates one.
+                Mono<ResponseEntity<Object>> started = service.startUpload(parsed.repositoryId(), parsed.imagePath())
                     .map(uploadId -> ResponseEntity.status(HttpStatus.ACCEPTED)
                         .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/uploads/" + uploadId)
-                        .build());
+                        .header(UPLOAD_UUID_HEADER, uploadId)
+                        .header(RANGE_HEADER, "0-0")
+                        .<Object>build());
+                if (mount == null || from == null) {
+                    return started;
+                }
+                DockerName source = nameOf(from);
+                return service.mountBlob(parsed.repositoryId(), parsed.imagePath(), mount,
+                        source.repositoryId(), source.imagePath())
+                    .map(result -> ResponseEntity.status(HttpStatus.CREATED)
+                        .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
+                        .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/sha256:" + result.digest().hex())
+                        .<Object>build())
+                    .switchIfEmpty(Mono.defer(() -> started));
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
         }).onErrorResume(IllegalArgumentException.class,
@@ -95,16 +142,21 @@ public final class RegistryV2Controller {
     }
 
     @PatchMapping("/v2/{*path}")
-    public Mono<ResponseEntity<Object>> patch(@PathVariable String path, @RequestBody byte[] chunk) {
+    public Mono<ResponseEntity<Object>> patch(@PathVariable String path, @RequestBody byte[] chunk,
+            @RequestHeader(value = "Content-Range", required = false) String contentRange) {
         return Mono.defer(() -> {
             NameAndTail parsed = parse(path);
             List<String> tail = parsed.tail();
             if (tail.size() == 3 && tail.get(0).equals("blobs") && tail.get(1).equals("uploads")) {
-                return service.appendChunk(tail.get(2), chunk)
+                return service.appendChunk(parsed.repositoryId(), parsed.imagePath(), tail.get(2), chunk,
+                    chunkRange(contentRange))
                     .map(offset -> ResponseEntity.status(HttpStatus.ACCEPTED)
-                        .header(RANGE_HEADER, "bytes=0-" + offset)
+                        .header(RANGE_HEADER, "0-" + Math.max(0, offset - 1))
+                        .header(UPLOAD_UUID_HEADER, tail.get(2))
                         .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/uploads/" + tail.get(2))
-                        .build());
+                        .<Object>build())
+                    .onErrorResume(UploadRangeException.class,
+                        failure -> Mono.just(invalidRange(failure, parsed)));
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
         }).onErrorResume(IllegalArgumentException.class,
@@ -115,48 +167,77 @@ public final class RegistryV2Controller {
     @PutMapping("/v2/{*path}")
     public Mono<ResponseEntity<Object>> put(@PathVariable String path,
             @RequestBody(required = false) byte[] body,
-            @RequestParam(required = false) String digest) {
+            @RequestParam(required = false) String digest,
+            @RequestHeader(value = "Content-Type", defaultValue = MediaType.APPLICATION_JSON_VALUE) String contentType,
+            @RequestHeader(value = "Content-Range", required = false) String contentRange,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch) {
         return Mono.defer(() -> {
             NameAndTail parsed = parse(path);
             List<String> tail = parsed.tail();
             if (tail.size() == 3 && tail.get(0).equals("blobs") && tail.get(1).equals("uploads")) {
-                return service.commitUpload(tail.get(2), digest, body)
+                return service.commitUpload(parsed.repositoryId(), parsed.imagePath(), tail.get(2), digest, body,
+                    chunkRange(contentRange))
                     .map(result -> ResponseEntity.status(HttpStatus.CREATED)
                         .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
-                        .build());
+                        .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/sha256:" + result.digest().hex())
+                        .<Object>build())
+                    .onErrorResume(UploadRangeException.class,
+                        failure -> Mono.just(invalidRange(failure, parsed)));
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
                 byte[] manifestBytes = body == null ? new byte[0] : body;
-                return service.putManifest(parsed.repositoryId(), parsed.imagePath(), tail.get(1), manifestBytes)
+                return service.putManifest(parsed.repositoryId(), parsed.imagePath(), tail.get(1),
+                    MediaType.parseMediaType(contentType).toString(), manifestBytes, expectedRevision(ifMatch),
+                    referencedDigests(manifestBytes))
                     .map(result -> ResponseEntity.status(HttpStatus.CREATED)
                         .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
+                        .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/manifests/sha256:" + result.digest().hex())
                         .build());
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
         }).onErrorResume(RegistryV2DigestMismatchException.class,
             e -> Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body((Object) new StoreError("DIGEST_MISMATCH", e.getMessage())))
+                .body((Object) new ProtocolErrors(List.of(new ProtocolError("DIGEST_INVALID", e.getMessage())))))
+        ).onErrorResume(RegistryV2InvalidManifestException.class,
+            e -> Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body((Object) new ProtocolErrors(List.of(new ProtocolError("MANIFEST_INVALID", e.getMessage())))))
         ).onErrorResume(IllegalArgumentException.class,
             e -> Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body((Object) new StoreError("INVALID_PATH", e.getMessage()))));
     }
 
+    @DeleteMapping("/v2/{*path}")
+    public Mono<ResponseEntity<Object>> delete(@PathVariable String path) {
+        return Mono.defer(() -> {
+            NameAndTail parsed = parse(path);
+            List<String> tail = parsed.tail();
+            if (tail.size() == 3 && tail.get(0).equals("blobs") && tail.get(1).equals("uploads")) {
+                return service.cancelUpload(parsed.repositoryId(), parsed.imagePath(), tail.get(2))
+                    .thenReturn(ResponseEntity.noContent().build());
+            }
+            return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+        });
+    }
+
     @RequestMapping(method = RequestMethod.HEAD, path = "/v2/{*path}")
-    public Mono<ResponseEntity<Object>> head(@PathVariable String path) {
+    public Mono<ResponseEntity<Object>> head(@PathVariable String path,
+            @RequestHeader(value = "Accept", required = false) String accept) {
         return Mono.defer(() -> {
             NameAndTail parsed = parse(path);
             List<String> tail = parsed.tail();
             if (tail.size() == 2 && tail.get(0).equals("blobs")) {
-                return service.blobExists(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
-                    .map(exists -> exists
-                        ? ResponseEntity.ok().build()
-                        : ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+                return service.blobMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
+                    .map(metadata -> ResponseEntity.ok()
+                        .header(CONTENT_DIGEST_HEADER, "sha256:" + metadata.digest().hex())
+                        .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                        .contentLength(metadata.size())
+                        .build())
+                    .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
-                return service.manifestExists(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
-                    .map(exists -> exists
-                        ? ResponseEntity.ok().build()
-                        : ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+                return service.readManifestWithMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
+                    .map(result -> manifestResponse(result, accept, true))
+                    .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
         }).onErrorResume(IllegalArgumentException.class,
@@ -164,22 +245,161 @@ public final class RegistryV2Controller {
                 .body((Object) new StoreError("INVALID_PATH", e.getMessage()))));
     }
 
-    private String firstAccepted(String accept) {
-        if (accept == null || accept.isBlank()) {
-            return MediaType.APPLICATION_JSON_VALUE;
+    @org.springframework.web.bind.annotation.ExceptionHandler(UploadUnknownException.class)
+    public ResponseEntity<ProtocolErrors> unknownUpload(UploadUnknownException failure) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(new ProtocolErrors(List.of(new ProtocolError("BLOB_UPLOAD_UNKNOWN", failure.getMessage()))));
+    }
+
+    @org.springframework.web.bind.annotation.ExceptionHandler(UploadBusyException.class)
+    public ResponseEntity<ProtocolErrors> busyUpload(UploadBusyException failure) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(new ProtocolErrors(List.of(new ProtocolError("BLOB_UPLOAD_INVALID", failure.getMessage()))));
+    }
+
+    @org.springframework.web.bind.annotation.ExceptionHandler(ReferenceExistsException.class)
+    public ResponseEntity<ProtocolErrors> staleManifest(ReferenceExistsException failure) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(new ProtocolErrors(List.of(new ProtocolError("MANIFEST_INVALID", failure.getMessage()))));
+    }
+
+    private ResponseEntity<Object> invalidRange(UploadRangeException failure, NameAndTail parsed) {
+        return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+            .header(UPLOAD_UUID_HEADER, parsed.tail().get(2))
+            .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/uploads/" + parsed.tail().get(2))
+            .header(RANGE_HEADER, "0-" + Math.max(0, failure.offset() - 1))
+            .body(new ProtocolErrors(List.of(new ProtocolError("BLOB_UPLOAD_INVALID", failure.getMessage()))));
+    }
+
+    private ChunkRange chunkRange(String value) {
+        if (value == null) {
+            return ChunkRange.Unspecified.INSTANCE;
         }
-        for (String part : accept.split(",")) {
-            String mediaType = part.trim();
-            int semi = mediaType.indexOf(';');
-            if (semi >= 0) {
-                mediaType = mediaType.substring(0, semi).trim();
+        if (!value.matches("[0-9]+-[0-9]+")) {
+            return ChunkRange.Malformed.INSTANCE;
+        }
+        String[] bounds = value.split("-", 2);
+        try {
+            return new ChunkRange.Inclusive(Long.parseLong(bounds[0]), Long.parseLong(bounds[1]));
+        } catch (NumberFormatException overflow) {
+            // Owner-scoped application validation decides whether an offset may be disclosed.
+            return ChunkRange.Malformed.INSTANCE;
+        }
+    }
+
+    private Optional<Digest> expectedRevision(String ifMatch) {
+        if (ifMatch == null) {
+            return Optional.empty();
+        }
+        if (!ifMatch.matches("\"sha256:[0-9a-f]{64}\"")) {
+            throw new IllegalArgumentException("If-Match must contain one strong sha256 ETag");
+        }
+        return Optional.of(new Digest(ifMatch.substring(8, ifMatch.length() - 1)));
+    }
+
+    /**
+     * Extracts the content Digests an image Manifest references (its config and
+     * layers) from the request document. This is OCI document-shape extraction at
+     * the inbound wire boundary, exactly like the media type and {@code If-Match}
+     * parsing above; whether those Blobs are published is decided by the
+     * application, never here.
+     *
+     * <p>A document that is not valid JSON, or that carries a malformed descriptor
+     * Digest, is rejected as an invalid Manifest.</p>
+     */
+    private List<Digest> referencedDigests(byte[] manifestBytes) {
+        if (manifestBytes.length == 0) {
+            return List.of();
+        }
+        JsonNode document;
+        try {
+            document = MANIFEST_DOCUMENTS.readTree(manifestBytes);
+        } catch (IOException malformed) {
+            throw new RegistryV2InvalidManifestException("Manifest document is not valid JSON");
+        }
+        List<Digest> referenced = new ArrayList<>();
+        JsonNode config = document.path("config").path("digest");
+        if (config.isTextual()) {
+            referenced.add(descriptorDigest(config.asText()));
+        }
+        for (JsonNode layer : document.path("layers")) {
+            JsonNode digest = layer.path("digest");
+            if (digest.isTextual()) {
+                referenced.add(descriptorDigest(digest.asText()));
             }
-            if (mediaType.isBlank() || mediaType.equals("*/*") || mediaType.equals("*")) {
+        }
+        return List.copyOf(referenced);
+    }
+
+    private Digest descriptorDigest(String digest) {
+        if (!digest.matches("sha256:[0-9a-f]{64}")) {
+            throw new RegistryV2InvalidManifestException("Manifest references a malformed Blob digest: " + digest);
+        }
+        return new Digest(digest.substring("sha256:".length()));
+    }
+
+    /** Immutable protocol error documents, without application state. */
+    public record ProtocolError(String code, String message) { }
+    public record ProtocolErrors(List<ProtocolError> errors) {
+        public ProtocolErrors {
+            errors = List.copyOf(errors);
+        }
+    }
+
+    private ResponseEntity<Object> manifestResponse(RegistryV2Service.ManifestReadResult result,
+            String accept, boolean head) {
+        if (!accepts(MediaType.parseMediaType(result.mediaType()), accept)) {
+            return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).build();
+        }
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok()
+            .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
+            .eTag("\"sha256:" + result.digest().hex() + "\"")
+            .contentType(MediaType.parseMediaType(result.mediaType()))
+            .contentLength(result.bytes().length);
+        return head ? response.build() : response.body(result.bytes());
+    }
+
+    /** HTTP representation negotiation, not protocol routing or application policy. */
+    private boolean accepts(MediaType representation, String accept) {
+        if (accept == null || accept.isBlank()) {
+            return true;
+        }
+        int bestSpecificity = -1;
+        double quality = 0;
+        for (MediaType range : MediaType.parseMediaTypes(accept)) {
+            if (!range.includes(representation)) {
                 continue;
             }
-            return mediaType;
+            boolean parametersMatch = range.getParameters().entrySet().stream()
+                .filter(parameter -> !parameter.getKey().equalsIgnoreCase("q"))
+                .allMatch(parameter -> parameter.getValue().equals(representation.getParameter(parameter.getKey())));
+            if (!parametersMatch) {
+                continue;
+            }
+            int specificity = range.isWildcardType() ? 0 : range.getSubtype().equals("*") ? 1
+                : range.isWildcardSubtype() ? 2 : 3;
+            int parameterCount = (int) range.getParameters().keySet().stream()
+                .filter(key -> !key.equalsIgnoreCase("q")).count();
+            specificity = specificity * 1000 + parameterCount;
+            if (specificity > bestSpecificity) {
+                bestSpecificity = specificity;
+                quality = range.getQualityValue();
+            } else if (specificity == bestSpecificity) {
+                quality = Math.max(quality, range.getQualityValue());
+            }
         }
-        return MediaType.APPLICATION_JSON_VALUE;
+        return quality > 0;
+    }
+
+    /** A Docker name is a Repository id followed by the image path, as in the V2 path. */
+    private DockerName nameOf(String dockerName) {
+        List<String> segments = Arrays.stream(dockerName.split("/"))
+            .filter(s -> !s.isBlank())
+            .toList();
+        if (segments.isEmpty()) {
+            throw new IllegalArgumentException("empty Docker name");
+        }
+        return new DockerName(segments.get(0), String.join("/", segments.subList(1, segments.size())));
     }
 
     private NameAndTail parse(String path) {
@@ -210,14 +430,15 @@ public final class RegistryV2Controller {
         if (nameSegments.isEmpty()) {
             throw new IllegalArgumentException("missing repository name in Registry V2 path");
         }
-        String repositoryId = nameSegments.get(0);
-        String imagePath = String.join("/", nameSegments.subList(1, nameSegments.size()));
         String name = String.join("/", nameSegments);
+        DockerName dockerName = nameOf(name);
         List<String> tail = segments.subList(segments.size() - tailLen, segments.size());
-        return new NameAndTail(repositoryId, imagePath, name, tail);
+        return new NameAndTail(dockerName.repositoryId(), dockerName.imagePath(), name, tail);
     }
 
     private record NameAndTail(String repositoryId, String imagePath, String name, List<String> tail) { }
 
-    private record TagListResponse(List<String> tags) { }
+    private record DockerName(String repositoryId, String imagePath) { }
+
+    private record TagListResponse(String name, List<String> tags) { }
 }

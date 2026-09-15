@@ -11,69 +11,263 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
   - A Docker name maps to a hosted Repository: the first segment is the Repository name and the remainder is the image path within the Repository.
   - A Blob is immutable and Digest-addressed; the Registry computes the Digest from the content and never trusts a client-supplied one.
   - A Manifest is stored by image path and referenced by a Tag or Digest ref.
+  - A Manifest may be published only when every Blob it references (its config and layers) is already published for the same Repository and image path.
   - A Blob upload uses an Upload Session: POST starts it, PATCH appends chunks, PUT commits it with a Digest.
+  - A Blob upload may instead be a cross-Repository mount: the Registry reuses the Digest the source Docker name publishes and adds only a Repository-scoped reference for the target image path.
   - Blob and Manifest reads return the Registry-computed content digest header and 404 when the address is absent.
   - Tags list returns the Tags stored for the image path.
 
-  @functional-requirement @not-implemented @REQ-OCI-001
+  @functional-requirement @partial @REQ-OCI-001
   Scenario: Ping the Registry V2 API version
-    Given a hosted Repository "docker-releases" is mounted in the Registry
-    When a Docker client requests GET "/v2/"
-    Then the Registry responds 200
-    And the Registry returns the header "Docker-Distribution-Api-Version: registry/2.0"
+    Given the Registry V2 API has mounted Repository "docker-releases"
+    When a client checks both Registry V2 API base paths
+    Then both API base paths advertise version "registry/2.0"
 
-  @functional-requirement @not-implemented @REQ-OCI-001
+  @functional-requirement @partial @REQ-OCI-001
   Scenario: Upload a blob through the Registry V2 upload session
-    Given a hosted Repository "docker-releases" is mounted in the Registry
-    And a Docker client pushes image "docker-releases/real-image"
-    When the Docker client starts a blob upload with POST "/v2/docker-releases/real-image/blobs/uploads/"
-    Then the Registry responds 202 with Location "/v2/docker-releases/real-image/blobs/uploads/<upload-id>"
-    And the Registry opens an Upload Session for the blob
-    When the Docker client appends a chunk with PATCH "/v2/docker-releases/real-image/blobs/uploads/<upload-id>"
-    Then the Registry responds 202 with Range "bytes=0-<offset>"
-    And the Upload Session records the appended chunk
-    When the Docker client commits the upload with PUT "/v2/docker-releases/real-image/blobs/uploads/<upload-id>" with digest "sha256:aaaa...bbbb"
-    Then the Registry computes the Digest from the content
-    And the Registry verifies the client-supplied digest matches the computed Digest
-    And the Registry responds 201 with header "Docker-Content-Digest: sha256:aaaa...bbbb"
-    And the Registry stores the Blob at image path "real-image/blobs/sha256:aaaa...bbbb"
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When the client commits final chunk "last" with the SHA-256 Digest of "first-last"
+    Then the Registry publishes Blob content "first-last" with its computed Digest
+    And the upload responses identify the session, accepted byte range and published Blob Location
 
-  @functional-requirement @not-implemented @REQ-OCI-001
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Mount a Blob published by another hosted Repository without uploading it
+    Given hosted Repository "docker-releases" stores Blob content "registry-v2-mount" for image "real-image"
+    When a Docker client mounts that Blob from its source Repository into Repository "oci-releases" image "real-image"
+    Then the Registry responds 201 with the mounted Blob Digest and canonical Location
+    And the mounted Blob returns the original bytes while the source Repository keeps its own reference
+
+  @functional-requirement @resilience @partial @REQ-OCI-001
+  Scenario Outline: Fall back to an Upload Session when a Blob mount is unavailable
+    Given hosted Repository "docker-releases" stores Blob content "registry-v2-mount" for image "real-image"
+    When a Docker client mounts <Digest> from <Source> into Repository "oci-releases" image "real-image"
+    Then the Registry starts an ordinary Upload Session without publishing the Blob
+
+    Examples:
+      | Digest                                                                     | Source                       |
+      | "sha256:0000000000000000000000000000000000000000000000000000000000000000" | "docker-releases/real-image" |
+      | "not-a-digest"                                                             | "docker-releases/real-image" |
+      | "sha256:0000000000000000000000000000000000000000000000000000000000000000" | "absent-releases/real-image" |
+
+  @functional-requirement @security @partial @REQ-OCI-001
+  Scenario Outline: Reject using an Upload Session through another Repository or image
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When a client attempts <Method> on that Upload Session through image "<Other image>"
+    Then the Registry rejects the request as an unknown Upload Session without publishing a Blob
+    And the original image can still commit exactly "first-last"
+
+    Examples:
+      | Method | Other image                 |
+      | PATCH  | oci-releases/real-image      |
+      | PATCH  | docker-releases/other-image  |
+      | PUT    | oci-releases/real-image      |
+      | PUT    | docker-releases/other-image  |
+      | GET    | oci-releases/real-image      |
+      | GET    | docker-releases/other-image  |
+      | DELETE | oci-releases/real-image      |
+      | DELETE | docker-releases/other-image  |
+
+  @functional-requirement @security @partial @REQ-OCI-001
+  Scenario Outline: Reject an invalid range outside the Upload Session scope without disclosing its offset
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When a client attempts <Method> with an invalid Content-Range through image "<Other image>"
+    Then the Registry rejects the request as an unknown Upload Session without publishing a Blob
+    And the rejected upload response discloses no session position or continuation
+    And the original image can still commit exactly "first-last"
+
+    Examples:
+      | Method | Other image                |
+      | PATCH  | oci-releases/real-image     |
+      | PATCH  | docker-releases/other-image |
+      | PUT    | oci-releases/real-image     |
+      | PUT    | docker-releases/other-image |
+
+  @functional-requirement @resilience @partial @REQ-OCI-001
+  Scenario: Retry an Upload Session after a mismatched final Digest
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When the client commits final chunk "corrupt" with the SHA-256 Digest of "first-last"
+    Then the Registry rejects the mismatched Digest without publishing the Blob
+    And the original image can still commit exactly "first-last"
+
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario Outline: Reject an upload chunk with an inconsistent byte range
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When a client appends chunk "last" with Content-Range "<Range>"
+    Then the Registry rejects the range and reports the unchanged accepted offset
+    And the rejected upload response identifies the original session and continuation Location
+    And the original image can still commit exactly "first-last"
+
+    Examples:
+      | Range |
+      | 0-3   |
+      | 6-10  |
+
+  @functional-requirement @resilience @partial @REQ-OCI-001
+  Scenario Outline: Reject a malformed upload byte range without losing accepted chunks
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When a client appends chunk "last" with Content-Range "<Range>"
+    Then the Registry rejects the range and reports the unchanged accepted offset
+    And the rejected upload response identifies the original session and continuation Location
+    And the original image can still commit exactly "first-last"
+
+    Examples:
+      | Range                                   |
+      | not-a-range                             |
+      | bytes 6-9/10                            |
+      | 6-9223372036854775808                   |
+      | 9223372036854775808-9223372036854775811 |
+      |                                         |
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Append an upload chunk at its acknowledged offset
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When a client appends chunk "last" with Content-Range "6-9"
+    Then the Registry accepts the range ending at byte 9
+    When the client commits final chunk "" with the SHA-256 Digest of "first-last"
+    Then the Registry publishes Blob content "first-last" with its computed Digest
+
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario Outline: Reject a final upload chunk with an invalid byte range
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When the client commits final chunk "last" with Content-Range "<Range>" and the SHA-256 Digest of "first-last"
+    Then the Registry rejects the final range without publishing or consuming the Upload Session
+    And the original image can still commit exactly "first-last"
+
+    Examples:
+      | Range                 |
+      | 0-3                   |
+      | 6-10                  |
+      | bytes 6-9/10          |
+      | 6-9223372036854775808 |
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Commit the final upload chunk at its acknowledged offset
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When the client commits final chunk "last" with Content-Range "6-9" and the SHA-256 Digest of "first-last"
+    Then the Registry publishes Blob content "first-last" with its computed Digest
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Inspect and cancel an Upload Session
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When the client inspects that Upload Session
+    Then the Registry reports the accepted byte range and session identity
+    When the client cancels that Upload Session
+    Then the Upload Session is unavailable to GET PATCH PUT and DELETE and no Blob was published
+
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario: Only one concurrent commit consumes an Upload Session
+    Given an Upload Session for image "docker-releases/real-image" contains chunk "first-"
+    When two clients concurrently commit different final chunks to that Upload Session
+    Then exactly one Blob is published and the consumed Upload Session cannot be reused
+
+  @functional-requirement @partial @REQ-OCI-001
   Scenario: Download a blob by Digest
-    Given a hosted Repository "docker-releases" is mounted in the Registry
-    And the Registry stores Blob "sha256:aaaa...bbbb" at image path "real-image/blobs/sha256:aaaa...bbbb"
-    When a Docker client requests GET "/v2/docker-releases/real-image/blobs/sha256:aaaa...bbbb"
-    Then the Registry responds 200 with the Blob bytes
-    And the Registry returns the header "Docker-Content-Digest: sha256:aaaa...bbbb"
-    And a HEAD request for the same Blob responds 200
-    When a Docker client requests the absent Blob at Digest "sha256:zzzz...cccc"
-    Then the Registry responds 404
-    And a HEAD request for the absent Blob responds 404
+    Given hosted Repository "docker-releases" stores Blob content "registry-v2-download" for image "real-image"
+    When a Docker client downloads that Blob by its SHA-256 Digest
+    Then the Registry responds 200 with the original Blob bytes and its computed Digest
+    And HEAD finds the same Blob with its Digest while GET and HEAD reject an absent Digest
 
-  @functional-requirement @not-implemented @REQ-OCI-001
+  @functional-requirement @partial @REQ-OCI-001
   Scenario: Upload a manifest by ref
-    Given a hosted Repository "docker-releases" is mounted in the Registry
-    When a Docker client puts Manifest "real-image" at ref "latest" with PUT "/v2/docker-releases/real-image/manifests/latest"
-    Then the Registry stores the Manifest at image path "real-image/manifests/latest"
-    And the Registry computes the Digest of the Manifest
-    And the Registry responds 201 with header "Docker-Content-Digest: sha256:dddd...eeee"
+    Given an OCI Manifest with a stored config Blob for image "docker-releases/real-image"
+    When a client publishes that Manifest at ref "latest"
+    Then the Registry publishes the exact Manifest by Tag and computed Digest
+    And the Manifest publication returns its computed Digest and canonical Location
 
-  @functional-requirement @not-implemented @REQ-OCI-001
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario Outline: Reject a Manifest that references an unpublished Blob
+    Given an OCI Manifest with a stored config Blob for image "docker-releases/real-image"
+    When a client publishes that Manifest with <Descriptor> referencing an unpublished Blob
+    Then the Registry rejects the Manifest as invalid without publishing any reference
+
+    Examples:
+      | Descriptor |
+      | config     |
+      | layer      |
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Publish a Manifest that references only published Blobs
+    Given an OCI Manifest with a stored config Blob and a stored layer Blob for image "docker-releases/real-image"
+    When a client publishes that Manifest at ref "latest"
+    Then the Registry publishes the exact Manifest by Tag and computed Digest
+
+  @functional-requirement @partial @REQ-OCI-001
   Scenario: Download a manifest by ref
-    Given a hosted Repository "docker-releases" is mounted in the Registry
-    And the Registry stores Manifest "real-image" at ref "latest"
-    When a Docker client requests GET "/v2/docker-releases/real-image/manifests/latest"
-    Then the Registry responds 200 with the Manifest
-    And the Registry returns the header "Docker-Content-Digest: sha256:dddd...eeee"
-    And a HEAD request for the same Manifest responds 200
-    When a Docker client requests the absent Manifest at ref "missing"
-    Then the Registry responds 404
-    And a HEAD request for the absent Manifest responds 404
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    When a client reads that Manifest by Tag and Digest without an Accept preference
+    Then GET and HEAD return the stored Manifest representation with consistent metadata
+    And GET and HEAD reject absent Manifest refs and other Repository or image scopes
 
-  @functional-requirement @not-implemented @REQ-OCI-001
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario: Update a Manifest Tag without changing its previous Digest reference
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    When a client publishes a newer Manifest at the same Tag
+    Then the Registry publishes the exact Manifest by Tag and computed Digest
+    And the previous Digest still returns the original Manifest after Registry restart
+
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario: Reject a stale Manifest Tag update without publishing its Digest alias
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    When a second publisher updates the Tag using a revision superseded by the first publisher
+    Then the Registry rejects the stale Tag update with a conflict and preserves the current Manifest
+    And the stale publisher's Manifest has no visible Digest reference
+
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario: Serialize competing Manifest Tag updates against one content revision
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    When two publishers concurrently replace that Tag using the same current revision
+    Then one replacement wins and the conflicting Manifest has no visible Digest alias
+
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario: Republish an identical Manifest at its current content revision
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    When a client republishes the identical Manifest using its current ETag
+    Then the Registry publishes the exact Manifest by Tag and computed Digest
+    And the Manifest publication returns its computed Digest and canonical Location
+
+  @functional-requirement @resilience @partial @REQ-OCI-001
+  Scenario: Retain a Manifest representation and isolated references across Registry restart
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    When the Registry restarts with its existing data
+    And a client reads that Manifest by Tag and Digest without an Accept preference
+    Then GET and HEAD return the stored Manifest representation with consistent metadata
+    And GET and HEAD reject absent Manifest refs and other Repository or image scopes
+
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario: Reject publishing a Manifest under a different Digest
+    Given an OCI Manifest with a stored config Blob for image "docker-releases/real-image"
+    When a client publishes that Manifest at ref "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    Then the Registry rejects the Manifest Digest and publishes neither Digest reference
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario Outline: Negotiate the stored Manifest representation without relabelling it
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    When the client requests that Manifest with Accept "<Accept>"
+    Then GET and HEAD respond <Status> without relabelling the Manifest
+
+    Examples:
+      | Accept                                                            | Status |
+      | */*                                                               | 200    |
+      | application/*                                                     | 200    |
+      | text/plain, application/vnd.oci.image.manifest.v1+json              | 200    |
+      | text/plain                                                        | 406    |
+      | application/vnd.oci.image.manifest.v1+json;q=0                       | 406    |
+      | application/vnd.oci.image.manifest.v1+json;q=0, */*;q=1             | 406    |
+      | application/*;q=0, */*;q=1                                         | 406    |
+      | application/vnd.oci.image.manifest.v1+json;profile=unknown, */*;q=0 | 406    |
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Page published Tags without exposing Digest aliases or another image
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    And that Manifest is also published at tag "1.0.0"
+    When a client traverses the image Tags one per page
+    Then the pages contain each Tag once with a bounded continuation and no Digest aliases
+    And another Repository or image exposes none of those Tags
+
+  @functional-requirement @partial @REQ-OCI-001
   Scenario: List tags for an image path
-    Given a hosted Repository "docker-releases" is mounted in the Registry
-    And the Registry stores Manifests "real-image" at refs "latest" and "1.0.0"
-    When a Docker client requests GET "/v2/docker-releases/real-image/tags/list"
-    Then the Registry responds 200
-    And the Registry returns the Tags "latest" and "1.0.0" for image path "real-image"
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    And that Manifest is also published at tag "1.0.0"
+    When the Registry restarts with its existing data
+    And a client lists the Tags for that image
+    Then the Registry identifies the image and returns only Tags "1.0.0" and "latest"

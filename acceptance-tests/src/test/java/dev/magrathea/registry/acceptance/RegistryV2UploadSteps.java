@@ -1,0 +1,280 @@
+package dev.magrathea.registry.acceptance;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.cucumber.java.After;
+import io.cucumber.java.en.Given;
+import io.cucumber.java.en.Then;
+import io.cucumber.java.en.When;
+
+import java.net.http.HttpResponse;
+import java.util.Arrays;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
+
+/** Executable upload lifecycle over the real Registry V2 HTTP adapter. */
+public class RegistryV2UploadSteps {
+    private final RegistryV2HttpFixture registry = new RegistryV2HttpFixture();
+    private String name;
+    private String location;
+    private String prefix;
+    private String digest;
+    private HttpResponse<byte[]> started;
+    private HttpResponse<byte[]> patched;
+    private HttpResponse<byte[]> committed;
+    private HttpResponse<byte[]> rejected;
+    private String otherImage;
+    private String attemptedDigest;
+    private HttpResponse<byte[]> inspection;
+    private final List<HttpResponse<byte[]>> concurrentCommits = new ArrayList<>();
+
+    @Given("an Upload Session for image {string} contains chunk {string}")
+    public void uploadWithChunk(String image, String chunk) throws Exception {
+        registry.start();
+        name = image;
+        prefix = chunk;
+        started = registry.request("POST", "/v2/" + name + "/blobs/uploads/");
+        status(started, 202);
+        location = header(started, "Location");
+        if (!location.startsWith("/v2/" + name + "/blobs/uploads/")) {
+            throw new AssertionError("Upload Location belongs to another image: " + location);
+        }
+        patched = registry.request("PATCH", location, bytes(chunk), "Content-Type", "application/octet-stream");
+        status(patched, 202);
+    }
+
+    @When("the client commits final chunk {string} with the SHA-256 Digest of {string}")
+    public void commit(String last, String content) throws Exception {
+        digest = digest(bytes(content));
+        committed = registry.request("PUT", location + "?digest=" + digest,
+            bytes(last), "Content-Type", "application/octet-stream");
+    }
+
+    @When("the client commits final chunk {string} with Content-Range {string} and the SHA-256 Digest of {string}")
+    public void commitRange(String last, String range, String content) throws Exception {
+        digest = digest(bytes(content));
+        committed = registry.request("PUT", location + "?digest=" + digest,
+            bytes(last), "Content-Type", "application/octet-stream", "Content-Range", range);
+    }
+
+    @Then("the Registry rejects the final range without publishing or consuming the Upload Session")
+    public void rejectedFinalRange() throws Exception {
+        assertRejectedRange(committed);
+        assertRangeContinuation(committed);
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + digest), 404);
+    }
+
+    @Then("the Registry publishes Blob content {string} with its computed Digest")
+    public void published(String content) throws Exception {
+        status(committed, 201);
+        equal(digest, header(committed, "Docker-Content-Digest"), "committed digest");
+        HttpResponse<byte[]> read = registry.request("GET", "/v2/" + name + "/blobs/" + digest);
+        status(read, 200);
+        if (!Arrays.equals(bytes(content), read.body())) {
+            throw new AssertionError("Committed Blob does not contain every chunk in order");
+        }
+        equal(digest, header(read, "Docker-Content-Digest"), "downloaded digest");
+    }
+
+    @Then("the upload responses identify the session, accepted byte range and published Blob Location")
+    public void uploadHeaders() throws Exception {
+        String id = location.substring(location.lastIndexOf('/') + 1);
+        equal(id, header(started, "Docker-Upload-UUID"), "started session id");
+        equal(id, header(patched, "Docker-Upload-UUID"), "patched session id");
+        equal("0-" + (bytes(prefix).length - 1), header(patched, "Range"), "inclusive upload range");
+        equal(location, header(patched, "Location"), "continuation Location");
+        equal("/v2/" + name + "/blobs/" + digest, header(committed, "Location"), "published Location");
+        status(registry.request("GET", header(committed, "Location")), 200);
+    }
+
+    @When("a client attempts {word} on that Upload Session through image {string}")
+    public void attemptThroughOtherImage(String method, String image) throws Exception {
+        attemptThroughOtherImage(method, image, "Content-Type", "application/octet-stream");
+    }
+
+    @When("a client attempts {word} with an invalid Content-Range through image {string}")
+    public void invalidRangeThroughOtherImage(String method, String image) throws Exception {
+        attemptThroughOtherImage(method, image, "Content-Type", "application/octet-stream",
+            "Content-Range", "not-a-range");
+    }
+
+    private void attemptThroughOtherImage(String method, String image, String... headers) throws Exception {
+        otherImage = image;
+        attemptedDigest = digest(bytes(prefix + "intruder"));
+        String id = location.substring(location.lastIndexOf('/') + 1);
+        String path = "/v2/" + image + "/blobs/uploads/" + id;
+        if (method.equals("PUT")) {
+            path += "?digest=" + attemptedDigest;
+        }
+        byte[] body = method.equals("PATCH") || method.equals("PUT") ? bytes("intruder") : new byte[0];
+        rejected = registry.request(method, path, body, headers);
+    }
+
+    @Then("the rejected upload response discloses no session position or continuation")
+    public void noSessionDisclosure() {
+        for (String name : List.of("Range", "Location", "Docker-Upload-UUID")) {
+            if (rejected.headers().firstValue(name).isPresent()) {
+                throw new AssertionError("Out-of-scope request disclosed " + name);
+            }
+        }
+    }
+
+    @Then("the Registry rejects the request as an unknown Upload Session without publishing a Blob")
+    public void rejectedUnknownUpload() throws Exception {
+        status(rejected, 404);
+        equal("BLOB_UPLOAD_UNKNOWN", new ObjectMapper().readTree(rejected.body())
+            .path("errors").path(0).path("code").asText(), "upload error code");
+        status(registry.request("GET", "/v2/" + otherImage + "/blobs/" + attemptedDigest), 404);
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + attemptedDigest), 404);
+    }
+
+    @Then("the Registry rejects the mismatched Digest without publishing the Blob")
+    public void rejectedMismatch() throws Exception {
+        status(committed, 400);
+        equal("DIGEST_INVALID", new ObjectMapper().readTree(committed.body())
+            .path("errors").path(0).path("code").asText(), "digest error code");
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + digest), 404);
+        String corruptDigest = digest(bytes(prefix + "corrupt"));
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + corruptDigest), 404);
+    }
+
+    @Then("the original image can still commit exactly {string}")
+    public void originalSessionIntact(String content) throws Exception {
+        commit(content.substring(prefix.length()), content);
+        published(content);
+    }
+
+    @When("the client inspects that Upload Session")
+    public void inspectSession() throws Exception {
+        inspection = registry.request("GET", location);
+    }
+
+    @Then("the Registry reports the accepted byte range and session identity")
+    public void inspectedSession() {
+        status(inspection, 204);
+        equal("0-" + (bytes(prefix).length - 1), header(inspection, "Range"), "accepted range");
+        equal(header(started, "Docker-Upload-UUID"), header(inspection, "Docker-Upload-UUID"), "session id");
+        equal(location, header(inspection, "Location"), "session Location");
+        equal(0, inspection.body().length, "status response body length");
+    }
+
+    @When("the client cancels that Upload Session")
+    public void cancelSession() throws Exception {
+        status(registry.request("DELETE", location), 204);
+    }
+
+    @Then("the Upload Session is unavailable to GET PATCH PUT and DELETE and no Blob was published")
+    public void cancelledSession() throws Exception {
+        for (String method : new String[]{"GET", "PATCH", "PUT", "DELETE"}) {
+            String path = method.equals("PUT") ? location + "?digest=" + digest(bytes(prefix)) : location;
+            HttpResponse<byte[]> response = registry.request(method, path,
+                method.equals("PATCH") ? bytes("extra") : new byte[0], "Content-Type", "application/octet-stream");
+            status(response, 404);
+            equal("BLOB_UPLOAD_UNKNOWN", new ObjectMapper().readTree(response.body())
+                .path("errors").path(0).path("code").asText(), "cancelled session error");
+        }
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + digest(bytes(prefix))), 404);
+    }
+
+    @When("two clients concurrently commit different final chunks to that Upload Session")
+    public void concurrentCommits() throws Exception {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<HttpResponse<byte[]>>> tasks = new ArrayList<>();
+            for (String suffix : List.of("a", "b")) {
+                String candidateDigest = digest(bytes(prefix + suffix));
+                tasks.add(executor.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("Concurrent request start timed out");
+                    }
+                    return registry.request("PUT", location + "?digest=" + candidateDigest,
+                        bytes(suffix), "Content-Type", "application/octet-stream");
+                }));
+            }
+            if (!ready.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("Concurrent clients did not become ready");
+            }
+            start.countDown();
+            for (var task : tasks) {
+                concurrentCommits.add(task.get(15, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Then("exactly one Blob is published and the consumed Upload Session cannot be reused")
+    public void singleCommitWinner() throws Exception {
+        equal(1L, concurrentCommits.stream().filter(response -> response.statusCode() == 201).count(),
+            "successful concurrent commits");
+        for (int index = 0; index < concurrentCommits.size(); index++) {
+            HttpResponse<byte[]> response = concurrentCommits.get(index);
+            byte[] content = bytes(prefix + (index == 0 ? "a" : "b"));
+            String candidateDigest = digest(content);
+            HttpResponse<byte[]> read = registry.request("GET", "/v2/" + name + "/blobs/" + candidateDigest);
+            if (response.statusCode() == 201) {
+                status(read, 200);
+                equal(candidateDigest, header(response, "Docker-Content-Digest"), "winning digest");
+                if (!Arrays.equals(content, read.body())) {
+                    throw new AssertionError("Winning Blob contains mixed commit bodies");
+                }
+            } else {
+                if (response.statusCode() != 404 && response.statusCode() != 409) {
+                    throw new AssertionError("Unexpected losing commit status " + response.statusCode());
+                }
+                equal(response.statusCode() == 404 ? "BLOB_UPLOAD_UNKNOWN" : "BLOB_UPLOAD_INVALID",
+                    new ObjectMapper().readTree(response.body()).path("errors").path(0).path("code").asText(),
+                    "losing commit error");
+                status(read, 404);
+            }
+        }
+        status(registry.request("GET", location), 404);
+        status(registry.request("PATCH", location, bytes("late"), "Content-Type", "application/octet-stream"), 404);
+    }
+
+    @When("a client appends chunk {string} with Content-Range {string}")
+    public void rangedChunk(String chunk, String range) throws Exception {
+        patched = registry.request("PATCH", location, bytes(chunk),
+            "Content-Type", "application/octet-stream", "Content-Range", range);
+    }
+
+    @Then("the Registry rejects the range and reports the unchanged accepted offset")
+    public void rejectedRange() throws Exception {
+        assertRejectedRange(patched);
+    }
+
+    private void assertRejectedRange(HttpResponse<byte[]> response) throws Exception {
+        status(response, 416);
+        equal("0-" + (bytes(prefix).length - 1), header(response, "Range"), "unchanged range");
+        equal("BLOB_UPLOAD_INVALID", new ObjectMapper().readTree(response.body())
+            .path("errors").path(0).path("code").asText(), "range error");
+        inspectSession();
+        inspectedSession();
+    }
+
+    @Then("the rejected upload response identifies the original session and continuation Location")
+    public void rejectedRangeContinuation() {
+        assertRangeContinuation(patched);
+    }
+
+    private void assertRangeContinuation(HttpResponse<byte[]> response) {
+        equal(header(started, "Docker-Upload-UUID"), header(response, "Docker-Upload-UUID"), "rejected session id");
+        equal(location, header(response, "Location"), "rejected upload continuation");
+    }
+
+    @Then("the Registry accepts the range ending at byte {int}")
+    public void acceptedRange(int end) {
+        status(patched, 202);
+        equal("0-" + end, header(patched, "Range"), "accepted chunk range");
+    }
+
+    @After
+    public void cleanup() throws Exception {
+        registry.close();
+    }
+}

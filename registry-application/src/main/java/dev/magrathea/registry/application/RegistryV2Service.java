@@ -7,27 +7,22 @@ import dev.magrathea.registry.repositoryapplication.BlobStore;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.ReferenceEntry;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Optional;
 
 /**
- * Application use case for the content-addressed Registry V2 blob protocol
- * (REQ-CAS-V2), the common spec of the content-addressed macro-group.
- *
- * <p>This is the generic Registry V2 protocol (blob upload session, blob
- * download by digest, manifest store/read by ref, tag listing) implemented once
- * at the application level. It is technology-neutral: it never names a package
- * manager or container technology; the concrete repository and its protocol
- * suffixes are resolved through the mounted {@link RepositoryRegistry} and the
- * profile-carried {@link ProtocolBehavior}. Blobs are immutable and
- * digest-addressed; the Registry computes the Digest from the content and never
- * trusts a client-supplied one.</p>
+ * Application orchestration for hosted Docker/OCI Registry V2 operations
+ * (REQ-OCI-001). Uploads use transient sessions, content uses the shared immutable
+ * CAS, and visibility is resolved through Repository/image-scoped references.
+ * Manifest representations and tag pages use those published references, not
+ * a separate in-memory visibility index. Protocol capability selection by
+ * bundled profiles is not implemented by this facade.
  *
  * <p>Reactive cardinality is preserved: {@code Mono<T>} for 0..1 and {@code
  * Flux<T>} for 0..N. No {@code block()}/{@code subscribe()} appears in any
@@ -44,7 +39,6 @@ public final class RegistryV2Service {
     private final ReferenceStore referenceStore;
     private final DigestCalculator digestCalculator;
     private final RegistryV2UploadSessionStore sessionStore;
-    private final Map<String, Set<String>> tags = new ConcurrentHashMap<>();
 
     public RegistryV2Service(RepositoryRegistry registry, BlobStore blobStore,
             ReferenceStore referenceStore, DigestCalculator digestCalculator,
@@ -76,14 +70,55 @@ public final class RegistryV2Service {
     }
 
     /**
+     * Mounts a Blob already published by another hosted Repository, adding only a
+     * Repository-scoped reference for the target image path. Shared CAS content is
+     * neither copied nor removed.
+     *
+     * @param digest           the Digest the client asks to mount
+     * @param fromRepositoryId the source Repository that must already publish the Blob
+     * @param fromImagePath    the source image path the Blob is addressed under
+     * @return a {@code Mono} resolving to the mounted Digest (0..1), or completing
+     *         empty when the Digest is malformed, the source Repository is not a
+     *         mounted hosted Repository, or the source Blob is absent; the
+     *         transport then starts an ordinary Upload Session
+     */
+    public Mono<RegistryV2UploadResult> mountBlob(String repositoryId, String imagePath,
+            String digest, String fromRepositoryId, String fromImagePath) {
+        return Mono.defer(() -> {
+            requireHosted(repositoryId);
+            if (digest == null || fromRepositoryId == null || fromImagePath == null
+                    || fromImagePath.isBlank() || !digest.matches("sha256:[0-9a-f]{64}")) {
+                return Mono.empty();
+            }
+            String hex = hexOf(digest);
+            return Mono.justOrEmpty(registry.find(fromRepositoryId))
+                .filter(source -> source.kind() instanceof RepositoryKind.Hosted)
+                .flatMap(source -> referenceStore.resolve(fromRepositoryId, blobPath(fromImagePath, hex))
+                    .filter(stored -> stored.hex().equals(hex))
+                    .flatMap(stored -> referenceStore.publish(repositoryId,
+                            List.of(new ReferenceEntry(blobPath(imagePath, stored.hex()), stored)))
+                        .thenReturn(new RegistryV2UploadResult(stored))));
+        });
+    }
+
+    /**
      * Appends a chunk to an upload session and returns the accumulated offset.
      *
      * @param uploadId the upload session id
      * @param chunk    the chunk bytes
      * @return a {@code Mono} resolving to the accumulated byte count (0..1)
      */
-    public Mono<Integer> appendChunk(String uploadId, byte[] chunk) {
-        return Mono.defer(() -> Mono.just(sessionStore.append(uploadId, chunk)));
+    public Mono<Integer> appendChunk(String repositoryId, String imagePath, String uploadId,
+            byte[] chunk, RegistryV2UploadSessionStore.ChunkRange range) {
+        return Mono.defer(() -> Mono.just(sessionStore.append(repositoryId, imagePath, uploadId, chunk, range)));
+    }
+
+    public Mono<Integer> uploadOffset(String repositoryId, String imagePath, String uploadId) {
+        return Mono.fromSupplier(() -> sessionStore.offset(repositoryId, imagePath, uploadId));
+    }
+
+    public Mono<Void> cancelUpload(String repositoryId, String imagePath, String uploadId) {
+        return Mono.fromRunnable(() -> sessionStore.cancel(repositoryId, imagePath, uploadId));
     }
 
     /**
@@ -91,10 +126,8 @@ public final class RegistryV2Service {
      * verifies it against the client-supplied digest, and stores the immutable
      * Blob plus its reference.
      *
-     * <p>Two upload flows are supported: the chunked POST/PATCH/PUT flow (the
-     * accumulated session bytes are committed) and the single-PUT flow (the
-     * client sends the full Blob body in the commit request, so {@code body} is
-     * used when present and the session may be empty).</p>
+     * <p>The final PUT body is appended to all accepted PATCH chunks. An empty
+     * session also supports sending the entire Blob in that final request.</p>
      *
      * @param uploadId     the upload session id
      * @param clientDigest the client-supplied digest (e.g. {@code sha256:...})
@@ -102,23 +135,24 @@ public final class RegistryV2Service {
      * @return a {@code Mono} resolving to the committed Blob digest (0..1);
      *         errors with {@link RegistryV2DigestMismatchException} on a mismatch
      */
-    public Mono<RegistryV2UploadResult> commitUpload(String uploadId, String clientDigest, byte[] body) {
-        return Mono.defer(() -> {
-            RegistryV2UploadSessionStore.Session session = sessionStore.take(uploadId);
-            byte[] bytes = (body != null && body.length > 0) ? body : session.bytes();
-            return digestCalculator.compute(bytes)
+    public Mono<RegistryV2UploadResult> commitUpload(String repositoryId, String imagePath,
+            String uploadId, String clientDigest, byte[] body, RegistryV2UploadSessionStore.ChunkRange range) {
+        return Mono.using(
+            () -> sessionStore.beginCommit(repositoryId, imagePath, uploadId, body, range),
+            commit -> digestCalculator.compute(commit.bytes())
                 .flatMap(computed -> {
                     String expected = "sha256:" + computed.hex();
                     if (!expected.equals(clientDigest)) {
                         return Mono.error(new RegistryV2DigestMismatchException(expected, clientDigest));
                     }
-                    NativePath blobPath = blobPath(session.imagePath(), computed.hex());
-                    return blobStore.store(computed, bytes)
-                        .then(referenceStore.publish(session.repositoryId(),
-                            List.of(new ReferenceEntry(blobPath, computed))))
+                    return blobStore.store(computed, commit.bytes())
+                        .then(referenceStore.publish(repositoryId,
+                            List.of(new ReferenceEntry(blobPath(imagePath, computed.hex()), computed))))
                         .thenReturn(new RegistryV2UploadResult(computed));
-                });
-        });
+                })
+                .doOnSuccess(ignored -> commit.published()),
+            RegistryV2UploadSessionStore.Commit::close);
+
     }
 
     /**
@@ -136,6 +170,43 @@ public final class RegistryV2Service {
             return referenceStore.resolve(repositoryId, blobPath(imagePath, hexOf(digest)))
                 .flatMap(blobStore::read);
         });
+    }
+
+    /**
+     * Reads the body and its persisted digest from the same published reference,
+     * leaving the transport adapter only response formatting to perform.
+     *
+     * @return one request-scoped projection, or empty when the Blob is absent
+     */
+    public Mono<BlobReadResult> readBlobWithDigest(String repositoryId, String imagePath, String digest) {
+        return blobDigest(repositoryId, imagePath, digest)
+            .flatMap(storedDigest -> blobStore.read(storedDigest)
+                .map(bytes -> new BlobReadResult(storedDigest, bytes)));
+    }
+
+    /** Request-scoped projection with no identity; transfers its body to the response writer. */
+    public record BlobReadResult(Digest digest, byte[] bytes) { }
+
+    /**
+     * Resolves a Blob address to the Registry-computed digest stored in its
+     * repository-scoped reference, rather than echoing the request's digest.
+     *
+     * @return a {@code Mono} containing the stored digest, or empty when the
+     *         repository/image address has no published reference (0..1)
+     */
+    public Mono<Digest> blobDigest(String repositoryId, String imagePath, String digest) {
+        return Mono.defer(() -> {
+            requireHosted(repositoryId);
+            return referenceStore.resolve(repositoryId, blobPath(imagePath, hexOf(digest)));
+        });
+    }
+
+    /** Immutable metadata projection, with no body allocation or independent visibility state. */
+    public record BlobMetadata(Digest digest, long size) { }
+
+    public Mono<BlobMetadata> blobMetadata(String repositoryId, String imagePath, String digest) {
+        return blobDigest(repositoryId, imagePath, digest)
+            .flatMap(stored -> blobStore.size(stored).map(size -> new BlobMetadata(stored, size)));
     }
 
     /**
@@ -157,24 +228,78 @@ public final class RegistryV2Service {
      * Stores a manifest document addressed by ref (tag or digest) for the given
      * repository and image path, and records the tag for listing.
      *
-     * @param repositoryId the mounted repository id
-     * @param imagePath    the image path within the repository
-     * @param ref          the manifest ref (tag or digest)
-     * @param bytes        the manifest bytes
+     * @param repositoryId      the mounted repository id
+     * @param imagePath         the image path within the repository
+     * @param ref               the manifest ref (tag or digest)
+     * @param bytes             the manifest bytes
+     * @param referencedDigests the Blob Digests the manifest document references
      * @return a {@code Mono} resolving to the manifest content digest (0..1)
      */
-    public Mono<RegistryV2ManifestResult> putManifest(String repositoryId, String imagePath, String ref, byte[] bytes) {
+    public Mono<RegistryV2ManifestResult> putManifest(String repositoryId, String imagePath,
+            String ref, String mediaType, byte[] bytes, Optional<Digest> requestedRevision,
+            List<Digest> referencedDigests) {
         return Mono.defer(() -> {
             requireHosted(repositoryId);
-            return digestCalculator.compute(bytes)
-                .flatMap(digest -> blobStore.store(digest, bytes)
-                    .then(referenceStore.publish(repositoryId,
-                        List.of(new ReferenceEntry(manifestPath(imagePath, ref), digest))))
-                    .then(Mono.fromSupplier(() -> {
-                        recordTag(repositoryId, imagePath, ref);
-                        return new RegistryV2ManifestResult(digest);
-                    })));
+            byte[] typeBytes = mediaType.getBytes(StandardCharsets.UTF_8);
+            NativePath target = manifestPath(imagePath, ref);
+            Mono<Optional<Digest>> revision = requestedRevision.isPresent() ? Mono.just(requestedRevision)
+                : referenceStore.resolve(repositoryId, target).map(Optional::of).defaultIfEmpty(Optional.empty());
+            return revision.flatMap(expectedRevision -> digestCalculator.compute(bytes)
+                .flatMap(digest -> {
+                    String computed = "sha256:" + digest.hex();
+                    if (ref.contains(":") && !ref.equals(computed)) {
+                        return Mono.error(new RegistryV2DigestMismatchException(computed, ref));
+                    }
+                    return requirePublished(repositoryId, imagePath, referencedDigests)
+                    .then(digestCalculator.compute(typeBytes)
+                        .flatMap(typeDigest -> blobStore.store(digest, bytes)
+                            .then(blobStore.store(typeDigest, typeBytes))
+                            .then(referenceStore.publishConditional(repositoryId,
+                                List.of(new ReferenceEntry(target, digest),
+                                    new ReferenceEntry(manifestPath(imagePath, "sha256:" + digest.hex()), digest),
+                                    new ReferenceEntry(manifestTypePath(imagePath, digest), typeDigest)),
+                                target, expectedRevision))
+                            .thenReturn(new RegistryV2ManifestResult(digest))));
+                }));
         });
+    }
+
+    /**
+     * Verifies that every Blob an image Manifest references is already published
+     * for the same Repository and image path, so a published Manifest never
+     * dangles. Visibility is resolved through the published references, never
+     * through a separate index, and the check runs before any content is stored
+     * or published: a rejected Manifest leaves no trace.
+     *
+     * @return a {@code Mono} completing empty when every reference resolves, and
+     *         erroring with {@link RegistryV2InvalidManifestException} otherwise
+     */
+    private Mono<Void> requirePublished(String repositoryId, String imagePath, List<Digest> referencedDigests) {
+        return Flux.fromIterable(referencedDigests)
+            .concatMap(referenced -> referenceStore.resolve(repositoryId, blobPath(imagePath, referenced.hex()))
+                .switchIfEmpty(Mono.error(new RegistryV2InvalidManifestException(
+                    "Manifest references an unpublished Blob: sha256:" + referenced.hex())))
+                .then())
+            .then();
+    }
+
+    /** Request-scoped response projection; its body is passed to the transport without copying. */
+    public record ManifestReadResult(Digest digest, String mediaType, byte[] bytes) { }
+
+    public Mono<ManifestReadResult> readManifestWithMetadata(String repositoryId, String imagePath, String ref) {
+        return manifestDigest(repositoryId, imagePath, ref)
+            .flatMap(digest -> blobStore.read(digest)
+                .flatMap(bytes -> referenceStore.resolve(repositoryId, manifestTypePath(imagePath, digest))
+                    .flatMap(typeDigest -> blobStore.read(typeDigest)
+                        .switchIfEmpty(Mono.error(new IllegalStateException("Published Manifest media type is missing"))))
+                    .map(typeBytes -> new String(typeBytes, StandardCharsets.UTF_8))
+                    // Legacy references did not persist a media type and defaulted to JSON.
+                    .defaultIfEmpty("application/json")
+                    .map(mediaType -> new ManifestReadResult(digest, mediaType, bytes))));
+    }
+
+    private NativePath manifestTypePath(String imagePath, Digest digest) {
+        return nativePath(imagePath, "manifest-media-types", digest.hex());
     }
 
     /**
@@ -218,29 +343,23 @@ public final class RegistryV2Service {
         });
     }
 
-    /**
-     * Lists the tags recorded for the image path.
-     *
-     * @return a {@code Mono} resolving to the tag list (0..1)
-     */
-    public Mono<List<String>> listTags(String repositoryId, String imagePath) {
+    /** Bounded protocol page projection; no independent in-memory tag visibility. */
+    public record TagPage(List<String> tags, boolean hasMore) {
+        public TagPage {
+            tags = List.copyOf(tags);
+        }
+    }
+
+    public Mono<TagPage> listTagPage(String repositoryId, String imagePath, int size, String after) {
         return Mono.defer(() -> {
             requireHosted(repositoryId);
-            Set<String> set = tags.get(key(repositoryId, imagePath));
-            List<String> result = set == null ? List.of() : new ArrayList<>(set);
-            return Mono.just(result);
+            if (size < 1 || size > 1000) {
+                return Mono.error(new IllegalArgumentException("Tag page size must be between 1 and 1000"));
+            }
+            return referenceStore.listNames(repositoryId, nativePath(imagePath, "manifests"), after,
+                    size + 1, name -> !name.contains(":"))
+                .map(names -> new TagPage(names.subList(0, Math.min(size, names.size())), names.size() > size));
         });
-    }
-
-    private void recordTag(String repositoryId, String imagePath, String ref) {
-        if (ref.startsWith("sha256:")) {
-            return; // a digest ref is not a tag
-        }
-        tags.computeIfAbsent(key(repositoryId, imagePath), k -> ConcurrentHashMap.newKeySet()).add(ref);
-    }
-
-    private String key(String repositoryId, String imagePath) {
-        return repositoryId + "/" + imagePath;
     }
 
     private void requireHosted(String repositoryId) {

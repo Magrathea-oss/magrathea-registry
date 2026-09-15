@@ -1,87 +1,165 @@
 package dev.magrathea.registry.application;
 
+import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Application-level upload-session store for the content-addressed Registry V2
- * blob upload flow (REQ-CAS-V2).
+ * Transient application protocol sessions (REQ-OCI-001), not a domain aggregate
+ * or a durable store. The opaque ID owns one Repository/image pair. Operations
+ * serialize per ID: OPEN -> COMMITTING -> removed on publication, or OPEN with
+ * the accepted PATCH prefix restored on failure. Sessions are lost on restart.
  *
- * <p>A blob upload is a multi-request sequence: POST starts a session, PATCH
- * appends chunks, PUT commits the accumulated bytes as an immutable Blob. This
- * store holds the in-flight session (repository, image path, accumulated bytes)
- * across those requests. It is application orchestration state, not a domain
- * aggregate: the domain remains immutable and content-addressed, and the
- * committed Blob is stored once via the {@link BlobStore} port. Sessions are
- * removed on commit or cancel, so the store is bounded by in-flight uploads.</p>
- *
- * <p>This is application state, deliberately kept out of the adapter (thin
- * adapter rule) and out of the domain (domain purity).</p>
+ * <p>Byte-array staging is retained here; this is not streaming or a claim of
+ * capacity/expiry qualification. No session state lives in the HTTP adapter.</p>
  */
 public final class RegistryV2UploadSessionStore {
-
-    /** A session: repository, image path, and accumulated bytes. */
+    /** Request-scoped projection of accepted bytes; callers must not mutate the body. */
     public record Session(String repositoryId, String imagePath, byte[] bytes) { }
 
-    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    // Identity equality is intentional: cleanup may only release its own commit claim.
+    private static final class State {
+        private final Session accepted;
+        private final byte[] committing;
 
-    /**
-     * Opens a new upload session for the given repository and image path.
-     *
-     * @param repositoryId the mounted repository id
-     * @param imagePath    the image path within the repository
-     * @return the upload session id (opaque, used by PATCH/PUT)
-     */
+        private State(Session accepted, byte[] committing) {
+            this.accepted = accepted;
+            this.committing = committing;
+        }
+    }
+
+    private final Map<String, State> sessions = new ConcurrentHashMap<>();
+
     public String start(String repositoryId, String imagePath) {
         String id = UUID.randomUUID().toString();
-        sessions.put(id, new Session(repositoryId, imagePath, new byte[0]));
+        sessions.put(id, new State(new Session(repositoryId, imagePath, new byte[0]), null));
         return id;
     }
 
-    /**
-     * Appends a chunk to the session and returns the new accumulated offset.
-     *
-     * @param id    the upload session id
-     * @param chunk the chunk bytes
-     * @return the accumulated byte count after the append
-     * @throws IllegalArgumentException when the session is unknown
-     */
-    public int append(String id, byte[] chunk) {
-        Session session = require(id);
-        byte[] current = session.bytes();
-        byte[] merged = new byte[current.length + chunk.length];
-        System.arraycopy(current, 0, merged, 0, current.length);
-        System.arraycopy(chunk, 0, merged, current.length, chunk.length);
-        sessions.put(id, new Session(session.repositoryId(), session.imagePath(), merged));
-        return merged.length;
+    /** Immutable protocol input, with no identity or session lifecycle of its own. */
+    public sealed interface ChunkRange {
+        record Inclusive(long start, long end) implements ChunkRange { }
+        enum Unspecified implements ChunkRange { INSTANCE }
+        enum Malformed implements ChunkRange { INSTANCE }
     }
 
-    /**
-     * Removes and returns the session (its accumulated bytes) on commit.
-     *
-     * @param id the upload session id
-     * @return the session
-     * @throws IllegalArgumentException when the session is unknown
-     */
-    public Session take(String id) {
-        Session session = sessions.remove(id);
-        if (session == null) {
-            throw new IllegalArgumentException("unknown upload session " + id);
+    public int append(String repositoryId, String imagePath, String id, byte[] chunk, ChunkRange range) {
+        State updated = sessions.compute(id, (key, state) -> {
+            requireOpen(state, repositoryId, imagePath);
+            requireRange(state, chunk, range);
+            return new State(new Session(repositoryId, imagePath,
+                concatenate(state.accepted.bytes(), chunk)), null);
+        });
+        return updated.accepted.bytes().length;
+    }
+
+    public int offset(String repositoryId, String imagePath, String id) {
+        State state = sessions.get(id);
+        requireOpen(state, repositoryId, imagePath);
+        return state.accepted.bytes().length;
+    }
+
+    public void cancel(String repositoryId, String imagePath, String id) {
+        sessions.compute(id, (key, state) -> {
+            requireOpen(state, repositoryId, imagePath);
+            return null;
+        });
+    }
+
+    /** Claims a stable prefix and candidate body without accepting the final chunk yet. */
+    public Commit beginCommit(String repositoryId, String imagePath, String id,
+            byte[] finalChunk, ChunkRange range) {
+        State claimed = sessions.compute(id, (key, state) -> {
+            requireOpen(state, repositoryId, imagePath);
+            requireRange(state, finalChunk, range);
+            return new State(state.accepted, concatenate(state.accepted.bytes(), finalChunk));
+        });
+        return new Commit(id, claimed);
+    }
+
+    /** Application resource with identity semantics; close rolls back only this claim. */
+    public final class Commit implements AutoCloseable {
+        private final String id;
+        private final State claimed;
+
+        private Commit(String id, State claimed) {
+            this.id = id;
+            this.claimed = claimed;
         }
-        return session;
-    }
 
-    /** Cancels (removes) a session without committing it. */
-    public void cancel(String id) {
-        sessions.remove(id);
-    }
-
-    private Session require(String id) {
-        Session session = sessions.get(id);
-        if (session == null) {
-            throw new IllegalArgumentException("unknown upload session " + id);
+        public byte[] bytes() {
+            return claimed.committing;
         }
-        return session;
+
+        public void published() {
+            sessions.remove(id, claimed);
+        }
+
+        @Override
+        public void close() {
+            sessions.replace(id, claimed, new State(claimed.accepted, null));
+        }
+    }
+
+    private void requireRange(State state, byte[] chunk, ChunkRange range) {
+        int offset = state.accepted.bytes().length;
+        int length = chunk == null ? 0 : chunk.length;
+        boolean matches = switch (range) {
+            case ChunkRange.Unspecified ignored -> true;
+            case ChunkRange.Malformed ignored -> false;
+            case ChunkRange.Inclusive(long start, long end) -> start == offset && end >= start
+                && end == (long) offset + length - 1;
+        };
+        if (!matches) {
+            throw new UploadRangeException(offset);
+        }
+    }
+
+    private byte[] concatenate(byte[] prefix, byte[] suffix) {
+        if (suffix == null || suffix.length == 0) {
+            return prefix;
+        }
+        byte[] combined = Arrays.copyOf(prefix, Math.addExact(prefix.length, suffix.length));
+        System.arraycopy(suffix, 0, combined, prefix.length, suffix.length);
+        return combined;
+    }
+
+    private void requireOpen(State state, String repositoryId, String imagePath) {
+        if (state == null || !state.accepted.repositoryId().equals(repositoryId)
+                || !state.accepted.imagePath().equals(imagePath)) {
+            throw new UploadUnknownException();
+        }
+        if (state.committing != null) {
+            throw new UploadBusyException();
+        }
+    }
+
+    /** Application protocol failure; does not disclose another image's session. */
+    public static final class UploadUnknownException extends RuntimeException {
+        public UploadUnknownException() {
+            super("Upload Session is unknown for this Repository and image");
+        }
+    }
+
+    /** Application protocol failure carrying only the owning session's accepted offset. */
+    public static final class UploadRangeException extends RuntimeException {
+        private final int offset;
+
+        public UploadRangeException(int offset) {
+            super("Chunk range does not match the accepted offset and body length");
+            this.offset = offset;
+        }
+
+        public int offset() {
+            return offset;
+        }
+    }
+
+    /** Typed application concurrency failure while publication owns the session. */
+    public static final class UploadBusyException extends RuntimeException {
+        public UploadBusyException() {
+            super("Upload Session is committing");
+        }
     }
 }

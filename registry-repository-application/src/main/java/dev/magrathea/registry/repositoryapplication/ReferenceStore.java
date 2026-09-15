@@ -5,6 +5,8 @@ import dev.magrathea.registry.domain.NativePath;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * Application port for a small durable reference store that maps a Native Path
@@ -46,6 +48,15 @@ public interface ReferenceStore {
     Mono<Void> publish(String repositoryId, List<ReferenceEntry> entries);
 
     /**
+     * Atomically publishes a set while comparing one mutable path with the
+     * expected content revision (empty means absent). All other paths retain
+     * create-or-identical semantics. A mismatch rejects the entire set with
+     * ReferenceExistsException; this is current-state CAS, not event sourcing.
+     */
+    Mono<Void> publishConditional(String repositoryId, List<ReferenceEntry> entries,
+        NativePath conditionalPath, Optional<Digest> expectedRevision);
+
+    /**
      * Resolves the Native Path to its Blob Digest for a repository.
      *
      * @param repositoryId the repository id
@@ -54,4 +65,13 @@ public interface ReferenceStore {
      *         when no Reference exists at the Native Path
      */
     Mono<Digest> resolve(String repositoryId, NativePath path);
+
+    /**
+     * Returns a bounded, lexically ordered page of directly published child names.
+     * Selection precedes the bound; the application-owned predicate must be pure
+     * and nonblocking. Implementations must not materialize every stored name.
+     * The page is a 0..1 projection, not an unbounded result stream.
+     */
+    Mono<List<String>> listNames(String repositoryId, NativePath parent, String after,
+        int limit, Predicate<String> acceptedName);
 }

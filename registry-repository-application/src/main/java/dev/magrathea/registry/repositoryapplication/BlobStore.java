@@ -39,4 +39,7 @@ public interface BlobStore {
      *         (0..1) when no Blob exists at the Digest address
      */
     Mono<byte[]> read(Digest digest);
+
+    /** Returns the stored content length without materializing the Blob, or empty if absent (0..1). */
+    Mono<Long> size(Digest digest);
 }

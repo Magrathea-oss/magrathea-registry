@@ -15,6 +15,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
@@ -63,12 +67,26 @@ public final class FilesystemReferenceStore implements ReferenceStore {
     @Override
     public Mono<Void> publish(String repositoryId, List<ReferenceEntry> entries) {
         return Mono.fromCallable(() -> {
-            publishBlocking(repositoryId, entries);
+            publishBlocking(repositoryId, entries, Map.of());
             return (Void) null;
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private void publishBlocking(String repositoryId, List<ReferenceEntry> entries) throws IOException {
+    @Override
+    public Mono<Void> publishConditional(String repositoryId, List<ReferenceEntry> entries,
+            NativePath conditionalPath, Optional<Digest> expectedRevision) {
+        List<ReferenceEntry> publication = List.copyOf(entries);
+        return Mono.fromCallable(() -> {
+            if (publication.stream().noneMatch(entry -> entry.path().equals(conditionalPath))) {
+                throw new IllegalArgumentException("The conditional path must belong to the publication");
+            }
+            publishBlocking(repositoryId, publication, Map.of(conditionalPath, expectedRevision));
+            return (Void) null;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private void publishBlocking(String repositoryId, List<ReferenceEntry> entries,
+            Map<NativePath, Optional<Digest>> expectedRevisions) throws IOException {
         // Writers serialize on a per-repository commit claim so a conditional
         // check always runs against a stable latest committed set (no last-wins).
         for (int attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
@@ -106,7 +124,7 @@ public final class FilesystemReferenceStore implements ReferenceStore {
                     // different Digest; returns true only when at least one
                     // staged entry still has no committed binding (a new
                     // reference that must become visible).
-                    hasNewEntries = checkConditional(repositoryId, entries);
+                    hasNewEntries = checkConditional(repositoryId, entries, expectedRevisions);
                     if (hasNewEntries) {
                         // Single atomic claim: CREATE_NEW commit marker. Once
                         // it exists the whole staged set is visible; a reader
@@ -179,28 +197,31 @@ public final class FilesystemReferenceStore implements ReferenceStore {
      * identical Digest (a true idempotent no-op, which must not create a
      * redundant committed session or commit marker).</p>
      */
-    private boolean checkConditional(String repositoryId, List<ReferenceEntry> entries) throws IOException {
+    private boolean checkConditional(String repositoryId, List<ReferenceEntry> entries,
+            Map<NativePath, Optional<Digest>> expectedRevisions) throws IOException {
         List<Long> sessions = committedSessionsDescending(repositoryId);
-        // No committed session exists yet: every staged entry is new, so the
-        // publication must commit (never treat a virgin store as a no-op).
-        boolean hasNewEntries = sessions.isEmpty() && !entries.isEmpty();
+        boolean hasChanges = false;
         for (ReferenceEntry entry : entries) {
+            Digest existing = null;
             for (long sessionId : sessions) {
                 Path target = resolveSafely(stagedDir(repositoryId, sessionId), entry.path());
                 if (Files.exists(target)) {
-                    String existingHex = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
-                    if (!existingHex.equals(entry.digest().hex())) {
-                        throw stale(entry.path());
-                    }
-                    break; // an identical binding exists -> idempotent
-                } else if (sessionId == sessions.get(sessions.size() - 1)) {
-                    // No committed session binds this Native Path at all:
-                    // a new reference, so the publication must commit.
-                    hasNewEntries = true;
+                    existing = new Digest(Files.readString(target, StandardCharsets.UTF_8));
+                    break;
                 }
             }
+            if (expectedRevisions.containsKey(entry.path())) {
+                if (!expectedRevisions.get(entry.path()).equals(Optional.ofNullable(existing))) {
+                    throw stale(entry.path());
+                }
+            } else if (existing != null && !existing.equals(entry.digest())) {
+                // The original publish operation and immutable aliases still
+                // reject different content; only an explicit CAS path may move.
+                throw stale(entry.path());
+            }
+            hasChanges |= !Objects.equals(existing, entry.digest());
         }
-        return hasNewEntries;
+        return hasChanges;
     }
 
     private ReferenceExistsException stale(NativePath path) {
@@ -213,6 +234,47 @@ public final class FilesystemReferenceStore implements ReferenceStore {
     public Mono<Digest> resolve(String repositoryId, NativePath path) {
         return Mono.fromCallable(() -> resolveBlocking(repositoryId, path))
             .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<List<String>> listNames(String repositoryId, NativePath parent, String after,
+            int limit, Predicate<String> acceptedName) {
+        return Mono.fromCallable(() -> {
+            if (limit < 1 || limit > 1001) {
+                throw new IllegalArgumentException("Reference name page size must be between 1 and 1001");
+            }
+            TreeSet<String> names = new TreeSet<>();
+            Path commits = referencesDir.resolve(repositoryId).resolve("commits");
+            if (!Files.isDirectory(commits)) {
+                return List.<String>of();
+            }
+            // Directory streams and a bounded top-k set avoid collecting the
+            // commit history or all reference names into application memory.
+            try (var markers = Files.newDirectoryStream(commits, "*" + COMMIT_SUFFIX)) {
+                for (Path marker : markers) {
+                    if (!Files.isRegularFile(marker)) {
+                        continue;
+                    }
+                    long sessionId = parseSessionId(marker.getFileName().toString());
+                    Path children = resolveSafely(stagedDir(repositoryId, sessionId), parent);
+                    if (!Files.isDirectory(children)) {
+                        continue;
+                    }
+                    try (var entries = Files.newDirectoryStream(children)) {
+                        for (Path entry : entries) {
+                            String name = entry.getFileName().toString();
+                            if (Files.isRegularFile(entry) && name.compareTo(after) > 0 && acceptedName.test(name)) {
+                                names.add(name);
+                                if (names.size() > limit) {
+                                    names.pollLast();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return List.copyOf(names);
+        }).subscribeOn(Schedulers.boundedElastic());
     }
 
     private Digest resolveBlocking(String repositoryId, NativePath path) throws IOException {
