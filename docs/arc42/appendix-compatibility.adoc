@@ -92,13 +92,14 @@ Validated application and HTTP behavior:
   distribution mirror layout, unchanged: the read path performs no transformation and generates
   no document, so the client receives exactly the published bytes. An absent file returns `404`,
   and an unmounted Repository or a Repository of another kind also returns `404` instead of a
-  server error. A real `pacman -Sy` refreshed the repository database through this route
-  (B.2.2). The layout is fixed in the route rather than carried by the compiled profile, because
+  server error. A real `pacman -Sy` refreshed the repository database and a real `pacman -S`
+  installed a fixture package through this route (B.2.2). The layout is fixed in the route rather
+  than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 81 Cucumber**, with two
+Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 82 Cucumber**, with two
 group-mount scenarios skipped. Passing test totals are distinct from the feature status
-inventory: nine requirements, 64 scenarios, 14 `@implemented-and-validated`, 35 `@partial`,
+inventory: nine requirements, 65 scenarios, 14 `@implemented-and-validated`, 36 `@partial`,
 and 15 `@not-implemented`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
@@ -147,14 +148,34 @@ listed the fixture package's file (`magrathea-pacman-fixture
 usr/share/magrathea/registry-probe-marker.txt`). The client also requested the detached signatures
 `{repo}.db.sig` and `{repo}.files.sig` and tolerated the `404` returned for them under
 `SigLevel = Optional`; no signature was published or verified, and no package was downloaded or
-installed, so `pacman -S` and `SigLevel` verification remain unvalidated.
+installed, so `pacman -S` and `SigLevel` verification remained unvalidated in that probe.
+
+The second probe completed the package facet: the database was rebuilt with `repo-add --sign`
+against a throwaway GnuPG home, the package was signed with `gpg --detach-sign`, and the database,
+its signature, the package and the package signature were published through the hosted artifact
+route and served byte-identical through the mirror layout. A real `pacman -Sy` verified the
+database signature and a real `pacman -S` installed the fixture package into a throwaway root
+under `SigLevel = Required`, so the keyring check, the package integrity check against the
+checksum listed in the database entry and the database signature verification all passed; the
+installed marker file held the expected bytes and the cached
+package was byte-identical to the served package. The access log shows that the client requested
+exactly `{repo}.db`, `{repo}.db.sig`, the package file and its `{pkg}.pkg.tar.zst.sig`, all with
+`200`, so the package signature is fetched as a separate detached file. The database probe ran
+the canonical non-root pattern above, and the package probe ran as the mapped root of an
+unprivileged user namespace (`unshare -r --map-root-user`), with every write
+confined to throwaway directories (root, database path, cache, keyring and log); no system
+repository, keyring or file was touched.
 
 The tested executable SHA-256 is
-`e575f9dc56b44ffe9f97cf556502a8c60a539c5a22b09566ad798dc87de29cc5`. Raw diagnostic commands and
-output are under `acceptance-tests/target/native-pacman-db-vjxxccm3/`; the supplementary probe is
-link:../../acceptance-tests/target/native-pacman-db.py[native-pacman-db.py]. Those target
-artifacts are build-disposable, not workflow receipts, training episodes, or a permanent native
-Cucumber validation mode.
+`4c78cb2a3efec1f888cf34ac2275d612a570c162108015b4d88db2ba9e18b7ba`; the executable JAR is rebuilt
+by every verify run and embeds a build timestamp, so the recorded SHA identifies the build the
+evidence was produced against, not a reproducible artifact. Raw diagnostic commands and output
+are under `acceptance-tests/target/native-pacman-db-jqdc6s9r/` and
+`acceptance-tests/target/native-pacman-package-8w7hn7aq/`; the supplementary probes are
+link:../../acceptance-tests/target/native-pacman-db.py[native-pacman-db.py] and
+link:../../acceptance-tests/target/native-pacman-package.py[native-pacman-package.py]. Those
+target artifacts are build-disposable, not workflow receipts, training episodes, or a permanent
+native Cucumber validation mode.
 
 == B.3 Repository compatibility at the generic blob-storage level
 
@@ -263,7 +284,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
-| **Pacman** | `pacman -Sy` plus `pacman -Fy` | fixture database built with `repo-add` from a `makepkg` package | **PASS** (exit 0) for database and file-listing refresh through the distribution mirror layout; package download (`pacman -S`) and detached-signature verification remain `@absent` | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; registry-side signing is deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the
 real protocol a client speaks. The two levels are distinct, as stated in B.1:
@@ -288,9 +309,11 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
 * **RubyGems**: `@partial` — Blob storage works; the index is `@absent`.
 * **Git LFS**: `@partial` — Blob storage works; git smart HTTP is `@absent`.
 * **Pacman**: `@partial` — Blob storage works and the distribution mirror layout serves the
-  repository database and its file listing; a real `pacman -Sy` database refresh and a real
-  `pacman -Fy` file-listing refresh pass (B.2.2). Package download and install (`pacman -S`),
-  detached-signature verification and registry-side signing are `@absent`.
+  repository database, its file listing, a package and its detached signature; a real `pacman -Sy`
+  database refresh, a real `pacman -Fy` file-listing refresh and a real `pacman -S` install with
+  database and package signature verification under `SigLevel = Required` pass (B.2.2).
+  Registry-side signing, `XferCommand`, mirrors, delta packages and byte-range resume are
+  `@absent` or unvalidated.
 * Every other repository type in B.3.2 is configuration-only: its hosted profile compiles and
   mounts, but no protocol adapter exists.
 
@@ -351,12 +374,15 @@ Slices:
 1. Delivered: `REQ-PAC-001` — serve the repository database (`{repo}.db`, `.db.sig`, `.files`).
    The requirement lives in link:../../features/pacman-hosted.feature[pacman-hosted.feature] as a
    `@partial` scenario over real HTTP, and a native `pacman -Sy` plus `pacman -Fy` probe passed
-   against a fixture database built with `repo-add` (evidence in B.2.2). Package serving and
-   detached-signature verification stay open.
-2. `REQ-PAC-001` — serve a package and its signature: Cucumber, then a native `pacman -S` probe
-   that installs the fixture package, so database checksum and `SigLevel` verification pass.
+   against a fixture database built with `repo-add` (evidence in B.2.2).
+2. Delivered: `REQ-PAC-001` — serve a package and its signature. A second `@partial` scenario
+   documents the package and signature serving, and a native `pacman -S` probe installed the
+   fixture package into a throwaway root under `SigLevel = Required`, so the database signature,
+   the package signature and the database checksum verification all passed (evidence in B.2.2).
+   The access log shows that pacman fetches the package signature as a separate detached file, so
+   the served `{pkg}.pkg.tar.zst.sig` bytes are consumed by the real client.
 3. Deferred in this technology: registry-side signing (the publisher signs, the registry serves
-   `.sig` bytes unchanged), `XferCommand`, mirrors and delta packages.
+   `.sig` bytes unchanged), `XferCommand`, mirrors, delta packages and byte-range resume.
 
 ==== B.4.2.3 Hugging Face (`REQ-HF-001`, planned)
 
@@ -447,8 +473,9 @@ Slices:
 ==== B.4.2.6 What this roadmap does not claim
 
 None of the four technologies is validated as a whole. `REQ-PAC-001` now exists in a feature file
-(`features/pacman-hosted.feature`) with one `@partial` scenario and the bounded native evidence in
-B.2.2 — only its database and file-listing refresh facet, not package serving. `REQ-HF-001` and
+(`features/pacman-hosted.feature`) with two `@partial` scenarios and the bounded native evidence in
+B.2.2 — its database and file-listing refresh and its package download and install facets, not
+registry-side signing. `REQ-HF-001` and
 `REQ-LFS-001` remain planned and enter the catalogue only when their feature files are created.
 Cucumber scenarios alone never promote a technology: until a native probe passes and documentation
 plus independent review are complete, every technology keeps its current status (`@partial` for
@@ -575,8 +602,9 @@ how the compatibility question was first framed and which part of it was wrong.
   missing executable protocol behavior. The distribution mirror route fixes the Pacman layout
   `os/{arch}/{file}` in the adapter rather than in the compiled profile, so any hosted Repository
   that publishes a file under that layout is served there: it exercises this gap instead of
-  closing it. Pacman package serving, detached-signature verification and registry-side signing
-  remain `@absent`; only the database and file-listing refresh facet is validated (B.2.2).
+  closing it. Pacman package serving and detached-signature verification are validated natively
+  (B.2.2); registry-side signing, `XferCommand`, mirrors, delta packages and byte-range resume are
+  `@absent` or unvalidated.
 * `actionable`: the mount performs no authorization and no repository-relationship check, which
   the Distribution specification leaves to access control; that is deferred with the rest of
   authentication. Only the hosted-kind check applies.
@@ -593,6 +621,7 @@ how the compatibility question was first framed and which part of it was wrong.
   tracked in chapter 11 (R8).
 
 This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
-Pacman only the database and file-listing refresh facet is validated; package serving and
-signature verification are absent. The historical tables and protocol groupings in B.3 and B.5
+Pacman the database and file-listing refresh and the package download and install facets are
+validated; registry-side signing, `XferCommand`, mirrors, delta packages and byte-range resume are
+absent or unvalidated. The historical tables and protocol groupings in B.3 and B.5
 must not be used to promote any of those technologies to supported status.

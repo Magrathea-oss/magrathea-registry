@@ -8,13 +8,13 @@ Reactive + Java 21 with a database-free MVP. The code never names a package mana
 
 **MVP implementation started.** MVP scope: hosted Maven release and scheduled Maven
 SNAPSHOT behavior; hosted OCI is partially validated (`@partial`); proxy and group
-repositories are deferred. Gherkin status: nine requirements and 64 scenarios — 14
-`@implemented-and-validated`, 35 `@partial`, 15 `@not-implemented` (see the requirements
+repositories are deferred. Gherkin status: nine requirements and 65 scenarios — 14
+`@implemented-and-validated`, 36 `@partial`, 15 `@not-implemented` (see the requirements
 appendix for the declared/observed reconciliation and the compatibility appendix for
 repository-type qualification). The approved protocol roadmap after Docker is Pacman, Hugging
-Face, Git LFS and Maven (compatibility appendix §B.4.2); only the Pacman database and
-file-listing refresh facet is validated so far, and Hugging Face, Git LFS and Maven protocol
-work remains unvalidated.
+Face, Git LFS and Maven (compatibility appendix §B.4.2); the Pacman database and file-listing
+refresh and the package download and install facets are validated so far, and Hugging Face,
+Git LFS and Maven protocol work remains unvalidated.
 The requirements appendix inventory itself predates the Docker V2 slices and is tracked as debt
 in chapter 11 (R9); requirements created after the reconciliation are recorded in its A.8
 additions.
