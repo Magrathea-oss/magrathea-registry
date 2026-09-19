@@ -26,13 +26,13 @@ Verification level matters, because the two levels below are distinct and were o
 The compatibility tables in B.3 describe level 1. They must not be read as protocol
 qualification.
 
-== B.2 Current verification of the Registry V2 protocol (2026-09-14)
+== B.2 Current verification of implemented protocol facets (2026-09-14)
 
 *Status: `@partial`, not complete native qualification.*
 
 The living requirements are in link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] (`REQ-OCI-001`). All six
 original scenario identities execute, together with isolation, retry, cancellation, range,
-concurrency, representation, restart and conditional-update examples: **56 expanded V2 cases
+concurrency, representation, restart and conditional-update examples: **63 expanded V2 cases
 pass**. Their status remains `@partial`; independent reviews are deferred until the end.
 
 Validated application and HTTP behavior:
@@ -56,23 +56,49 @@ Validated application and HTTP behavior:
 * Blob GET and HEAD bytes and metadata. HEAD obtains the size without loading the Blob.
 * Manifest Tag and Digest aliases, persisted declared media type, matching GET/HEAD metadata,
   and `Accept` handling including wildcard precedence and `q=0`.
-* Manifest publication validates descriptor visibility: every Blob an image Manifest
-  references through `config` and `layers` must already be published for the same repository
-  and image path, so a published Manifest never dangles. Visibility is resolved through the
-  published references before any content is stored or published; a rejected Manifest returns
-  `400 MANIFEST_INVALID` and leaves no Tag, Digest or media-type reference behind, and a
-  malformed descriptor Digest or a document that is not valid JSON is rejected the same way.
-  A document that references none of those descriptors (for example an index Manifest with a
-  `manifests` key) is accepted unchanged.
+* Manifest publication validates the descriptors the document declares, so a published Manifest
+  never dangles: `config` and `layers` descriptors must already be published Blobs for the same
+  repository and image path, and `manifests` descriptors of an index Manifest must already be
+  published child Manifests for that path. A declared descriptor size must also match the stored
+  content length, so a client that fetches the declared bytes receives a body of the announced
+  length. Visibility is resolved through the published references before any content is stored
+  or published; a rejected Manifest returns `400 MANIFEST_INVALID` and leaves no Tag, Digest or
+  media-type reference behind, and a malformed descriptor Digest or a document that is not valid
+  JSON is rejected the same way. A document that declares no descriptor is accepted unchanged.
 * Conditional Tag updates, stale or conflicting update rejection without publishing the
   rejected Digest alias, current-revision identical publication, and retained earlier Digest
   references. This is current-state CAS, not event sourcing.
 * Persistent, lexically ordered tag pages with bounded result memory and image identity; no
   separate in-memory tag visibility index. Page size is 1..1000.
+* Manifest reference removal by Tag or Digest address. The removal is a current-state mutation
+  of the published reference set, serialized on the same per-repository commit claim as
+  publication and erased oldest session first, so a reader keeps serving the newest surviving
+  binding until the removal completes. Stored content is never garbage collected: removing a
+  Tag address leaves the Digest address readable, and removing a Digest address leaves the
+  stored media-type record and any Tag bindings untouched (no cascade). An absent address
+  returns `404` with `MANIFEST_UNKNOWN` and removes nothing, and the removal survives a
+  registry restart.
+* Blob reference removal by Digest address for one Repository image scope. The removal uses the
+  same current-state mutation as Manifest removal and is serialized on the per-repository commit
+  claim. Blob content stays immutable and content-addressed (ADR 002) and is never reclaimed:
+  any other Repository or image scope that published the same Digest keeps serving the same
+  bytes. An absent address returns `404` with `BLOB_UNKNOWN` and removes nothing, and a
+  malformed Digest address is rejected with `400` and `INVALID_PATH`.
+* `GET /v2/_catalog` lists the mounted Repositories, once each, in lexical order, with the
+  same bounded page size and a continuation `Link`. The catalog reflects the mounted
+  Repository set, not only repositories that already hold content, and it reads no
+  persistence store.
+* `GET /{repository}/os/{arch}/{file}` serves a published file for a hosted Repository at the
+  distribution mirror layout, unchanged: the read path performs no transformation and generates
+  no document, so the client receives exactly the published bytes. An absent file returns `404`,
+  and an unmounted Repository or a Repository of another kind also returns `404` instead of a
+  server error. A real `pacman -Sy` refreshed the repository database through this route
+  (B.2.2). The layout is fixed in the route rather than carried by the compiled profile, because
+  profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 73 Cucumber**, with two
+Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 81 Cucumber**, with two
 group-mount scenarios skipped. Passing test totals are distinct from the feature status
-inventory: eight requirements, 58 scenarios, 14 `@implemented-and-validated`, 29 `@partial`,
+inventory: nine requirements, 64 scenarios, 14 `@implemented-and-validated`, 35 `@partial`,
 and 15 `@not-implemented`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
@@ -92,18 +118,43 @@ Docker issued `?mount=<digest>&from=<source name>` for both the config and the l
 both returned `201` and **no Blob bytes were uploaded** for the target image. The target image
 then pulled back with an identical image identity and exact exported marker bytes.
 
-Both probes were re-run unchanged against this build after Manifest descriptor validation was
-added: Docker publishes every referenced config and layer Blob before the Manifest, so a native
-push still succeeds, and the mount probe still reuses both mounted Digests with no Blob bytes
-uploaded for the target image.
+Both probes were re-run unchanged against this build after index child references and declared
+descriptor sizes were validated: a native `docker push` still succeeds, so Docker's declared
+config and layer sizes match the stored content lengths, and the mount probe still reuses both
+mounted Digests with no Blob bytes uploaded for the target image.
 
 The tested executable SHA-256 is
-`4c166eace2f6a968effcd74e5a7ab314786471909b72411d51a307abe1aa13a0`. Raw diagnostic commands
-and output are under `acceptance-tests/target/native-v2-lifecycle-6cuyc7ou/` and
-`acceptance-tests/target/native-v2-mount-nwq1imdj/`; the supplementary probes are
+`f7cbb4b034acc92ca12f96289cdee651d69f5cae5a6cae529e54cc7a85b749df`. Raw diagnostic commands
+and output are under `acceptance-tests/target/native-v2-lifecycle-cguc2rg_/` and
+`acceptance-tests/target/native-v2-mount-x9x3rf_h/`; the supplementary probes are
 link:../../acceptance-tests/target/native-v2-lifecycle.py[native-v2-lifecycle.py] and link:../../acceptance-tests/target/native-v2-mount.py[native-v2-mount.py].
 Those target artifacts are build-disposable, not workflow receipts, training episodes, or a
 permanent native Cucumber validation mode.
+
+=== B.2.2 Native Pacman evidence (bounded, supplementary)
+
+Pacman **7.1.0** (`libalpm 16.0.1`) refreshed a repository database from the packaged executable
+JAR through the distribution mirror layout, in the canonical non-root pattern of
+`checkupdates` (`fakeroot -- pacman -Sy --disable-sandbox-filesystem --dbpath ...`). The database
+was built with `repo-add` from a fixture package built with `makepkg` and published through the
+hosted artifact route at Native Path `os/x86_64/pacman-releases.db`. `pacman -Sy` downloaded the
+database and `pacman -Sl` listed the fixture package (`pacman-releases magrathea-pacman-fixture
+1.0.0-1`), so the served bytes were parsed, not merely transferred; the published, served and
+synced database bytes were byte-identical (SHA-256
+`b0352d49de9d17712ae9c1da1a9764cc30ccdfb59550a8263a3a04818dee06d4`). The same probe then
+published the `.files` database produced by `repo-add`; `pacman -Fy` fetched it and `pacman -Fl`
+listed the fixture package's file (`magrathea-pacman-fixture
+usr/share/magrathea/registry-probe-marker.txt`). The client also requested the detached signatures
+`{repo}.db.sig` and `{repo}.files.sig` and tolerated the `404` returned for them under
+`SigLevel = Optional`; no signature was published or verified, and no package was downloaded or
+installed, so `pacman -S` and `SigLevel` verification remain unvalidated.
+
+The tested executable SHA-256 is
+`e575f9dc56b44ffe9f97cf556502a8c60a539c5a22b09566ad798dc87de29cc5`. Raw diagnostic commands and
+output are under `acceptance-tests/target/native-pacman-db-vjxxccm3/`; the supplementary probe is
+link:../../acceptance-tests/target/native-pacman-db.py[native-pacman-db.py]. Those target
+artifacts are build-disposable, not workflow receipts, training episodes, or a permanent native
+Cucumber validation mode.
 
 == B.3 Repository compatibility at the generic blob-storage level
 
@@ -212,6 +263,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy` | fixture database built with `repo-add` from a `makepkg` package | **PASS** (exit 0) for database and file-listing refresh through the distribution mirror layout; package download (`pacman -S`) and detached-signature verification remain `@absent` | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the
 real protocol a client speaks. The two levels are distinct, as stated in B.1:
@@ -220,10 +272,12 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
    with checksum sidecar and metadata. It works for all 25 repository types (verified for
    Docker: PUT, GET, sidecar and metadata).
 2. **Real protocol level** — every real client speaks its own protocol (endpoints, layout,
-   headers, media types). Only the first protocol now works: Registry V2 (the shared
-   specification of macro-group A) is implemented, and a real `docker push` plus `docker pull`
-   of a real image pass. The others remain unimplemented: `npm install`, `pip install`,
-   `gem install` and `git lfs push` fail because their protocols are absent.
+   headers, media types). Two protocol facets now work: Registry V2 (the shared specification of
+   macro-group A) is implemented, and a real `docker push` plus `docker pull` of a real image
+   pass; the Pacman distribution mirror layout (macro-group C) serves the repository database and
+   its file listing, and a real `pacman -Sy` plus `pacman -Fy` refresh pass. The others remain
+   unimplemented: `npm install`, `pip install`, `gem install` and `git lfs push` fail because
+   their protocols are absent.
 
 === B.4.1 Honest status per technology
 
@@ -233,14 +287,173 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
 * **PyPI**: `@partial` — Blob storage works; the simple API is `@absent`.
 * **RubyGems**: `@partial` — Blob storage works; the index is `@absent`.
 * **Git LFS**: `@partial` — Blob storage works; git smart HTTP is `@absent`.
+* **Pacman**: `@partial` — Blob storage works and the distribution mirror layout serves the
+  repository database and its file listing; a real `pacman -Sy` database refresh and a real
+  `pacman -Fy` file-listing refresh pass (B.2.2). Package download and install (`pacman -S`),
+  detached-signature verification and registry-side signing are `@absent`.
 * Every other repository type in B.3.2 is configuration-only: its hosted profile compiles and
   mounts, but no protocol adapter exists.
 
-=== B.4.2 Next work at the real protocol level
+=== B.4.2 Roadmap: making the prioritised repositories work at the real protocol level
 
 Making a real client work requires implementing the protocol that client speaks, per
 macro-group, as a dedicated adapter and route set — not only the generic Blob store. Each
 protocol case is discovered and recorded in this appendix incrementally, one case at a time.
+
+The approved implementation order after Docker is **Pacman, Hugging Face, Git LFS, Maven**.
+The programme priorities stay Maven, Docker, Pacman, Git LFS and Hugging Face; this order is
+approved intent recorded by the user, not evidence. Every B.3.2 row whose columns say
+`Hosted-compatible? yes` and `Creatable now? yes` still means configuration-only: the profile
+compiles and mounts, and no protocol adapter exists.
+
+The executable plan remains the `.feature` files plus approved javaspec examples; this section
+is intent documentation, not a competing plan artifact. Each slice is bounded — one scenario,
+one feature file, a bounded baseline, RED, a minimal fix, GREEN, then documentation and
+independent review as separate tasks. A technology becomes `@implemented-and-validated` only
+when its real-client probe passes against a freshly packaged executable JAR; Cucumber scenarios
+at the HTTP level are necessary but never sufficient.
+
+==== B.4.2.1 Shared prerequisites
+
+* **Route surface.** The registry exposes only `/repository/{repo}/{*path}`,
+  `/profiles/compile` and `/v2/...`. Each technology needs its own route set, and every route
+  must stay a thin adapter: extract, delegate, response.
+* **Profile-carried protocol.** The Native Path layout, checksum names, signature names and
+  metadata documents of a technology belong to its profile (`ProtocolBehavior`), not to an
+  adapter. Protocol capability selection by bundled profiles is still unimplemented (B.7), so
+  it is a prerequisite shared by all four technologies.
+* **Large objects.** Hugging Face models and Git LFS objects are multi-gigabyte, while the Blob
+  body API still materializes `byte[]` and the codec limit is 100 MB. Streaming upload and
+  download with explicit capacity and expiry limits (B.7) is a prerequisite for Hugging Face
+  and Git LFS.
+* **Authentication** stays outside v0.1: the probes use anonymous access, and every technology
+  keeps the hosted-kind check only.
+
+==== B.4.2.2 Pacman (`REQ-PAC-001`)
+
+Matrix row: group C, Native Path `{repo}/os/{arch}/...`, artifact `.pkg.tar.zst`, addressing
+`distribution`, protocol `checksum sidecar plus metadata`.
+
+Real client surface: `pacman -Sy` fetches the repository database (`{repo}.db`, its `.sig`, and
+`{repo}.files`) and `pacman -S` fetches `{pkgname}-{pkgver}-{pkgrel}-{arch}.pkg.tar.zst` with its
+`.sig`. The client verifies the package checksum listed in the database and, under `SigLevel`,
+the detached signature.
+
+Why first: the client speaks plain HTTP GET on static files — no packfile negotiation, no commit
+API, no revision model — and the generic CAS plus reference store already holds the bytes.
+
+Delta: a distribution route set `GET /{repo}/os/{arch}/{file}` that serves published Blobs
+unchanged for database, package and signature names, with 404 for absent files and no
+transformation. Publishing reuses the hosted PUT route with the layout declared in the profile.
+
+Slices:
+
+1. Delivered: `REQ-PAC-001` — serve the repository database (`{repo}.db`, `.db.sig`, `.files`).
+   The requirement lives in link:../../features/pacman-hosted.feature[pacman-hosted.feature] as a
+   `@partial` scenario over real HTTP, and a native `pacman -Sy` plus `pacman -Fy` probe passed
+   against a fixture database built with `repo-add` (evidence in B.2.2). Package serving and
+   detached-signature verification stay open.
+2. `REQ-PAC-001` — serve a package and its signature: Cucumber, then a native `pacman -S` probe
+   that installs the fixture package, so database checksum and `SigLevel` verification pass.
+3. Deferred in this technology: registry-side signing (the publisher signs, the registry serves
+   `.sig` bytes unchanged), `XferCommand`, mirrors and delta packages.
+
+==== B.4.2.3 Hugging Face (`REQ-HF-001`, planned)
+
+Matrix row: group A, Native Path `{org}/{model}/files/{path}`, artifact models, safetensors and
+config documents, addressing `content-addressed (hash)`, protocol `checksum sidecar plus
+metadata`.
+
+Real client surface (read): `GET /api/models/{repo_id}` metadata, `GET
+/{repo_id}/resolve/{revision}/{filename}` download with `HEAD` for size and ETag, and `GET
+/{repo_id}/tree/{revision}` listing. Write: a commit API plus an LFS batch for large files,
+whose exact endpoints must be discovered from the client and recorded here.
+
+Delta: revision addressing (`main` and a content revision), a metadata document per repository,
+a tree listing, and download routes that serve stored Blobs by path within a revision. A
+revision is a projection over published references — an immutable document, not an
+event-sourced aggregate; event sourcing would need an ADR.
+
+Slices:
+
+1. `REQ-HF-001` — resolve a revision and serve one file: `GET` and `HEAD
+   /{repo}/resolve/{revision}/{path}` with digest and length metadata; Cucumber over real HTTP,
+   then a native `huggingface_hub.hf_hub_download` probe.
+2. `REQ-HF-001` — metadata and tree listing: `GET /api/models/{repo}` and `GET
+   /{repo}/tree/{revision}` with bounded pagination and a continuation link.
+3. `REQ-HF-001` — commit and LFS upload (write path), discovered from the client.
+4. Depends on the streaming and capacity prerequisites; anonymous only in v0.1.
+
+==== B.4.2.4 Git LFS (`REQ-LFS-001`, planned)
+
+Matrix row: group A, Native Path `{sha256[0:2]}/{sha256[2:4]}/{sha256[4:]}`, artifact LFS
+object, addressing `content-addressed (SHA-256)`, protocol `checksum sidecar plus metadata`.
+
+Real client surface: git smart HTTP (`GET /{repo}.git/info/refs?service=git-upload-pack`,
+`POST /{repo}.git/git-upload-pack`, `POST /{repo}.git/git-receive-pack`) plus the LFS batch API
+(`POST /{repo}.git/info/lfs/objects/batch`, then object `PUT` and `GET` and verify), with
+`.gitattributes` carrying `filter=lfs`.
+
+Delta: the heaviest of the four, because `git lfs push` needs a git server, not only object
+storage. Packfile negotiation and generation must not be hand-written: the serialization gate
+requires a maintained library behind a port, and that choice needs an ADR.
+
+Slices:
+
+1. `REQ-LFS-001` — the LFS batch API and object read and write by OID (content-addressed
+   SHA-256): Cucumber over real HTTP with a raw client. A native `git lfs` probe is impossible
+   before slice 3.
+2. `REQ-LFS-001` — git smart HTTP read (`info/refs` plus `upload-pack`), so `git clone` and
+   `git lfs pull` work; native probe.
+3. `REQ-LFS-001` — git smart HTTP write (`receive-pack`), so `git push` and `git lfs push` work;
+   native probe.
+4. ADR for the git server implementation and the packfile storage policy; streaming limits
+   apply to large objects.
+
+==== B.4.2.5 Maven (`REQ-MVN-001`, `REQ-MVN-002`)
+
+Matrix row: group B, Native Path `{group}/{artifact}/{version}/{artifact}-{version}.jar` plus
+`.pom` and metadata, artifact jar, pom and metadata, addressing `version-addressed (GAV)`,
+protocol `checksum sidecar plus metadata`.
+
+Current state: `link:../../features/maven-hosted.feature[maven-hosted.feature]` holds six
+`@implemented-and-validated` scenarios for hosted release behavior, and
+`link:../../features/maven-snapshot.feature[maven-snapshot.feature]` holds four
+`@not-implemented` SNAPSHOT scenarios. `REQ-MVN-003` (proxy) and `REQ-MVN-004` (group) stay
+deferred.
+
+Real client surface: `mvn` reads and writes
+`{group}/{artifact}/{version}/{artifact}-{version}.jar`, `.pom` and `maven-metadata.xml` at the
+GAV level, plus checksum sidecars; SNAPSHOT resolution reads a per-version
+`maven-metadata.xml` with `<snapshot><timestamp><buildNumber>`.
+
+Delta: the first step is a real-client probe of the released path, because the hosted route
+already serves the GAV layout with a checksum sidecar and a registry-owned metadata document.
+The probe must discover whether `mvn dependency:get` and `mvn deploy` work today and record the
+exact delta, rather than assuming it. Then Maven-specific metadata documents (the registry-owned
+`.metadata` document is not `maven-metadata.xml`), the checksum names Maven expects, and the
+SNAPSHOT V-level metadata.
+
+Slices:
+
+1. `REQ-MVN-001` — real-client read probe (`mvn dependency:get`) of a released artifact published
+   through the hosted route; record the discovered delta.
+2. `REQ-MVN-001` — serve `maven-metadata.xml` for a GAV with its checksums, generated from the
+   published versions.
+3. `REQ-MVN-002` — SNAPSHOT V-level metadata, build-number conditional update and stale `409`;
+   ADR 006 (`SnapshotState`) is `HUMAN_DECISION_REQUIRED` and must be resolved before modeling.
+4. Real-client probe for `mvn deploy`, release first and SNAPSHOT second.
+
+==== B.4.2.6 What this roadmap does not claim
+
+None of the four technologies is validated as a whole. `REQ-PAC-001` now exists in a feature file
+(`features/pacman-hosted.feature`) with one `@partial` scenario and the bounded native evidence in
+B.2.2 — only its database and file-listing refresh facet, not package serving. `REQ-HF-001` and
+`REQ-LFS-001` remain planned and enter the catalogue only when their feature files are created.
+Cucumber scenarios alone never promote a technology: until a native probe passes and documentation
+plus independent review are complete, every technology keeps its current status (`@partial` for
+the Blob-storage level, `@absent` for the unimplemented protocol facets), and B.4.1 records only
+the facets that passed a native probe.
 
 == B.5 Protocol macro-groups: one shared specification, per-technology details
 
@@ -333,7 +546,8 @@ how the compatibility question was first framed and which part of it was wrong.
 * The earlier suggested implementation order (macro-group A with Docker Registry V2 as pilot,
   then macro-group B with the Maven layout, then macro-group C with Apt-Get or Pacman) is
   **historical and not an approved priority order**. The programme priorities remain Maven,
-  Docker, Pacman, Git LFS and Hugging Face, without an imposed ordering.
+  Docker, Pacman, Git LFS and Hugging Face. The approved implementation order after Docker is
+  Pacman, Hugging Face, Git LFS, Maven (B.4.2).
 
 == B.7 Qualification and documentation gaps
 
@@ -346,22 +560,39 @@ how the compatibility question was first framed and which part of it was wrong.
   existing reference history scan and CAS write and recovery implementation retain unqualified
   durability and resource behavior.
 * `actionable`: remaining Manifest and descriptor validation, broader media-type and
-  multi-platform native cases, remaining Distribution operations, and a permanent native-client
-  validation mode. Referenced-Blob visibility is now checked for image Manifest `config` and
-  `layers` descriptors; child Manifest references of an index Manifest, declared sizes and
-  declared media types are still not validated against stored content. Legacy Manifest
+  multi-platform native cases, Manifest removal cascades and content garbage collection, and a
+  permanent native-client validation mode. Image Manifest `config` and `layers` descriptors,
+  index Manifest `manifests` descriptors and declared descriptor sizes are validated against the
+  published references and the stored content lengths; a declared descriptor media type is still
+  not validated against the stored media type. Manifest and Blob removal delete the addressed
+  Tag, Digest or Blob address only; Blob content, media-type records and other references are
+  retained, so no content is reclaimed and no garbage collection exists. The catalog lists
+  mounted Repositories rather than only repositories that hold content. Legacy Manifest
   references without a persisted media type retain the previous generic JSON default, not
   inferred native qualification.
 * `actionable`: profile capability enforcement and contractual binding and listener composition.
   The V2 facade still checks hosted kind rather than protocol capability; YAML cannot supply
-  missing executable protocol behavior.
+  missing executable protocol behavior. The distribution mirror route fixes the Pacman layout
+  `os/{arch}/{file}` in the adapter rather than in the compiled profile, so any hosted Repository
+  that publishes a file under that layout is served there: it exercises this gap instead of
+  closing it. Pacman package serving, detached-signature verification and registry-side signing
+  remain `@absent`; only the database and file-listing refresh facet is validated (B.2.2).
 * `actionable`: the mount performs no authorization and no repository-relationship check, which
   the Distribution specification leaves to access control; that is deferred with the rest of
   authentication. Only the hosted-kind check applies.
+* `actionable`: a Registry V2 request for an unmounted Repository or for a Repository of
+  another kind returns `500` instead of a typed protocol error. The V2 handlers map only
+  `IllegalArgumentException`; `RepositoryNotFoundException` and
+  `UnsupportedRepositoryKindException` stay unmapped on the V2 routes, so the hosted-kind check
+  that guards Manifest, Tag, catalog and removal operations surfaces as a server error. This is
+  the defect class already recorded by the earlier audit, and it predates the catalog and
+  Manifest-removal routes. The distribution mirror route maps both exceptions to `404`, so the
+  defect is fixed on that route only.
 * `stale`: the ARC42 runtime chapter and this appendix needed reconciliation. Chapter 6 has been
   realigned for the startup, range and mount increments; the remaining reconciliation is
   tracked in chapter 11 (R8).
 
-This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. The
-historical tables and protocol groupings in B.3 and B.5 must not be used to promote any of those
-technologies to supported status.
+This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
+Pacman only the database and file-listing refresh facet is validated; package serving and
+signature verification are absent. The historical tables and protocol groupings in B.3 and B.5
+must not be used to promote any of those technologies to supported status.

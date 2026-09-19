@@ -31,7 +31,8 @@ atomicity semantics:
 * **Immutable SHA-256 CAS blob store** — immutable document/artifact store; atomic
   publication (`temp + fsync + rename + parent-fsync`).
 * **Durable reference store** — current-state repository / WAL-idempotency; conditional
-  revision updates.
+  revision updates and current-state removal of an addressed reference (removal serializes on
+  the same per-repository commit claim and is never garbage collection).
 * **Transient upload sessions** — in-memory, not durable; staging before commit.
 
 No event sourcing in v0.1: no domain aggregate event history is justified and no ADR

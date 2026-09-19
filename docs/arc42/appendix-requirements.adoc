@@ -1,8 +1,15 @@
 = Appendix — Executable Requirements Catalogue
 
-*Status: GENERATED from current Gherkin feature files (8 files, 36 scenarios,
-8 requirement IDs: 14 `@implemented-and-validated`, 21 `@not-implemented`,
-1 `@partial`). Owner: arc42.*
+*Status: STALE INVENTORY — declared as debt R9 in
+link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
+generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
+hold 9 files and 64 scenarios, with the status split 14 `@implemented-and-validated`, 35
+`@partial`, and 15 `@not-implemented`. Sections A.1 to A.5, the declarations in A.6, and the
+totals in A.7 still describe that earlier 36-scenario state, except the current additions
+recorded in A.8; they are historical evidence and
+must not be read as the current inventory or the current declared statuses. Current observed
+validation evidence is recorded in
+link:appendix-compatibility.adoc[appendix-compatibility.adoc] section B.2. Owner: arc42.*
 *Feature root: `features/`. Catalogue lineage: `MAGRT-REG-BASELINE-V0.1-20260819`.*
 
 This appendix owns the executable requirements catalogue: PlantUML use-case overview,
@@ -368,6 +375,10 @@ promotion by the owning agents.
 
 == A.7 Status reconciliation
 
+The reconciliation below is the EARLY-reconciliation state (36 scenarios). It is declared
+stale as debt R9 in link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc];
+the current inventory is stated in the status banner of this appendix.
+
 [cols="2,1,1,1,1",options="header"]
 |===
 |Requirement / feature capability |Scenarios |`@implemented-and-validated` |`@not-implemented` |`@partial`
@@ -385,8 +396,8 @@ promotion by the owning agents.
 [cols="2,5",options="header"]
 |===
 |Metric |Value
-|Feature files |8
-|Production scenarios |36
+|Feature files at the EARLY reconciliation |8
+|Production scenarios at the EARLY reconciliation |36
 |Requirement IDs present |8
 |Derived scenario identities |36, unique as `<REQ>#<scenario-slug>`
 |Classification |34 functional, 2 non-functional; the functional startup facet additionally carries `@operational`
@@ -405,6 +416,23 @@ promotion by the owning agents.
 |actionable |The `@partial` startup facet has no fresh actual-bootstrap RED/GREEN evidence here. Historical service-level duplicate rejection is not a substitute. |`story-driven` for the one admitted startup scenario; then `arc42` LATE and independent `requirements-quality-reviewer`.
 |out-of-scope |Successful-startup acceptance and the Docker/native-client backlog are not covered by this startup duplicate-rejection delivery. |`bdd-java-planner` for separate future slices; keep existing declared statuses until pinned semantic evidence exists.
 |===
+
+== A.8 Current additions after the EARLY reconciliation
+
+The catalogue, diagram, mapping, listing and reconciliation tables above describe the EARLY
+reconciliation and are declared stale (R9). Requirements created afterwards are recorded here
+with their current declared status, until the appendix is regenerated.
+
+[cols="2,3,3,2",options="header"]
+|===
+|Requirement ID |Feature |Scenario |Declared status
+|`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Serve a published repository database, its signature and its file listing |`@partial`
+|===
+
+`REQ-PAC-001` is the first requirement added after the reconciliation. Its feature file declares
+one functional `@partial` scenario, and the bounded native evidence for the validated facet is
+recorded in link:appendix-compatibility.adoc[appendix-compatibility.adoc] section B.2.2. The
+scenario stays `@partial` until documentation and independent review are complete.
 
 ARC42 maintains this catalogue from Gherkin and records observed validation separately.
 Documentation reconciliation alone neither completes a requirement nor promotes a
