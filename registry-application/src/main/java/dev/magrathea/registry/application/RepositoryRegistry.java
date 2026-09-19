@@ -34,4 +34,13 @@ public final class RepositoryRegistry {
     public Optional<Repository> find(String id) {
         return Optional.ofNullable(repositories.get(id));
     }
+
+    /**
+     * Returns the mounted repository ids in lexical order.
+     *
+     * @return the mounted ids, lexically ascending, without duplicates
+     */
+    public List<String> ids() {
+        return repositories.keySet().stream().sorted().toList();
+    }
 }

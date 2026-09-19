@@ -13,6 +13,7 @@ import reactor.core.publisher.Mono;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
@@ -155,6 +156,38 @@ public final class RegistryV2Service {
 
     }
 
+    /** Bounded catalog page projection over the mounted Repository ids; no persistence read. */
+    public record CatalogPage(List<String> repositories, boolean hasMore) {
+        public CatalogPage {
+            repositories = List.copyOf(repositories);
+        }
+    }
+
+    /**
+     * Lists the mounted repositories in lexical order, bounded to one page. The
+     * catalog reflects the mounted Repository set, not only repositories that
+     * already hold content.
+     *
+     * @param size  the requested page size, 1..1000
+     * @param after the last repository id of the previous page, empty for the first page
+     * @return a {@code Mono} resolving to one bounded catalog page (0..1)
+     */
+    public Mono<CatalogPage> catalogPage(int size, String after) {
+        return Mono.fromSupplier(() -> {
+            if (size < 1 || size > 1000) {
+                throw new IllegalArgumentException("Catalog page size must be between 1 and 1000");
+            }
+            List<String> mounted = registry.ids();
+            int from = 0;
+            if (!after.isEmpty()) {
+                int index = Collections.binarySearch(mounted, after);
+                from = index < 0 ? -(index + 1) : index + 1;
+            }
+            List<String> page = mounted.subList(from, Math.min(mounted.size(), from + size));
+            return new CatalogPage(page, mounted.size() > from + page.size());
+        });
+    }
+
     /**
      * Reads the Blob addressed by digest for the given repository and image path.
      *
@@ -232,12 +265,13 @@ public final class RegistryV2Service {
      * @param imagePath         the image path within the repository
      * @param ref               the manifest ref (tag or digest)
      * @param bytes             the manifest bytes
-     * @param referencedDigests the Blob Digests the manifest document references
+     * @param referencedBlobs   the descriptors the document declares as Blob references
+     * @param referencedManifests the descriptors the document declares as child Manifest references
      * @return a {@code Mono} resolving to the manifest content digest (0..1)
      */
     public Mono<RegistryV2ManifestResult> putManifest(String repositoryId, String imagePath,
             String ref, String mediaType, byte[] bytes, Optional<Digest> requestedRevision,
-            List<Digest> referencedDigests) {
+            List<ManifestDescriptor> referencedBlobs, List<ManifestDescriptor> referencedManifests) {
         return Mono.defer(() -> {
             requireHosted(repositoryId);
             byte[] typeBytes = mediaType.getBytes(StandardCharsets.UTF_8);
@@ -250,7 +284,8 @@ public final class RegistryV2Service {
                     if (ref.contains(":") && !ref.equals(computed)) {
                         return Mono.error(new RegistryV2DigestMismatchException(computed, ref));
                     }
-                    return requirePublished(repositoryId, imagePath, referencedDigests)
+                    return requirePublishedDescriptors(repositoryId, imagePath, referencedBlobs,
+                        referencedManifests)
                     .then(digestCalculator.compute(typeBytes)
                         .flatMap(typeDigest -> blobStore.store(digest, bytes)
                             .then(blobStore.store(typeDigest, typeBytes))
@@ -265,26 +300,100 @@ public final class RegistryV2Service {
     }
 
     /**
-     * Verifies that every Blob an image Manifest references is already published
-     * for the same Repository and image path, so a published Manifest never
-     * dangles. Visibility is resolved through the published references, never
-     * through a separate index, and the check runs before any content is stored
-     * or published: a rejected Manifest leaves no trace.
+     * Verifies that every descriptor a Manifest document declares is already
+     * published for the same Repository and image path, so a published Manifest
+     * never dangles: an image descriptor must resolve as a published Blob and an
+     * index descriptor must resolve as a published child Manifest. A declared
+     * descriptor size must also match the stored content length. Visibility is
+     * resolved through the published references, never through a separate index,
+     * and the check runs before any content is stored or published: a rejected
+     * Manifest leaves no trace.
      *
-     * @return a {@code Mono} completing empty when every reference resolves, and
+     * @return a {@code Mono} completing empty when every descriptor resolves, and
      *         erroring with {@link RegistryV2InvalidManifestException} otherwise
      */
-    private Mono<Void> requirePublished(String repositoryId, String imagePath, List<Digest> referencedDigests) {
-        return Flux.fromIterable(referencedDigests)
-            .concatMap(referenced -> referenceStore.resolve(repositoryId, blobPath(imagePath, referenced.hex()))
-                .switchIfEmpty(Mono.error(new RegistryV2InvalidManifestException(
-                    "Manifest references an unpublished Blob: sha256:" + referenced.hex())))
-                .then())
+    private Mono<Void> requirePublishedDescriptors(String repositoryId, String imagePath,
+            List<ManifestDescriptor> referencedBlobs, List<ManifestDescriptor> referencedManifests) {
+        return Flux.fromIterable(referencedBlobs)
+            .concatMap(descriptor -> requirePublishedDescriptor(repositoryId, descriptor, "Blob",
+                blobPath(imagePath, descriptor.digest().hex())))
+            .thenMany(Flux.fromIterable(referencedManifests)
+                .concatMap(descriptor -> requirePublishedDescriptor(repositoryId, descriptor, "Manifest",
+                    manifestPath(imagePath, "sha256:" + descriptor.digest().hex()))))
             .then();
+    }
+
+    private Mono<Void> requirePublishedDescriptor(String repositoryId, ManifestDescriptor descriptor,
+            String kind, NativePath address) {
+        String digest = "sha256:" + descriptor.digest().hex();
+        return referenceStore.resolve(repositoryId, address)
+            .switchIfEmpty(Mono.error(new RegistryV2InvalidManifestException(
+                "Manifest references an unpublished " + kind + ": " + digest)))
+            .flatMap(stored -> descriptor.declaredSize()
+                .map(declared -> requireDeclaredSize(stored, declared, kind, digest))
+                .orElse(Mono.empty()))
+            .then();
+    }
+
+    /**
+     * A descriptor that declares a size must declare the stored content length:
+     * a client that fetched the declared bytes would otherwise receive a body of
+     * a different length than the Manifest announced.
+     */
+    private Mono<Void> requireDeclaredSize(Digest stored, long declared, String kind, String digest) {
+        return blobStore.size(stored)
+            .switchIfEmpty(Mono.error(new RegistryV2InvalidManifestException(
+                "Manifest references an unpublished " + kind + ": " + digest)))
+            .flatMap(size -> size == declared ? Mono.<Void>empty()
+                : Mono.error(new RegistryV2InvalidManifestException("Manifest declares a " + kind
+                    + " size of " + declared + " for " + digest + ", but the stored content is "
+                    + size + " bytes")));
     }
 
     /** Request-scoped response projection; its body is passed to the transport without copying. */
     public record ManifestReadResult(Digest digest, String mediaType, byte[] bytes) { }
+
+    /**
+     * Removes the Manifest reference addressed by ref for the given repository and
+     * image path. Stored content is content-addressed and is never garbage
+     * collected here: only the addressed reference is removed, so any other
+     * reference that still binds the same Digest keeps serving that Manifest.
+     * Removing a Tag address therefore leaves the Digest address readable, and
+     * removing a Digest address leaves the stored media-type record and any Tag
+     * bindings untouched (no cascade).
+     *
+     * @param repositoryId the repository id
+     * @param imagePath    the image path within the repository
+     * @param ref          the Manifest ref (Tag or Digest address) to remove
+     * @return a {@code Mono} resolving to {@code true} when the reference existed
+     *         and was removed, and {@code false} when it was absent (0..1)
+     */
+    public Mono<Boolean> deleteManifest(String repositoryId, String imagePath, String ref) {
+        return Mono.defer(() -> {
+            requireHosted(repositoryId);
+            return referenceStore.remove(repositoryId, manifestPath(imagePath, ref));
+        });
+    }
+
+    /**
+     * Removes the Blob reference addressed by digest for the given repository and
+     * image path. Blob content is immutable and content-addressed (ADR 002) and is
+     * never reclaimed here: only the addressed reference is removed, so any other
+     * Repository or image scope that published the same Digest keeps serving the
+     * same bytes.
+     *
+     * @param repositoryId the repository id
+     * @param imagePath    the image path within the repository
+     * @param digest       the Blob Digest address to remove
+     * @return a {@code Mono} resolving to {@code true} when the reference existed
+     *         and was removed, and {@code false} when it was absent (0..1)
+     */
+    public Mono<Boolean> deleteBlob(String repositoryId, String imagePath, String digest) {
+        return Mono.defer(() -> {
+            requireHosted(repositoryId);
+            return referenceStore.remove(repositoryId, blobPath(imagePath, hexOf(digest)));
+        });
+    }
 
     public Mono<ManifestReadResult> readManifestWithMetadata(String repositoryId, String imagePath, String ref) {
         return manifestDigest(repositoryId, imagePath, ref)

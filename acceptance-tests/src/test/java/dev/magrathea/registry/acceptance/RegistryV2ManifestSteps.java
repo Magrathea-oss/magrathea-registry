@@ -20,6 +20,7 @@ import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
 /** Manifest documents are exercised over HTTP with real CAS and reference persistence. */
 public class RegistryV2ManifestSteps {
     private static final String OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
+    private static final String OCI_INDEX = "application/vnd.oci.image.index.v1+json";
     private final RegistryV2HttpFixture registry = new RegistryV2HttpFixture();
     private String name;
     private byte[] manifest;
@@ -33,7 +34,13 @@ public class RegistryV2ManifestSteps {
     private HttpResponse<byte[]> negotiatedHead;
     private HttpResponse<byte[]> tagList;
     private final List<HttpResponse<byte[]>> tagPages = new ArrayList<>();
+    private HttpResponse<byte[]> removal;
+    private HttpResponse<byte[]> digestRemoval;
+    private String removedTag;
+    private String remainingTag;
     private byte[] previousManifest;
+    private byte[] indexManifest;
+    private String childDigest;
     private String previousDigest;
     private HttpResponse<byte[]> stalePublication;
     private String staleDigest;
@@ -384,6 +391,131 @@ public class RegistryV2ManifestSteps {
         equal("\"" + manifestDigest + "\"", header(current, "ETag"), "current revision ETag");
         publication = registry.request("PUT", manifestPath(ref), manifest,
             "Content-Type", OCI_MANIFEST, "If-Match", header(current, "ETag"));
+    }
+
+    @When("a client deletes the Manifest at tag {string}")
+    public void deleteTaggedManifest(String tag) throws Exception {
+        removedTag = tag;
+        removal = registry.request("DELETE", manifestPath(tag));
+    }
+
+    @Then("the Registry accepts the removal and keeps the stored Manifest addressable by Digest")
+    public void tagRemovalAccepted() throws Exception {
+        status(removal, 202);
+        equal(0, removal.body().length, "removal response body length");
+        for (String method : List.of("GET", "HEAD")) {
+            status(registry.request(method, manifestPath(removedTag)), 404);
+        }
+        HttpResponse<byte[]> digestRead = registry.request("GET", manifestPath(manifestDigest));
+        status(digestRead, 200);
+        equal(manifestDigest, header(digestRead, "Docker-Content-Digest"), "retained Manifest digest");
+        if (!Arrays.equals(manifest, digestRead.body())) {
+            throw new AssertionError("Removing a Tag changed the stored Manifest bytes");
+        }
+        List<String> tags = remainingTags();
+        equal(1, tags.size(), "remaining Tags after removal");
+        remainingTag = tags.getFirst();
+    }
+
+    @When("a client deletes the Manifest at that computed Digest")
+    public void deleteDigestManifest() throws Exception {
+        digestRemoval = registry.request("DELETE", manifestPath(manifestDigest));
+    }
+
+    @Then("the Registry accepts the removal of the Digest address")
+    public void digestRemovalAccepted() throws Exception {
+        status(digestRemoval, 202);
+        equal(0, digestRemoval.body().length, "digest removal response body length");
+        for (String method : List.of("GET", "HEAD")) {
+            status(registry.request(method, manifestPath(manifestDigest)), 404);
+        }
+    }
+
+    @Then("the removed Manifest addresses stay absent while the remaining Tag still serves the Manifest")
+    public void removalsSurviveRestart() throws Exception {
+        for (String method : List.of("GET", "HEAD")) {
+            status(registry.request(method, manifestPath(manifestDigest)), 404);
+            status(registry.request(method, manifestPath(removedTag)), 404);
+        }
+        equal(List.of(remainingTag), remainingTags(), "Tags after restart");
+        HttpResponse<byte[]> remaining = registry.request("GET", manifestPath(remainingTag));
+        status(remaining, 200);
+        equal(manifestDigest, header(remaining, "Docker-Content-Digest"), "remaining Tag digest");
+        if (!Arrays.equals(manifest, remaining.body())) {
+            throw new AssertionError("Restart changed the remaining Manifest bytes");
+        }
+    }
+
+    @Then("a repeated removal of an absent Manifest reports MANIFEST_UNKNOWN without touching another scope")
+    public void absentManifestRemoval() throws Exception {
+        for (String path : List.of(manifestPath(removedTag), manifestPath(manifestDigest),
+                "/v2/oci-releases/real-image/manifests/" + manifestDigest,
+                "/v2/docker-releases/other-image/manifests/" + manifestDigest)) {
+            HttpResponse<byte[]> response = registry.request("DELETE", path);
+            status(response, 404);
+            equal("MANIFEST_UNKNOWN", new ObjectMapper().readTree(response.body())
+                .path("errors").path(0).path("code").asText(), "absent Manifest error");
+        }
+    }
+
+    @When("a client publishes an index Manifest whose child descriptor is {word} at ref {string}")
+    public void publishIndexWithInvalidChild(String descriptor, String reference) throws Exception {
+        ref = reference;
+        childDigest = manifestDigest;
+        long declaredSize = manifest.length;
+        if (descriptor.equals("unpublished")) {
+            childDigest = digest(bytes("unpublished-child-manifest"));
+        } else if (descriptor.equals("mis-sized")) {
+            declaredSize = manifest.length + 1L;
+        } else if (!descriptor.equals("malformed")) {
+            throw new AssertionError("Unsupported child descriptor " + descriptor);
+        }
+        indexManifest = bytes(indexDocument(descriptor.equals("malformed")
+            ? "sha256:not-a-digest" : childDigest, declaredSize));
+        manifestDigest = digest(indexManifest);
+        publication = registry.request("PUT", manifestPath(ref), indexManifest, "Content-Type", OCI_INDEX);
+    }
+
+    @When("a client publishes an index Manifest referencing that Manifest's Digest at ref {string}")
+    public void publishIndex(String reference) throws Exception {
+        ref = reference;
+        childDigest = manifestDigest;
+        indexManifest = bytes(indexDocument(childDigest, manifest.length));
+        manifestDigest = digest(indexManifest);
+        publication = registry.request("PUT", manifestPath(ref), indexManifest, "Content-Type", OCI_INDEX);
+    }
+
+    @Then("the Registry publishes the index Manifest with its child Manifest reference")
+    public void publishedIndex() throws Exception {
+        status(publication, 201);
+        equal(manifestDigest, header(publication, "Docker-Content-Digest"), "index Manifest digest");
+        for (String address : List.of(ref, manifestDigest)) {
+            HttpResponse<byte[]> read = registry.request("GET", manifestPath(address), new byte[0],
+                "Accept", OCI_INDEX);
+            status(read, 200);
+            equal(manifestDigest, header(read, "Docker-Content-Digest"), "index Manifest digest header");
+            if (!Arrays.equals(indexManifest, read.body())) {
+                throw new AssertionError("Index Manifest bytes changed at " + address);
+            }
+        }
+        HttpResponse<byte[]> child = registry.request("GET", manifestPath(childDigest), new byte[0],
+            "Accept", OCI_MANIFEST);
+        status(child, 200);
+        equal(childDigest, header(child, "Docker-Content-Digest"), "child Manifest digest");
+    }
+
+    private String indexDocument(String childDigest, long childSize) {
+        return "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_INDEX + "\",\"manifests\":["
+            + "{\"mediaType\":\"" + OCI_MANIFEST + "\",\"digest\":\"" + childDigest
+            + "\",\"size\":" + childSize + ",\"platform\":{\"architecture\":\"amd64\",\"os\":\"linux\"}}]}";
+    }
+
+    private List<String> remainingTags() throws Exception {
+        HttpResponse<byte[]> response = registry.request("GET", "/v2/" + name + "/tags/list");
+        status(response, 200);
+        List<String> tags = new ArrayList<>();
+        new ObjectMapper().readTree(response.body()).path("tags").forEach(tag -> tags.add(tag.asText()));
+        return tags;
     }
 
     private String manifestPath(String reference) {

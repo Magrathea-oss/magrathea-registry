@@ -2,6 +2,7 @@ package dev.magrathea.registry.acceptance;
 
 import dev.magrathea.registry.application.RepositoryRegistry;
 import dev.magrathea.registry.bootstrap.MagratheaRegistryApplication;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
@@ -24,6 +25,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.List;
 
 /** Blob read acceptance over real HTTP, application composition and filesystem stores. */
 public class RegistryV2BlobReadSteps {
@@ -40,6 +42,8 @@ public class RegistryV2BlobReadSteps {
     private String mountTarget;
     private HttpResponse<byte[]> download;
     private HttpResponse<byte[]> mount;
+    private String otherScope;
+    private HttpResponse<byte[]> removal;
 
     @Given("hosted Repository {string} stores Blob content {string} for image {string}")
     public void storedBlob(String repositoryId, String content, String image) throws Exception {
@@ -61,10 +65,19 @@ public class RegistryV2BlobReadSteps {
         client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER).build();
         expectedBytes = content.getBytes(StandardCharsets.UTF_8);
-        expectedDigest = "sha256:" + HexFormat.of().formatHex(
-            MessageDigest.getInstance("SHA-256").digest(expectedBytes));
-        String uploadPath = "/v2/" + repositoryId + "/" + image + "/blobs/uploads/";
-        HttpResponse<byte[]> start = request("POST", endpoint.resolve(uploadPath), new byte[0]);
+        expectedDigest = publish(repositoryId, image, expectedBytes);
+        blobPath = "/v2/" + repositoryId + "/" + image + "/blobs/";
+    }
+
+    /**
+     * Publishes Blob content through a real upload session and returns its
+     * computed Digest. Every upload stays on the local Registry.
+     */
+    private String publish(String repository, String image, byte[] content) throws Exception {
+        String digest = "sha256:" + HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest(content));
+        HttpResponse<byte[]> start = request("POST",
+            endpoint.resolve("/v2/" + repository + "/" + image + "/blobs/uploads/"), new byte[0]);
         assertStatus(start, 202);
         URI location = endpoint.resolve(start.headers().firstValue("Location")
             .orElseThrow(() -> new AssertionError("Upload Location is missing")));
@@ -72,11 +85,72 @@ public class RegistryV2BlobReadSteps {
                 || !endpoint.getScheme().equals(location.getScheme())) {
             throw new AssertionError("Fixture upload must remain on the local Registry");
         }
-        HttpResponse<byte[]> committed = request("PUT",
-            URI.create(location + "?digest=" + expectedDigest), expectedBytes);
+        HttpResponse<byte[]> committed = request("PUT", URI.create(location + "?digest=" + digest), content);
         assertStatus(committed, 201);
-        assertDigest(committed);
-        blobPath = "/v2/" + repositoryId + "/" + image + "/blobs/";
+        String published = committed.headers().firstValue("Docker-Content-Digest").orElse("<missing>");
+        if (!digest.equals(published)) {
+            throw new AssertionError("Published Blob digest: expected " + digest + ", got " + published);
+        }
+        return digest;
+    }
+
+    @Given("the same Blob content is stored for Repository {string} image {string}")
+    public void sameBlobElsewhere(String repository, String image) throws Exception {
+        otherScope = repository + "/" + image;
+        if (!expectedDigest.equals(publish(repository, image, expectedBytes))) {
+            throw new AssertionError("The same content must publish the same content-addressed Digest");
+        }
+    }
+
+    @When("a Docker client deletes that Blob by its SHA-256 Digest")
+    public void deleteBlob() throws Exception {
+        removal = request("DELETE", endpoint.resolve(blobPath + expectedDigest), new byte[0]);
+    }
+
+    @Then("the Registry accepts the removal without reclaiming the stored content")
+    public void blobRemovalAccepted() throws Exception {
+        assertStatus(removal, 202);
+        if (removal.body().length != 0) {
+            throw new AssertionError("Blob removal returned a response body");
+        }
+        for (String method : List.of("GET", "HEAD")) {
+            assertStatus(request(method, endpoint.resolve(blobPath + expectedDigest), new byte[0]), 404);
+        }
+    }
+
+    @Then("the other Repository still serves the same content by Digest")
+    public void otherScopeServesContent() throws Exception {
+        HttpResponse<byte[]> served = request("GET",
+            endpoint.resolve("/v2/" + otherScope + "/blobs/" + expectedDigest), new byte[0]);
+        assertStatus(served, 200);
+        if (!Arrays.equals(expectedBytes, served.body())) {
+            throw new AssertionError("The other Repository lost the shared Blob content");
+        }
+        assertDigest(served);
+    }
+
+    @Then("a repeated removal of an absent Blob reports BLOB_UNKNOWN without touching another scope")
+    public void absentBlobRemoval() throws Exception {
+        HttpResponse<byte[]> repeated = request("DELETE", endpoint.resolve(blobPath + expectedDigest), new byte[0]);
+        assertStatus(repeated, 404);
+        String code = new ObjectMapper().readTree(repeated.body()).path("errors").path(0).path("code").asText();
+        if (!"BLOB_UNKNOWN".equals(code)) {
+            throw new AssertionError("Absent Blob removal error: expected BLOB_UNKNOWN, got " + code);
+        }
+        assertStatus(request("GET",
+            endpoint.resolve("/v2/" + repositoryId + "/other-image/blobs/" + expectedDigest), new byte[0]), 404);
+        assertStatus(request("GET",
+            endpoint.resolve("/v2/" + otherScope + "/blobs/" + expectedDigest), new byte[0]), 200);
+    }
+
+    @Then("a malformed Digest address is rejected as an invalid path")
+    public void malformedDigestAddress() throws Exception {
+        HttpResponse<byte[]> invalid = request("DELETE", endpoint.resolve(blobPath + "not-a-digest"), new byte[0]);
+        assertStatus(invalid, 400);
+        String code = new ObjectMapper().readTree(invalid.body()).path("error").asText();
+        if (!"INVALID_PATH".equals(code)) {
+            throw new AssertionError("Malformed Digest error: expected INVALID_PATH, got " + code);
+        }
     }
 
     @When("a Docker client downloads that Blob by its SHA-256 Digest")

@@ -74,4 +74,26 @@ public interface ReferenceStore {
      */
     Mono<List<String>> listNames(String repositoryId, NativePath parent, String after,
         int limit, Predicate<String> acceptedName);
+
+    /**
+     * Removes every committed binding of a Native Path for a repository.
+     *
+     * <p>Removal is a current-state mutation of the reference set, not a new
+     * immutable publication: it erases the committed bindings oldest session
+     * first, so a reader keeps serving the newest surviving binding until the
+     * removal completes and a termination mid-removal leaves the Native Path
+     * resolvable at its newest surviving binding. A partially staged set is
+     * never observable and no partial removal is ever served as absent. Writers
+     * serialize on the same per-repository commit claim as publication, so a
+     * removal never interleaves with a concurrent publication of the same
+     * Native Path.</p>
+     *
+     * @param repositoryId the repository id (the reference store partition)
+     * @param path         the Native Path whose committed bindings are removed
+     * @return a {@code Mono} resolving to {@code true} when a committed binding
+     *         existed and was removed, and {@code false} when none existed (0..1);
+     *         errors with {@link ReferenceExistsException} when the per-repository
+     *         claim stays contended for too long
+     */
+    Mono<Boolean> remove(String repositoryId, NativePath path);
 }

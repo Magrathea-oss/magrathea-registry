@@ -16,6 +16,10 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
   - A Blob upload may instead be a cross-Repository mount: the Registry reuses the Digest the source Docker name publishes and adds only a Repository-scoped reference for the target image path.
   - Blob and Manifest reads return the Registry-computed content digest header and 404 when the address is absent.
   - Tags list returns the Tags stored for the image path.
+  - The Registry catalog lists the mounted Repositories, paged with a bounded continuation.
+  - A Manifest reference may be removed by Tag or Digest address; the stored content stays addressable through any other reference.
+  - A Blob address may be removed for one Repository image scope; the content-addressed bytes stay readable through any other scope that published them.
+  - A Manifest document is validated against the descriptors it declares: image descriptors must be published Blobs, index descriptors must be published Manifests, and a declared descriptor size must match the stored content length.
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Ping the Registry V2 API version
@@ -191,6 +195,26 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     When a client publishes that Manifest at ref "latest"
     Then the Registry publishes the exact Manifest by Tag and computed Digest
 
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario Outline: Reject an index Manifest whose child descriptor is unpublished or mis-sized
+    Given an OCI Manifest with a stored config Blob for image "docker-releases/real-image"
+    And that Manifest is also published at tag "1.0.0"
+    When a client publishes an index Manifest whose child descriptor is <Descriptor> at ref "latest"
+    Then the Registry rejects the Manifest as invalid without publishing any reference
+
+    Examples:
+      | Descriptor  |
+      | unpublished |
+      | mis-sized   |
+      | malformed   |
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Publish an index Manifest that references a published child Manifest
+    Given an OCI Manifest with a stored config Blob for image "docker-releases/real-image"
+    And that Manifest is also published at tag "1.0.0"
+    When a client publishes an index Manifest referencing that Manifest's Digest at ref "latest"
+    Then the Registry publishes the index Manifest with its child Manifest reference
+
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Download a manifest by ref
     Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
@@ -271,3 +295,32 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     When the Registry restarts with its existing data
     And a client lists the Tags for that image
     Then the Registry identifies the image and returns only Tags "1.0.0" and "latest"
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: List the mounted Repositories in the catalog
+    Given the Registry V2 API has mounted Repository "docker-releases"
+    When a client lists the Registry catalog
+    Then the catalog lists mounted Repositories only, once each, in lexical order
+    And the catalog pages with a bounded continuation
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Delete a published Manifest reference
+    Given a published OCI Manifest at tag "latest" for image "docker-releases/real-image"
+    And that Manifest is also published at tag "1.0.0"
+    When a client deletes the Manifest at tag "1.0.0"
+    Then the Registry accepts the removal and keeps the stored Manifest addressable by Digest
+    When a client deletes the Manifest at that computed Digest
+    Then the Registry accepts the removal of the Digest address
+    When the Registry restarts with its existing data
+    Then the removed Manifest addresses stay absent while the remaining Tag still serves the Manifest
+    And a repeated removal of an absent Manifest reports MANIFEST_UNKNOWN without touching another scope
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Delete a published Blob reference
+    Given hosted Repository "docker-releases" stores Blob content "registry-v2-delete-blob" for image "real-image"
+    And the same Blob content is stored for Repository "oci-releases" image "real-image"
+    When a Docker client deletes that Blob by its SHA-256 Digest
+    Then the Registry accepts the removal without reclaiming the stored content
+    And the other Repository still serves the same content by Digest
+    And a repeated removal of an absent Blob reports BLOB_UNKNOWN without touching another scope
+    And a malformed Digest address is rejected as an invalid path

@@ -2,6 +2,7 @@ package dev.magrathea.registry.api.adapter;
 
 import dev.magrathea.registry.application.RegistryV2DigestMismatchException;
 import dev.magrathea.registry.application.RegistryV2InvalidManifestException;
+import dev.magrathea.registry.application.ManifestDescriptor;
 import dev.magrathea.registry.domain.Digest;
 import dev.magrathea.registry.repositoryapplication.ReferenceExistsException;
 import dev.magrathea.registry.application.RegistryV2Service;
@@ -64,6 +65,23 @@ public final class RegistryV2Controller {
             @RequestParam(value = "n", defaultValue = "100") int pageSize,
             @RequestParam(value = "last", defaultValue = "") String last) {
         return Mono.defer(() -> {
+            String normalized = path.startsWith("/") ? path.substring(1) : path;
+            normalized = normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
+            if (normalized.equals("_catalog")) {
+                return service.catalogPage(pageSize, last)
+                    .map(page -> {
+                        ResponseEntity.BodyBuilder response = ResponseEntity.ok()
+                            .contentType(MediaType.APPLICATION_JSON);
+                        if (page.hasMore()) {
+                            String next = org.springframework.web.util.UriComponentsBuilder
+                                .fromPath("/v2/_catalog")
+                                .queryParam("n", pageSize).queryParam("last", page.repositories().getLast())
+                                .build().encode().toUriString();
+                            response.header("Link", "<" + next + ">; rel=\"next\"");
+                        }
+                        return response.body((Object) new CatalogResponse(page.repositories()));
+                    });
+            }
             NameAndTail parsed = parse(path);
             List<String> tail = parsed.tail();
             if (tail.size() == 2 && tail.get(0).equals("blobs")) {
@@ -186,9 +204,10 @@ public final class RegistryV2Controller {
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
                 byte[] manifestBytes = body == null ? new byte[0] : body;
+                ManifestReferences references = manifestReferences(manifestBytes);
                 return service.putManifest(parsed.repositoryId(), parsed.imagePath(), tail.get(1),
                     MediaType.parseMediaType(contentType).toString(), manifestBytes, expectedRevision(ifMatch),
-                    referencedDigests(manifestBytes))
+                    references.blobs(), references.children())
                     .map(result -> ResponseEntity.status(HttpStatus.CREATED)
                         .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
                         .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/manifests/sha256:" + result.digest().hex())
@@ -215,8 +234,26 @@ public final class RegistryV2Controller {
                 return service.cancelUpload(parsed.repositoryId(), parsed.imagePath(), tail.get(2))
                     .thenReturn(ResponseEntity.noContent().build());
             }
+            if (tail.size() == 2 && tail.get(0).equals("manifests")) {
+                return service.deleteManifest(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
+                    .map(removed -> removed
+                        ? ResponseEntity.status(HttpStatus.ACCEPTED).<Object>build()
+                        : ResponseEntity.status(HttpStatus.NOT_FOUND).<Object>body(
+                            new ProtocolErrors(List.of(new ProtocolError("MANIFEST_UNKNOWN",
+                                "Manifest '" + tail.get(1) + "' is not published")))));
+            }
+            if (tail.size() == 2 && tail.get(0).equals("blobs")) {
+                return service.deleteBlob(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
+                    .map(removed -> removed
+                        ? ResponseEntity.status(HttpStatus.ACCEPTED).<Object>build()
+                        : ResponseEntity.status(HttpStatus.NOT_FOUND).<Object>body(
+                            new ProtocolErrors(List.of(new ProtocolError("BLOB_UNKNOWN",
+                                "Blob '" + tail.get(1) + "' is not published")))));
+            }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
-        });
+        }).onErrorResume(IllegalArgumentException.class,
+            e -> Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body((Object) new StoreError("INVALID_PATH", e.getMessage()))));
     }
 
     @RequestMapping(method = RequestMethod.HEAD, path = "/v2/{*path}")
@@ -298,18 +335,19 @@ public final class RegistryV2Controller {
     }
 
     /**
-     * Extracts the content Digests an image Manifest references (its config and
-     * layers) from the request document. This is OCI document-shape extraction at
-     * the inbound wire boundary, exactly like the media type and {@code If-Match}
-     * parsing above; whether those Blobs are published is decided by the
-     * application, never here.
+     * Extracts the descriptors a Manifest document declares: image descriptors
+     * ({@code config} and {@code layers}) address Blobs, and index descriptors
+     * ({@code manifests}) address child Manifests. This is OCI document-shape
+     * extraction at the inbound wire boundary, exactly like the media type and
+     * {@code If-Match} parsing above; whether those addresses are published is
+     * decided by the application, never here.
      *
      * <p>A document that is not valid JSON, or that carries a malformed descriptor
      * Digest, is rejected as an invalid Manifest.</p>
      */
-    private List<Digest> referencedDigests(byte[] manifestBytes) {
+    private ManifestReferences manifestReferences(byte[] manifestBytes) {
         if (manifestBytes.length == 0) {
-            return List.of();
+            return new ManifestReferences(List.of(), List.of());
         }
         JsonNode document;
         try {
@@ -317,26 +355,42 @@ public final class RegistryV2Controller {
         } catch (IOException malformed) {
             throw new RegistryV2InvalidManifestException("Manifest document is not valid JSON");
         }
-        List<Digest> referenced = new ArrayList<>();
-        JsonNode config = document.path("config").path("digest");
-        if (config.isTextual()) {
-            referenced.add(descriptorDigest(config.asText()));
+        List<ManifestDescriptor> blobs = new ArrayList<>();
+        JsonNode config = document.path("config");
+        if (config.path("digest").isTextual()) {
+            blobs.add(descriptor(config, "Blob"));
         }
         for (JsonNode layer : document.path("layers")) {
-            JsonNode digest = layer.path("digest");
-            if (digest.isTextual()) {
-                referenced.add(descriptorDigest(digest.asText()));
+            if (layer.path("digest").isTextual()) {
+                blobs.add(descriptor(layer, "Blob"));
             }
         }
-        return List.copyOf(referenced);
+        List<ManifestDescriptor> children = new ArrayList<>();
+        for (JsonNode child : document.path("manifests")) {
+            if (child.path("digest").isTextual()) {
+                children.add(descriptor(child, "Manifest"));
+            }
+        }
+        return new ManifestReferences(List.copyOf(blobs), List.copyOf(children));
     }
 
-    private Digest descriptorDigest(String digest) {
+    private ManifestDescriptor descriptor(JsonNode node, String kind) {
+        Digest digest = descriptorDigest(node.path("digest").asText(), kind);
+        Optional<Long> size = node.path("size").isIntegralNumber()
+            ? Optional.of(node.path("size").asLong()) : Optional.empty();
+        return new ManifestDescriptor(digest, size);
+    }
+
+    private Digest descriptorDigest(String digest, String kind) {
         if (!digest.matches("sha256:[0-9a-f]{64}")) {
-            throw new RegistryV2InvalidManifestException("Manifest references a malformed Blob digest: " + digest);
+            throw new RegistryV2InvalidManifestException(
+                "Manifest references a malformed " + kind + " digest: " + digest);
         }
         return new Digest(digest.substring("sha256:".length()));
     }
+
+    /** Descriptors parsed from one Manifest document, grouped by the kind they address. */
+    private record ManifestReferences(List<ManifestDescriptor> blobs, List<ManifestDescriptor> children) { }
 
     /** Immutable protocol error documents, without application state. */
     public record ProtocolError(String code, String message) { }
@@ -441,4 +495,5 @@ public final class RegistryV2Controller {
     private record DockerName(String repositoryId, String imagePath) { }
 
     private record TagListResponse(String name, List<String> tags) { }
+    private record CatalogResponse(List<String> repositories) { }
 }

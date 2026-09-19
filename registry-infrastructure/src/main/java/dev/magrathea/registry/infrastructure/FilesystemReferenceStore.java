@@ -224,6 +224,58 @@ public final class FilesystemReferenceStore implements ReferenceStore {
         return hasChanges;
     }
 
+    @Override
+    public Mono<Boolean> remove(String repositoryId, NativePath path) {
+        return Mono.fromCallable(() -> removeBlocking(repositoryId, path))
+            .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * Removes the committed bindings of one Native Path under the per-repository
+     * commit claim, oldest session first. A reader resolves the newest committed
+     * binding first, so deleting oldest-first makes the removal observable only
+     * when the newest binding disappears; a termination mid-removal therefore
+     * leaves the Native Path resolvable at its newest surviving binding, never
+     * absent while an older binding still exists. Session directories and commit
+     * markers stay in place (an emptied committed session is still a complete
+     * set), so the startup recovery pass has nothing to undo.
+     */
+    private boolean removeBlocking(String repositoryId, NativePath path) throws IOException {
+        // The per-repository claim lives under commits/, which a repository with
+        // no committed session does not have yet; create it so a removal can
+        // serialize on the same claim as publication.
+        Files.createDirectories(claimFile(repositoryId).getParent());
+        for (int attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
+            if (!acquireClaim(repositoryId)) {
+                if (attempt + 1 < MAX_CLAIM_ATTEMPTS) {
+                    backoff();
+                }
+                continue;
+            }
+            boolean removed = false;
+            try {
+                List<Long> sessions = committedSessionsDescending(repositoryId);
+                for (int index = sessions.size() - 1; index >= 0; index--) {
+                    Path target = resolveSafely(stagedDir(repositoryId, sessions.get(index)), path);
+                    if (Files.isRegularFile(target)) {
+                        Files.deleteIfExists(target);
+                        removed = true;
+                    }
+                }
+            } finally {
+                Files.deleteIfExists(claimFile(repositoryId));
+            }
+            return removed;
+        }
+        throw contendedRemoval(path);
+    }
+
+    private ReferenceExistsException contendedRemoval(NativePath path) {
+        return new ReferenceExistsException(
+            "the per-repository commit claim stayed contended while removing registry Native Path '" + path
+                + "'; removal rejected (409)");
+    }
+
     private ReferenceExistsException stale(NativePath path) {
         return new ReferenceExistsException(
             "a different revision is already published at registry Native Path '" + path
