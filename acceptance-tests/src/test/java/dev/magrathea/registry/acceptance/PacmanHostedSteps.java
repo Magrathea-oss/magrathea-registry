@@ -34,6 +34,52 @@ public class PacmanHostedSteps {
     private byte[] signatureBytes;
     private byte[] listingBytes;
     private HttpResponse<byte[]> databaseRead;
+    private String publishedPackage;
+    private String publishedPackageSignature;
+    private byte[] packageBytes;
+    private byte[] packageSignatureBytes;
+    private HttpResponse<byte[]> packageRead;
+
+    @Given("Repository {string} publishes the package {string} for architecture {string}")
+    public void publishesPackage(String repository, String file, String arch) throws Exception {
+        repositoryId = repository;
+        architecture = arch;
+        publishedPackage = file;
+        packageBytes = bytes("magrathea-registry-pacman-package");
+        publish(file, packageBytes);
+    }
+
+    @And("Repository {string} publishes the package signature {string} for architecture {string}")
+    public void publishesPackageSignature(String repository, String file, String arch) throws Exception {
+        repositoryId = repository;
+        architecture = arch;
+        publishedPackageSignature = file;
+        packageSignatureBytes = bytes("magrathea-registry-pacman-package-signature");
+        publish(file, packageSignatureBytes);
+    }
+
+    @When("a Pacman client downloads the package for architecture {string}")
+    public void clientDownloadsPackage(String arch) throws Exception {
+        architecture = arch;
+        requireStarted();
+        packageRead = registry.request("GET", distributionUrl(publishedPackage));
+    }
+
+    @Then("the Registry serves the published package bytes unchanged")
+    public void servesPackageBytesUnchanged() {
+        status(packageRead, 200);
+        assertUnchanged(packageRead.body(), packageBytes, "package");
+    }
+
+    @And("the Registry serves the published package signature bytes unchanged")
+    public void servesPackageSignatureBytesUnchanged() throws Exception {
+        assertUnchanged(fetch(publishedPackageSignature), packageSignatureBytes, "package signature");
+    }
+
+    @And("a request for a package that is not published returns 404")
+    public void absentPackageReturnsNotFound() throws Exception {
+        status(registry.request("GET", distributionUrl("magrathea-pacman-absent-1.0.0-1-x86_64.pkg.tar.zst")), 404);
+    }
 
     @Given("Repository {string} publishes the repository database {string} for architecture {string}")
     public void publishesRepositoryDatabase(String repository, String file, String arch) throws Exception {

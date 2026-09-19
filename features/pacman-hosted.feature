@@ -23,3 +23,12 @@ Feature: Hosted Pacman repository distribution serving
     And the Registry serves the published file listing bytes unchanged
     And a request for a database that is not published returns 404
     And a Repository that is not mounted returns 404 instead of a server error
+
+  @functional-requirement @partial @REQ-PAC-001
+  Scenario: Serve a published package and its detached signature
+    Given Repository "pacman-releases" publishes the package "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst" for architecture "x86_64"
+    And Repository "pacman-releases" publishes the package signature "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst.sig" for architecture "x86_64"
+    When a Pacman client downloads the package for architecture "x86_64"
+    Then the Registry serves the published package bytes unchanged
+    And the Registry serves the published package signature bytes unchanged
+    And a request for a package that is not published returns 404
