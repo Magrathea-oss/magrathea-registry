@@ -1,5 +1,6 @@
 package dev.magrathea.registry.bootstrap;
 
+import dev.magrathea.registry.api.adapter.DistributionMirrorController;
 import dev.magrathea.registry.api.adapter.HostedArtifactController;
 import dev.magrathea.registry.api.adapter.ProfileCompilationController;
 import dev.magrathea.registry.api.adapter.RegistryV2Controller;
@@ -115,6 +116,11 @@ public class RegistryCompositionRoot {
     @Bean
     HostedArtifactController hostedArtifactController(HostedArtifactService service) {
         return new HostedArtifactController(service);
+    }
+
+    @Bean
+    DistributionMirrorController distributionMirrorController(HostedArtifactService service) {
+        return new DistributionMirrorController(service);
     }
 
     @Bean
