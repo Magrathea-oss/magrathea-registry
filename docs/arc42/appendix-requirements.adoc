@@ -3,7 +3,7 @@
 *Status: STALE INVENTORY — declared as debt R9 in
 link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
 generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
-hold 9 files and 65 scenarios, with the status split 14 `@implemented-and-validated`, 36
+hold 10 files and 66 scenarios, with the status split 14 `@implemented-and-validated`, 37
 `@partial`, and 15 `@not-implemented`. Sections A.1 to A.5, the declarations in A.6, and the
 totals in A.7 still describe that earlier 36-scenario state, except the current additions
 recorded in A.8; they are historical evidence and
@@ -428,11 +428,14 @@ with their current declared status, until the appendix is regenerated.
 |Requirement ID |Feature |Scenario |Declared status
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Serve a published repository database, its signature and its file listing |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Serve a published package and its detached signature |`@partial`
+|`REQ-HF-001` |link:../../features/huggingface-hosted.feature[huggingface-hosted.feature] |Resolve the default revision and serve a published model file |`@partial`
 |===
 
-`REQ-PAC-001` is the first requirement added after the reconciliation. Its feature file declares
-two functional `@partial` scenarios, and the bounded native evidence for the validated facets is
-recorded in link:appendix-compatibility.adoc[appendix-compatibility.adoc] section B.2.2. The
+`REQ-PAC-001` was the first requirement added after the reconciliation, and `REQ-HF-001` is the
+next one. Their feature files declare functional `@partial` scenarios, and the bounded native
+evidence for the validated facets is
+recorded in link:appendix-compatibility.adoc[appendix-compatibility.adoc] sections B.2.2 and
+B.2.3. The
 scenarios stay `@partial` until documentation and independent review are complete.
 
 ARC42 maintains this catalogue from Gherkin and records observed validation separately.

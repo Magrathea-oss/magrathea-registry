@@ -97,9 +97,22 @@ Validated application and HTTP behavior:
   than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 82 Cucumber**, with two
+* `GET|HEAD /{repository}/{owner}/{model}/resolve/{revision}/{path}` serves a published model
+  file for a hosted Repository at the revision resolve layout, backed by the Native Path
+  `{owner}/{model}/files/{path}`, unchanged: the read path performs no transformation and
+  generates no document, so the client receives exactly the published bytes. The response carries
+  the Registry-computed digest as the `ETag`, the stored content length as `Content-Length`, and
+  the resolved revision as `X-Repo-Commit`. An absent file returns `404`, a revision that is not
+  the default revision returns `404`, and an unmounted Repository or a Repository of another kind
+  also returns `404` instead of a server error; URL segments that cannot form a Native Path
+  return `400 INVALID_PATH`. A real `huggingface_hub.hf_hub_download` client
+  downloaded the published model file through this route (B.2.3). The layout and the accepted
+  revision are fixed in the route rather than carried by the compiled profile, because
+  profile-carried protocol selection is still unimplemented (B.7).
+
+Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 83 Cucumber**, with two
 group-mount scenarios skipped. Passing test totals are distinct from the feature status
-inventory: nine requirements, 65 scenarios, 14 `@implemented-and-validated`, 36 `@partial`,
+inventory: ten requirements, 66 scenarios, 14 `@implemented-and-validated`, 37 `@partial`,
 and 15 `@not-implemented`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
@@ -174,6 +187,37 @@ are under `acceptance-tests/target/native-pacman-db-jqdc6s9r/` and
 `acceptance-tests/target/native-pacman-package-8w7hn7aq/`; the supplementary probes are
 link:../../acceptance-tests/target/native-pacman-db.py[native-pacman-db.py] and
 link:../../acceptance-tests/target/native-pacman-package.py[native-pacman-package.py]. Those
+target artifacts are build-disposable, not workflow receipts, training episodes, or a permanent
+native Cucumber validation mode.
+
+=== B.2.3 Native Hugging Face evidence (bounded, supplementary)
+
+`huggingface_hub` **1.29.0** (Python **3.14.7**) downloaded a published model file from the
+packaged executable JAR through the revision resolve layout. The publisher stored the model file
+through the hosted artifact route at Native Path `magrathea/magrathea-model/files/config.json`,
+and a real `hf_hub_download(repo_id='magrathea/magrathea-model', revision='main',
+filename='config.json')` with `HF_ENDPOINT` pointed at the Registry performed exactly one `HEAD`
+and one `GET` on `/huggingface-releases/magrathea/magrathea-model/resolve/main/config.json`, both
+served `200`. The published, served and downloaded bytes were byte-identical (SHA-256
+`6ab116f8e05794a8a66bb625652106a7fecea01ddab941a1566aca8186aeca01`), and the client cached the
+file under `snapshots/main/config.json`, i.e. under the revision label the Registry reported in
+`X-Repo-Commit`. The served identity headers were the Registry-computed digest as the `ETag`
+(`"6ab116f8…"`), the stored content length as `Content-Length`, and the resolved revision as
+`X-Repo-Commit`; the client rejected stub responses that omitted the `ETag`, omitted
+`X-Repo-Commit`, or omitted `Content-Length` on either `HEAD` or `GET`, so all three headers are
+required by the real client. The access log shows no metadata API call, no `Range` request and no
+write request, so this bounded probe covers the read facet only. Revision resolution beyond the
+default revision, the metadata document and the tree listing, the commit and LFS write path, and
+byte-range resume remain unvalidated.
+
+The tested executable SHA-256 is
+`aed230cfd3961957f6a362e7cd379fa98cbd860969a722d73849e1514c2bec54`; the executable JAR is rebuilt
+by every verify run and embeds a build timestamp, so the recorded SHA identifies the build the
+evidence was produced against, not a reproducible artifact. Raw diagnostic commands and output
+are under `acceptance-tests/target/native-hf-resolve-455r2t_c/` (the final run against the
+recorded build) and the earlier runs `acceptance-tests/target/native-hf-resolve-v9dm1v6x/` and
+`acceptance-tests/target/native-hf-resolve-9zg64fd_/`; the supplementary probe is
+link:../../acceptance-tests/target/native-hf-resolve.py[native-hf-resolve.py]. Those
 target artifacts are build-disposable, not workflow receipts, training episodes, or a permanent
 native Cucumber validation mode.
 
@@ -285,6 +329,7 @@ JAR, port 18082, 25 repositories mounted):
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
 | **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; registry-side signing is deferred | yes (arbitrary Blob) |
+| **Hugging Face** | `huggingface_hub.hf_hub_download` | published model file `config.json` | **PASS** (exit 0) for the default-revision resolve download: the client sent exactly one `HEAD` then one `GET` on `/…/resolve/main/config.json`, both `200`, and the downloaded bytes were byte-identical; metadata, tree listing, commit and LFS write path are deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the
 real protocol a client speaks. The two levels are distinct, as stated in B.1:
@@ -293,10 +338,12 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
    with checksum sidecar and metadata. It works for all 25 repository types (verified for
    Docker: PUT, GET, sidecar and metadata).
 2. **Real protocol level** — every real client speaks its own protocol (endpoints, layout,
-   headers, media types). Two protocol facets now work: Registry V2 (the shared specification of
+   headers, media types). Three protocol facets now work: Registry V2 (the shared specification of
    macro-group A) is implemented, and a real `docker push` plus `docker pull` of a real image
    pass; the Pacman distribution mirror layout (macro-group C) serves the repository database and
-   its file listing, and a real `pacman -Sy` plus `pacman -Fy` refresh pass. The others remain
+   its file listing, and a real `pacman -Sy` plus `pacman -Fy` refresh pass; the Hugging Face
+   revision resolve layout (macro-group A) serves a published model file for the default revision,
+   and a real `hf_hub_download` download pass. The others remain
    unimplemented: `npm install`, `pip install`, `gem install` and `git lfs push` fail because
    their protocols are absent.
 
@@ -314,6 +361,12 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
   database and package signature verification under `SigLevel = Required` pass (B.2.2).
   Registry-side signing, `XferCommand`, mirrors, delta packages and byte-range resume are
   `@absent` or unvalidated.
+* **Hugging Face**: `@partial` — Blob storage works and the revision resolve layout serves a
+  published model file for the default revision with the Registry-computed digest as the `ETag`,
+  the stored content length and the resolved revision as `X-Repo-Commit`; a real
+  `huggingface_hub.hf_hub_download` download pass (B.2.3). The metadata document, the tree
+  listing, revision resolution beyond the default revision, the commit and LFS write path and
+  byte-range resume are `@absent` or unvalidated.
 * Every other repository type in B.3.2 is configuration-only: its hosted profile compiles and
   mounts, but no protocol adapter exists.
 
@@ -384,7 +437,7 @@ Slices:
 3. Deferred in this technology: registry-side signing (the publisher signs, the registry serves
    `.sig` bytes unchanged), `XferCommand`, mirrors, delta packages and byte-range resume.
 
-==== B.4.2.3 Hugging Face (`REQ-HF-001`, planned)
+==== B.4.2.3 Hugging Face (`REQ-HF-001`, first slice delivered)
 
 Matrix row: group A, Native Path `{org}/{model}/files/{path}`, artifact models, safetensors and
 config documents, addressing `content-addressed (hash)`, protocol `checksum sidecar plus
@@ -395,6 +448,14 @@ Real client surface (read): `GET /api/models/{repo_id}` metadata, `GET
 /{repo_id}/tree/{revision}` listing. Write: a commit API plus an LFS batch for large files,
 whose exact endpoints must be discovered from the client and recorded here.
 
+Discovered from the client for the delivered slice: `hf_hub_download` performs exactly one `HEAD`
+then one `GET` on `/{repo_id}/resolve/{revision}/{filename}` (no metadata API call first, no
+`Range` request, no xet CAS protocol), and rejects stub responses that omit the `ETag`, omit
+`X-Repo-Commit`, or omit `Content-Length` on either request, so all three headers are required.
+The `ETag` is a quoted SHA-256 of the file bytes, which matches the Registry-computed Blob digest
+semantics, and the client uses the `X-Repo-Commit` value as its cache snapshot directory, so the
+Registry reports the resolved revision label there.
+
 Delta: revision addressing (`main` and a content revision), a metadata document per repository,
 a tree listing, and download routes that serve stored Blobs by path within a revision. A
 revision is a projection over published references — an immutable document, not an
@@ -402,9 +463,14 @@ event-sourced aggregate; event sourcing would need an ADR.
 
 Slices:
 
-1. `REQ-HF-001` — resolve a revision and serve one file: `GET` and `HEAD
-   /{repo}/resolve/{revision}/{path}` with digest and length metadata; Cucumber over real HTTP,
-   then a native `huggingface_hub.hf_hub_download` probe.
+1. Delivered: `REQ-HF-001` — resolve the default revision and serve one file: `GET` and `HEAD
+   /{repo}/{owner}/{model}/resolve/{revision}/{path}` with the Registry-computed digest as the
+   `ETag`, the stored content length and the resolved revision as `X-Repo-Commit`. The
+   requirement lives in link:../../features/huggingface-hosted.feature[huggingface-hosted.feature]
+   as a `@partial` scenario over real HTTP, and a native `huggingface_hub.hf_hub_download` probe
+   passed against the published model file (evidence in B.2.3). The route accepts only the
+   default revision `main`; every other revision returns `404` until the revision projection
+   exists.
 2. `REQ-HF-001` — metadata and tree listing: `GET /api/models/{repo}` and `GET
    /{repo}/tree/{revision}` with bounded pagination and a continuation link.
 3. `REQ-HF-001` — commit and LFS upload (write path), discovered from the client.
@@ -475,8 +541,11 @@ Slices:
 None of the four technologies is validated as a whole. `REQ-PAC-001` now exists in a feature file
 (`features/pacman-hosted.feature`) with two `@partial` scenarios and the bounded native evidence in
 B.2.2 — its database and file-listing refresh and its package download and install facets, not
-registry-side signing. `REQ-HF-001` and
-`REQ-LFS-001` remain planned and enter the catalogue only when their feature files are created.
+registry-side signing. `REQ-HF-001` now exists in a feature file
+(`features/huggingface-hosted.feature`) with one `@partial` scenario and the bounded native
+evidence in B.2.3 — its default-revision resolve download facet, not the metadata document, the
+tree listing, revision resolution beyond the default revision, or the commit and LFS write path.
+`REQ-LFS-001` remains planned and enters the catalogue only when its feature file is created.
 Cucumber scenarios alone never promote a technology: until a native probe passes and documentation
 plus independent review are complete, every technology keeps its current status (`@partial` for
 the Blob-storage level, `@absent` for the unimplemented protocol facets), and B.4.1 records only
@@ -600,11 +669,15 @@ how the compatibility question was first framed and which part of it was wrong.
 * `actionable`: profile capability enforcement and contractual binding and listener composition.
   The V2 facade still checks hosted kind rather than protocol capability; YAML cannot supply
   missing executable protocol behavior. The distribution mirror route fixes the Pacman layout
-  `os/{arch}/{file}` in the adapter rather than in the compiled profile, so any hosted Repository
-  that publishes a file under that layout is served there: it exercises this gap instead of
-  closing it. Pacman package serving and detached-signature verification are validated natively
-  (B.2.2); registry-side signing, `XferCommand`, mirrors, delta packages and byte-range resume are
-  `@absent` or unvalidated.
+  `os/{arch}/{file}` in the adapter rather than in the compiled profile, and the revision resolve
+  route fixes the Hugging Face layout `{owner}/{model}/files/{path}` and the accepted revision
+  `main` in the adapter the same way, so any hosted Repository that publishes a file under those
+  layouts is served there: they exercise this gap instead of closing it. Pacman package serving
+  and detached-signature verification are validated natively (B.2.2); the Hugging Face
+  default-revision resolve download is validated natively (B.2.3). Registry-side signing,
+  `XferCommand`, mirrors, delta packages and byte-range resume are `@absent` or unvalidated, and
+  the Hugging Face metadata document, tree listing, revision resolution beyond the default
+  revision, commit and LFS write path are `@absent` or unvalidated.
 * `actionable`: the mount performs no authorization and no repository-relationship check, which
   the Distribution specification leaves to access control; that is deferred with the rest of
   authentication. Only the hosted-kind check applies.
@@ -623,5 +696,8 @@ how the compatibility question was first framed and which part of it was wrong.
 This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
 Pacman the database and file-listing refresh and the package download and install facets are
 validated; registry-side signing, `XferCommand`, mirrors, delta packages and byte-range resume are
-absent or unvalidated. The historical tables and protocol groupings in B.3 and B.5
+absent or unvalidated. For Hugging Face the default-revision resolve download facet is validated;
+the metadata document, the tree listing, revision resolution beyond the default revision, the
+commit and LFS write path and byte-range resume are absent or unvalidated. The historical tables
+and protocol groupings in B.3 and B.5
 must not be used to promote any of those technologies to supported status.
