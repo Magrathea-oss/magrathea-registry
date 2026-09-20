@@ -131,6 +131,27 @@ public final class HostedArtifactService {
     }
 
     /**
+     * Reads the document addressed by {@code path} together with its
+     * Registry-computed Digest and stored content length, so a serving route can
+     * report the artifact identity without recomputing it (REQ-HF-001).
+     *
+     * @param repositoryId the repository id
+     * @param path         the Native Path
+     * @return a {@code Mono} resolving to the {@link HostedArtifactReadResult}
+     *         (0..1), or completing empty when no Reference exists at the Native
+     *         Path
+     */
+    public Mono<HostedArtifactReadResult> readResolved(String repositoryId, NativePath path) {
+        return Mono.defer(() -> {
+            requireHosted(repositoryId);
+            return referenceStore.resolve(repositoryId, path)
+                .flatMap(digest -> blobStore.size(digest)
+                    .flatMap(size -> blobStore.read(digest)
+                        .map(bytes -> new HostedArtifactReadResult(digest, size, bytes))));
+        });
+    }
+
+    /**
      * Classifies a Native Path for routing: artifact, checksum sidecar, metadata,
      * or an absent repository.
      *
