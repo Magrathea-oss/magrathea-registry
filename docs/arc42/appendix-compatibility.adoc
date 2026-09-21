@@ -90,10 +90,18 @@ Validated application and HTTP behavior:
   persistence store.
 * `GET /{repository}/os/{arch}/{file}` serves a published file for a hosted Repository at the
   distribution mirror layout, unchanged: the read path performs no transformation and generates
-  no document, so the client receives exactly the published bytes. An absent file returns `404`,
+  no document, so the client receives exactly the published bytes. The response body is a reactive
+  `Flux<DataBuffer>` stream backed by a chunked Blob read, so the stored Blob is never
+  materialized as a byte array on the serving path, and the response carries the stored content
+  length. A `Range` request is served with `206 Partial Content` and the exact requested byte
+  range so a client can resume a partially transferred file, an unsatisfiable range with `416`
+  and `Content-Range: bytes */{size}`, and a malformed `Range` is ignored per RFC 9110 so the
+  full file is served with `200`. An absent file returns `404`,
   and an unmounted Repository or a Repository of another kind also returns `404` instead of a
-  server error. A real `pacman -Sy` refreshed the repository database and a real `pacman -S`
-  installed a fixture package through this route (B.2.2). The layout is fixed in the route rather
+  server error; URL segments that cannot form a Native Path return `400 INVALID_PATH`. A real
+  `pacman -Sy` refreshed the repository database and a real `pacman -S`
+  installed a fixture package through this route, and a real `curl` byte-range request resumed a
+  published file through this route (B.2.2). The layout is fixed in the route rather
   than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
@@ -110,9 +118,9 @@ Validated application and HTTP behavior:
   revision are fixed in the route rather than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 83 Cucumber**, with two
+Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 84 Cucumber**, with two
 group-mount scenarios skipped. Passing test totals are distinct from the feature status
-inventory: ten requirements, 66 scenarios, 14 `@implemented-and-validated`, 37 `@partial`,
+inventory: ten requirements, 67 scenarios, 14 `@implemented-and-validated`, 38 `@partial`,
 and 15 `@not-implemented`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
@@ -179,14 +187,39 @@ unprivileged user namespace (`unshare -r --map-root-user`), with every write
 confined to throwaway directories (root, database path, cache, keyring and log); no system
 repository, keyring or file was touched.
 
+The third Pacman slice covers byte ranges and serving memory. A `curl` probe against the packaged
+executable JAR (build `91f96de78f43b6c8…`) resumed a published repository database from byte 10 and
+received `206 Partial Content` with `Content-Range: bytes 10-33/34`, `Content-Length: 24` and the
+byte-identical suffix
+of the published database; the bounded range `bytes=10-19` served 10 bytes, the suffix range
+`bytes=-5` served bytes 29-33, `bytes=0-` served the whole file, an unsatisfiable `bytes=100-`
+returned `416` with `Content-Range: bytes */34`, and a malformed `bytes=garbage` was ignored so
+the full file returned with `200`. A capacity probe (against executable JAR build
+`d89274ff0c7c6fce…`) then published a 96 MiB file, stopped the
+Registry and restarted it against the same data directory with a `-Xmx64m` maximum heap: the full
+read returned `200` with `Content-Length: 100663296` and a SHA-256 equal to the published digest
+(`3babb48aab7263bf…`), a deep `bytes=52428800-` request returned `206` with
+`Content-Range: bytes 52428800-100663295/100663296` and 48234496 byte-identical bytes, and a
+bounded `bytes=20971520-31457280` request returned `206` with 10485761 byte-identical bytes. A
+64 MB heap cannot hold a 96 MB byte array, so the serving path streams the stored Blob in bounded
+chunks instead of materializing it. The same capacity probe recorded the remaining limit on the
+write path: a 120 MiB upload is rejected with `413 Payload Too Large`, because the upload path
+still materializes the request body under the configured `spring.codec.max-in-memory-size` of
+`100MB` (B.4.2.1, B.7).
+
 The tested executable SHA-256 is
 `4c78cb2a3efec1f888cf34ac2275d612a570c162108015b4d88db2ba9e18b7ba`; the executable JAR is rebuilt
 by every verify run and embeds a build timestamp, so the recorded SHA identifies the build the
 evidence was produced against, not a reproducible artifact. Raw diagnostic commands and output
-are under `acceptance-tests/target/native-pacman-db-jqdc6s9r/` and
-`acceptance-tests/target/native-pacman-package-8w7hn7aq/`; the supplementary probes are
-link:../../acceptance-tests/target/native-pacman-db.py[native-pacman-db.py] and
-link:../../acceptance-tests/target/native-pacman-package.py[native-pacman-package.py]. Those
+are under `acceptance-tests/target/native-pacman-db-jqdc6s9r/`, and
+`acceptance-tests/target/native-pacman-package-8w7hn7aq/`; the byte-range and streaming
+capacity header dumps and Registry logs are under
+`acceptance-tests/target/native-pacman-range-d24ixlo2/` and
+`acceptance-tests/target/native-pacman-streaming-tyrc644r/`; the supplementary probes are
+link:../../acceptance-tests/target/native-pacman-db.py[native-pacman-db.py],
+link:../../acceptance-tests/target/native-pacman-package.py[native-pacman-package.py],
+link:../../acceptance-tests/target/native-pacman-range.py[native-pacman-range.py] and
+link:../../acceptance-tests/target/native-pacman-streaming.py[native-pacman-streaming.py]. Those
 target artifacts are build-disposable, not workflow receipts, training episodes, or a permanent
 native Cucumber validation mode.
 
@@ -358,8 +391,10 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
 * **Pacman**: `@partial` — Blob storage works and the distribution mirror layout serves the
   repository database, its file listing, a package and its detached signature; a real `pacman -Sy`
   database refresh, a real `pacman -Fy` file-listing refresh and a real `pacman -S` install with
-  database and package signature verification under `SigLevel = Required` pass (B.2.2).
-  Registry-side signing, `XferCommand`, mirrors, delta packages and byte-range resume are
+  database and package signature verification under `SigLevel = Required` pass (B.2.2). The route
+  serves the stored bytes as a chunked stream and answers a `Range` request with `206 Partial
+  Content`, so a byte-range resume works and a 96 MiB file is served by a 64 MB heap (B.2.2).
+  Registry-side signing, `XferCommand`, mirrors and delta packages are
   `@absent` or unvalidated.
 * **Hugging Face**: `@partial` — Blob storage works and the revision resolve layout serves a
   published model file for the default revision with the Registry-computed digest as the `ETag`,
@@ -398,10 +433,13 @@ at the HTTP level are necessary but never sufficient.
   metadata documents of a technology belong to its profile (`ProtocolBehavior`), not to an
   adapter. Protocol capability selection by bundled profiles is still unimplemented (B.7), so
   it is a prerequisite shared by all four technologies.
-* **Large objects.** Hugging Face models and Git LFS objects are multi-gigabyte, while the Blob
-  body API still materializes `byte[]` and the codec limit is 100 MB. Streaming upload and
-  download with explicit capacity and expiry limits (B.7) is a prerequisite for Hugging Face
-  and Git LFS.
+* **Large objects.** Hugging Face models and Git LFS objects are multi-gigabyte. The distribution
+  mirror read path now streams the stored Blob in bounded chunks and answers `Range` requests, so
+  serving no longer needs the object to fit in memory (B.2.2). The upload path still materializes
+  the request body, so the codec limit of 100 MB is enforced as `413 Payload Too Large` — measured
+  at 120 MiB — and the remaining read routes still materialize `byte[]`. Streaming upload with
+  disk staging reconciled with ADR 005, plus explicit capacity and expiry limits (B.7), stays a
+  prerequisite for Hugging Face, Git LFS and Pacman packages of ROCm size.
 * **Authentication** stays outside v0.1: the probes use anonymous access, and every technology
   keeps the hosted-kind check only.
 
@@ -434,8 +472,16 @@ Slices:
    the package signature and the database checksum verification all passed (evidence in B.2.2).
    The access log shows that pacman fetches the package signature as a separate detached file, so
    the served `{pkg}.pkg.tar.zst.sig` bytes are consumed by the real client.
-3. Deferred in this technology: registry-side signing (the publisher signs, the registry serves
-   `.sig` bytes unchanged), `XferCommand`, mirrors, delta packages and byte-range resume.
+3. Delivered: `REQ-PAC-001` — serve a byte range of a published file and stream the stored Blob
+   without materializing it. A third `@partial` scenario documents the open-ended, bounded and
+   suffix ranges with `206`, the unsatisfiable range with `416` and the malformed range ignored
+   into `200`, and native probes resumed a published database with `curl` and served a 96 MiB
+   file through a Registry restarted with a `-Xmx64m` heap (evidence in B.2.2). The upload path
+   still materializes the request body, so a 120 MiB publication is rejected with `413` and the
+   capacity limit is now a write-path gap rather than a read-path gap.
+4. Deferred in this technology: registry-side signing (the publisher signs, the registry serves
+   `.sig` bytes unchanged), `XferCommand`, mirrors, delta packages and an atomic publication set
+   for a repository update.
 
 ==== B.4.2.3 Hugging Face (`REQ-HF-001`, first slice delivered)
 
@@ -647,10 +693,13 @@ how the compatibility question was first framed and which part of it was wrong.
 
 == B.7 Qualification and documentation gaps
 
-* `actionable`: streaming upload and download, and explicit capacity and expiry limits. Upload
-  sessions still accumulate byte arrays, and the Blob body read API still materializes content.
-  HEAD metadata and bounded tag pages do not solve these separate resource limits. Payload
-  staging must be reconciled with ADR 005.
+* `actionable`: streaming upload, explicit capacity and expiry limits, and streaming on the
+  remaining read routes. The distribution mirror read path now streams the stored Blob in bounded
+  chunks and answers `Range` requests: a 96 MiB published file is served whole and in byte ranges
+  by a Registry running with a `-Xmx64m` maximum heap (B.2.2). Upload sessions still accumulate
+  byte arrays, so the configured 100 MB codec limit rejects a 120 MiB publication with `413`, and
+  the remaining Blob body read API still materializes content. HEAD metadata and bounded tag pages
+  do not solve these separate resource limits. Payload staging must be reconciled with ADR 005.
 * `actionable`: transport-cancellation, forced-crash, corruption and power-loss matrices.
   Graceful restart and the exercised concurrency cases are not proof of those properties; the
   existing reference history scan and CAS write and recovery implementation retain unqualified
