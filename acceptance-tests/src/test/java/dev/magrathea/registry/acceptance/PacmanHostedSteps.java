@@ -39,6 +39,70 @@ public class PacmanHostedSteps {
     private byte[] packageBytes;
     private byte[] packageSignatureBytes;
     private HttpResponse<byte[]> packageRead;
+    private HttpResponse<byte[]> rangeRead;
+    private byte[] rangeBytes;
+
+    @When("a Pacman client resumes the repository database download for architecture {string} from byte {int}")
+    public void clientResumesRepositoryDatabaseDownload(String arch, int from) throws Exception {
+        architecture = arch;
+        requireStarted();
+        rangeRead = registry.request("GET", distributionUrl(database), new byte[0],
+            "Range", "bytes=" + from + "-");
+    }
+
+    @Then("the Registry serves the byte range from byte {int} with 206 partial content")
+    public void servesByteRangeFromByte(int from) {
+        status(rangeRead, 206);
+        rangeBytes = Arrays.copyOfRange(databaseBytes, from, databaseBytes.length);
+    }
+
+    @And("the Registry reports the range as bytes {int}-{int} of the published database")
+    public void reportsRange(int start, int end) {
+        equal("bytes " + start + "-" + end + "/" + databaseBytes.length,
+            header(rangeRead, "Content-Range"), "Content-Range");
+    }
+
+    @And("the Registry serves the requested byte range bytes unchanged")
+    public void servesRangeBytesUnchanged() {
+        assertUnchanged(rangeRead.body(), rangeBytes, "byte range");
+    }
+
+    @And("a byte range request from byte {int} to byte {int} serves {int} bytes with 206 partial content")
+    public void servesBoundedRange(int start, int end, int length) throws Exception {
+        HttpResponse<byte[]> response = registry.request("GET", distributionUrl(database), new byte[0],
+            "Range", "bytes=" + start + "-" + end);
+        status(response, 206);
+        equal("bytes " + start + "-" + end + "/" + databaseBytes.length,
+            header(response, "Content-Range"), "bounded Content-Range");
+        equal(String.valueOf(length), header(response, "Content-Length"), "bounded Content-Length");
+        assertUnchanged(response.body(), Arrays.copyOfRange(databaseBytes, start, end + 1), "bounded byte range");
+    }
+
+    @And("a byte range request for the last {int} bytes serves bytes {int}-{int} with 206 partial content")
+    public void servesSuffixRange(int suffix, int start, int end) throws Exception {
+        HttpResponse<byte[]> response = registry.request("GET", distributionUrl(database), new byte[0],
+            "Range", "bytes=-" + suffix);
+        status(response, 206);
+        equal("bytes " + start + "-" + end + "/" + databaseBytes.length,
+            header(response, "Content-Range"), "suffix Content-Range");
+        assertUnchanged(response.body(), Arrays.copyOfRange(databaseBytes, start, end + 1), "suffix byte range");
+    }
+
+    @And("a byte range that is not satisfiable returns 416 with the total published length")
+    public void unsatisfiableRangeReturnsNotSatisfiable() throws Exception {
+        HttpResponse<byte[]> response = registry.request("GET", distributionUrl(database), new byte[0],
+            "Range", "bytes=" + (databaseBytes.length + 10) + "-");
+        status(response, 416);
+        equal("bytes */" + databaseBytes.length, header(response, "Content-Range"), "416 Content-Range");
+    }
+
+    @And("a byte range that is malformed is ignored and the published bytes are served with 200")
+    public void malformedRangeIsIgnored() throws Exception {
+        HttpResponse<byte[]> response = registry.request("GET", distributionUrl(database), new byte[0],
+            "Range", "bytes=garbage");
+        status(response, 200);
+        assertUnchanged(response.body(), databaseBytes, "full body after a malformed Range");
+    }
 
     @Given("Repository {string} publishes the package {string} for architecture {string}")
     public void publishesPackage(String repository, String file, String arch) throws Exception {

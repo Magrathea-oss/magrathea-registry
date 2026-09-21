@@ -1,7 +1,10 @@
 package dev.magrathea.registry.repositoryapplication;
 
 import dev.magrathea.registry.domain.Digest;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+
+import java.nio.ByteBuffer;
 
 /**
  * Application port for an immutable, content-addressed blob store (REQ-CAS-001).
@@ -42,4 +45,25 @@ public interface BlobStore {
 
     /** Returns the stored content length without materializing the Blob, or empty if absent (0..1). */
     Mono<Long> size(Digest digest);
+
+    /**
+     * Streams the stored Blob bytes in the byte range {@code [offset, offset+length)}
+     * as a bounded sequence of chunked byte buffers, without materializing the whole
+     * Blob in memory (REQ-CAS-001, REQ-PAC-001).
+     *
+     * <p>The stream is cold: each subscription opens the Blob file, seeks to
+     * {@code offset} and reads at most {@code length} bytes in chunks, completing
+     * when the range is exhausted. The caller must not hold a subscription open
+     * after the response is written; cancelling the subscription closes the Blob
+     * file. The chunk count is bounded by the requested length divided by the
+     * implementation chunk size, so a bounded range yields a bounded stream.</p>
+     *
+     * @param digest the content address of the Blob
+     * @param offset the first byte of the range (0-based, inclusive)
+     * @param length the number of bytes to stream
+     * @return a {@code Flux} of chunked byte buffers covering exactly the requested
+     *         range (0..N); an absent Blob completes empty, and a range outside the
+     *         stored content errors with {@link IllegalArgumentException}
+     */
+    Flux<ByteBuffer> readStream(Digest digest, long offset, long length);
 }

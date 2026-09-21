@@ -10,8 +10,10 @@ import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.ProtocolBehavior;
 import dev.magrathea.registry.repositoryapplication.ReferenceEntry;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -149,6 +151,46 @@ public final class HostedArtifactService {
                     .flatMap(size -> blobStore.read(digest)
                         .map(bytes -> new HostedArtifactReadResult(digest, size, bytes))));
         });
+    }
+
+    /**
+     * Resolves the stored identity of the document addressed by {@code path} without
+     * loading its content, so a serving route can report the content length and the
+     * content range total before streaming the bytes (REQ-PAC-001).
+     *
+     * @param repositoryId the repository id
+     * @param path         the Native Path
+     * @return a {@code Mono} resolving to the {@link HostedArtifactStreamMetadata}
+     *         (0..1), or completing empty when no Reference exists at the Native
+     *         Path
+     */
+    public Mono<HostedArtifactStreamMetadata> readStreamMetadata(String repositoryId, NativePath path) {
+        return Mono.defer(() -> {
+            requireHosted(repositoryId);
+            return referenceStore.resolve(repositoryId, path)
+                .flatMap(digest -> blobStore.size(digest)
+                    .map(size -> new HostedArtifactStreamMetadata(digest, size)));
+        });
+    }
+
+    /**
+     * Streams the stored bytes of the document addressed by {@code path} in the byte
+     * range {@code [offset, offset+length)} without materializing the whole content
+     * in memory (REQ-PAC-001).
+     *
+     * @param repositoryId the repository id
+     * @param path         the Native Path
+     * @param offset       the first byte of the range (0-based, inclusive)
+     * @param length       the number of bytes to stream
+     * @return a {@code Flux} of chunked byte buffers covering exactly the requested
+     *         range (0..N); an absent document completes empty
+     */
+    public Flux<ByteBuffer> readStream(String repositoryId, NativePath path, long offset, long length) {
+        return Mono.defer(() -> {
+            requireHosted(repositoryId);
+            return referenceStore.resolve(repositoryId, path)
+                .flatMap(digest -> Mono.just(blobStore.readStream(digest, offset, length)));
+        }).flatMapMany(flux -> flux);
     }
 
     /**

@@ -9,6 +9,7 @@ Feature: Hosted Pacman repository distribution serving
   Rules:
   - A hosted Repository serves a published file at the distribution mirror layout {repository}/os/{arch}/{file}.
   - A published file is served unchanged: the read path returns exactly the published bytes.
+  - A byte range of a published file is served with 206 partial content and the exact requested bytes, so a client can resume a partially transferred file.
   - A file that is not published returns 404.
   - A Repository that is not mounted returns 404 instead of a server error.
 
@@ -32,3 +33,15 @@ Feature: Hosted Pacman repository distribution serving
     Then the Registry serves the published package bytes unchanged
     And the Registry serves the published package signature bytes unchanged
     And a request for a package that is not published returns 404
+
+  @functional-requirement @partial @REQ-PAC-001
+  Scenario: Serve a byte range of a published repository database
+    Given Repository "pacman-releases" publishes the repository database "pacman-releases.db" for architecture "x86_64"
+    When a Pacman client resumes the repository database download for architecture "x86_64" from byte 10
+    Then the Registry serves the byte range from byte 10 with 206 partial content
+    And the Registry reports the range as bytes 10-33 of the published database
+    And the Registry serves the requested byte range bytes unchanged
+    And a byte range request from byte 10 to byte 19 serves 10 bytes with 206 partial content
+    And a byte range request for the last 5 bytes serves bytes 29-33 with 206 partial content
+    And a byte range that is not satisfiable returns 416 with the total published length
+    And a byte range that is malformed is ignored and the published bytes are served with 200

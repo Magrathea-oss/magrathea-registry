@@ -1,5 +1,6 @@
 package dev.magrathea.registry.bootstrap;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.magrathea.registry.api.adapter.DistributionMirrorController;
 import dev.magrathea.registry.api.adapter.HostedArtifactController;
 import dev.magrathea.registry.api.adapter.ProfileCompilationController;
@@ -120,8 +121,9 @@ public class RegistryCompositionRoot {
     }
 
     @Bean
-    DistributionMirrorController distributionMirrorController(HostedArtifactService service) {
-        return new DistributionMirrorController(service);
+    DistributionMirrorController distributionMirrorController(HostedArtifactService service,
+            ObjectMapper json) {
+        return new DistributionMirrorController(service, json);
     }
 
     @Bean
