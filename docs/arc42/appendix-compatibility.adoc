@@ -101,7 +101,9 @@ Validated application and HTTP behavior:
   server error; URL segments that cannot form a Native Path return `400 INVALID_PATH`. A real
   `pacman -Sy` refreshed the repository database and a real `pacman -S`
   installed a fixture package through this route, and a real `curl` byte-range request resumed a
-  published file through this route (B.2.2). The layout is fixed in the route rather
+  published file through this route (B.2.2). Byte-range support is limited to this route: the
+  hosted `/repository/{repo}/{*path}` read route and the revision resolve route still ignore
+  `Range` and serve the whole file (B.4.2.1). The layout is fixed in the route rather
   than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
@@ -206,6 +208,16 @@ chunks instead of materializing it. The same capacity probe recorded the remaini
 write path: a 120 MiB upload is rejected with `413 Payload Too Large`, because the upload path
 still materializes the request body under the configured `spring.codec.max-in-memory-size` of
 `100MB` (B.4.2.1, B.7).
+
+The scope of this evidence is a single publication per Native Path. Publishing different bytes at
+an already published Native Path is rejected with `409 REFERENCE_EXISTS` (`a different revision is
+already published at registry Native Path 'os/x86_64/pacman-releases.db'`), while an identical
+re-publication returns `201`; this was re-verified against executable JAR build
+`3b1e8d8866312b34…`, where the earlier publication remained the stored content (`200` with
+`Content-Length: 21`, and `Range: bytes=5-` answered `206` with `Content-Range: bytes 5-20/21`)
+and `Range: bytes=100-` answered `416` with `Content-Range: bytes */21`. The Registry therefore
+cannot update a rolling repository database at the same address, and no repository-wide
+transaction or pointer switch publishes a multi-file set atomically (chapter 11, R11).
 
 The tested executable SHA-256 is
 `4c78cb2a3efec1f888cf34ac2275d612a570c162108015b4d88db2ba9e18b7ba`; the executable JAR is rebuilt
@@ -441,7 +453,9 @@ at the HTTP level are necessary but never sufficient.
   disk staging reconciled with ADR 005, plus explicit capacity and expiry limits (B.7), stays a
   prerequisite for Hugging Face, Git LFS and Pacman packages of ROCm size.
 * **Authentication** stays outside v0.1: the probes use anonymous access, and every technology
-  keeps the hosted-kind check only.
+  keeps the hosted-kind check only. No publisher authentication or authorization, no TLS
+  termination and no read/write separation exists, which an operational deployment needs (B.7,
+  chapter 11 R13).
 
 ==== B.4.2.2 Pacman (`REQ-PAC-001`)
 
@@ -452,6 +466,10 @@ Real client surface: `pacman -Sy` fetches the repository database (`{repo}.db`, 
 `{repo}.files`) and `pacman -S` fetches `{pkgname}-{pkgver}-{pkgrel}-{arch}.pkg.tar.zst` with its
 `.sig`. The client verifies the package checksum listed in the database and, under `SigLevel`,
 the detached signature.
+
+A Pacman repository hosts built binaries, repository databases, file listings and detached
+signatures. PKGBUILD recipes are not repository content: they stay in the canonical source
+repository that produces the packages, and the Registry never serves them.
 
 Why first: the client speaks plain HTTP GET on static files — no packfile negotiation, no commit
 API, no revision model — and the generic CAS plus reference store already holds the bytes.
@@ -724,9 +742,11 @@ how the compatibility question was first framed and which part of it was wrong.
   layouts is served there: they exercise this gap instead of closing it. Pacman package serving
   and detached-signature verification are validated natively (B.2.2); the Hugging Face
   default-revision resolve download is validated natively (B.2.3). Registry-side signing,
-  `XferCommand`, mirrors, delta packages and byte-range resume are `@absent` or unvalidated, and
-  the Hugging Face metadata document, tree listing, revision resolution beyond the default
-  revision, commit and LFS write path are `@absent` or unvalidated.
+  `XferCommand`, mirrors and delta packages are `@absent` or unvalidated, and the Hugging Face
+  metadata document, tree listing, revision resolution beyond the default
+  revision, commit and LFS write path are `@absent` or unvalidated. Byte-range resume on the
+  hosted `/repository/{repo}/{*path}` read route and on the revision resolve route is likewise
+  `@absent`.
 * `actionable`: the mount performs no authorization and no repository-relationship check, which
   the Distribution specification leaves to access control; that is deferred with the rest of
   authentication. Only the hosted-kind check applies.
@@ -742,11 +762,37 @@ how the compatibility question was first framed and which part of it was wrong.
   realigned for the startup, range and mount increments; the remaining reconciliation is
   tracked in chapter 11 (R8).
 
+* `blocked`: Pacman go-live claims. A published reference cannot be replaced at the same Native
+  Path, so a rolling repository database cannot be republished at its own URL: a second
+  publication of different bytes is rejected with `409 REFERENCE_EXISTS` and an identical
+  re-publication returns `201` (B.2.2). No repository-wide transaction or pointer switch exists
+  to publish a database, file listing, packages and signatures as one atomic set. The publication
+  model for mutable index documents must be decided first — immutable release sets plus an atomic
+  pointer switch, or an explicit in-place update rule — and is tracked as chapter 11 R11.
+* `blocked`: operational deployment readiness. No Registry process or listener exists on this
+  host, the packaged link:../../Dockerfile[Dockerfile] declares no volume and no health check, the
+  default `registry.data-dir` is the relative path `registry-data` inside the image, and no
+  backup, retention, quota, garbage-collection, monitoring or recovery runbook exists. The local
+  data directory holds only the demo fixture (`team-releases`, two files, 8 KB) and no Pacman
+  repository content, so none of the B.2 evidence describes a running service.
+* `actionable`: publisher authentication, authorization, TLS and read/write separation. Every
+  route is anonymous, no security dependency or `SecurityFilterChain` exists and the packaged
+  image terminates no TLS, so the publication, removal and mount operations recorded as validated
+  in B.2 are unauthenticated. Authentication stays outside the v0.1 scope (B.4.2.1); an
+  operational deployment needs it first, together with an authorized external publication pipeline
+  for the Pacman set (B.4.2.2).
+* `actionable`: qualification tests at package sizes that matter. The local package cache holds
+  `python-pytorch-opt-rocm` at 1.1 GiB in two versions and `rocm-llvm` between 1.1 GiB and
+  1.4 GiB, and an external review reported debug-symbol packages near 7.3 GiB that were not
+  verified on this host. The current write path rejects a 120 MiB publication with `413` (B.2.2),
+  so no package of that class can be published or served today.
+
 This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
-Pacman the database and file-listing refresh and the package download and install facets are
-validated; registry-side signing, `XferCommand`, mirrors, delta packages and byte-range resume are
-absent or unvalidated. For Hugging Face the default-revision resolve download facet is validated;
-the metadata document, the tree listing, revision resolution beyond the default revision, the
-commit and LFS write path and byte-range resume are absent or unvalidated. The historical tables
-and protocol groupings in B.3 and B.5
+Pacman the database and file-listing refresh, the package download and install facets and the
+byte-range resume facet are validated by native probes; registry-side signing, `XferCommand`,
+mirrors and delta packages are absent or unvalidated, and the served facets are scoped to a single
+publication per Native Path (R11). For Hugging Face the default-revision resolve download facet is
+validated; the metadata document, the tree listing, revision resolution beyond the default
+revision, the commit and LFS write path and byte-range resume are absent or unvalidated. The
+historical tables and protocol groupings in B.3 and B.5
 must not be used to promote any of those technologies to supported status.
