@@ -117,8 +117,8 @@ public class RegistryCompositionRoot {
     }
 
     @Bean
-    HostedArtifactController hostedArtifactController(HostedArtifactService service) {
-        return new HostedArtifactController(service);
+    HostedArtifactController hostedArtifactController(HostedArtifactService service, ObjectMapper json) {
+        return new HostedArtifactController(service, json);
     }
 
     @Bean

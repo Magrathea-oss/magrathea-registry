@@ -1,5 +1,6 @@
 package dev.magrathea.registry.acceptance;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.magrathea.registry.application.HostedArtifactService;
 import dev.magrathea.registry.application.HostedArtifactStoreResult;
 import dev.magrathea.registry.application.RepositoryNotFoundException;
@@ -22,9 +23,11 @@ import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
+import java.net.http.HttpResponse;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import reactor.core.publisher.Flux;
+import io.cucumber.java.After;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
@@ -74,6 +77,142 @@ public class MavenHostedSteps {
     private boolean concurrentMode; // single-writer concurrent publish scenario
     private List<HostedArtifactStoreResult> publishResults;
     private int clientWriteStatus; // client-supplied checksum write rejection (403)
+
+    private final RegistryV2HttpFixture http = new RegistryV2HttpFixture();
+    private boolean httpStarted;
+    private String httpArtifactPath;
+    private byte[] httpArtifactBytes;
+    private HttpResponse<byte[]> httpRange;
+
+    @Given("Repository {string} publishes the artifact {string} of {int} bytes over HTTP")
+    public void publishesArtifactOverHttp(String repository, String path, int size) throws Exception {
+        repositoryId = repository;
+        httpArtifactPath = path;
+        httpArtifactBytes = pattern(size);
+        requireHttp();
+        HttpResponse<byte[]> published = http.request("PUT",
+            "/repository/" + repositoryId + "/" + httpArtifactPath, httpArtifactBytes,
+            "Content-Type", "application/octet-stream");
+        RegistryV2HttpFixture.status(published, 201);
+    }
+
+    @When("a Maven client resumes that artifact download from byte {int}")
+    public void resumeArtifactFrom(int from) throws Exception {
+        httpRange = http.request("GET", hostedUrl(), new byte[0], "Range", "bytes=" + from + "-");
+    }
+
+    @When("a Maven client requests a bounded range of that artifact from byte {int} to byte {int}")
+    public void requestBoundedRange(int from, int to) throws Exception {
+        httpRange = http.request("GET", hostedUrl(), new byte[0], "Range", "bytes=" + from + "-" + to);
+    }
+
+    @When("a Maven client requests the last {int} bytes of that artifact")
+    public void requestSuffixRange(int suffix) throws Exception {
+        httpRange = http.request("GET", hostedUrl(), new byte[0], "Range", "bytes=-" + suffix);
+    }
+
+    @When("a Maven client requests that artifact from byte {int}")
+    public void requestRangeFrom(int from) throws Exception {
+        httpRange = http.request("GET", hostedUrl(), new byte[0], "Range", "bytes=" + from + "-");
+    }
+
+    @When("a Maven client requests that artifact without a byte range")
+    public void requestArtifactWholly() throws Exception {
+        httpRange = http.request("GET", hostedUrl(), new byte[0]);
+    }
+
+    @Then("the hosted artifact route answers 206 with the range bytes {int}-{int} of {int}")
+    public void answersPartialRange(int from, int to, int total) {
+        RegistryV2HttpFixture.status(httpRange, 206);
+        RegistryV2HttpFixture.equal("bytes " + from + "-" + to + "/" + total,
+            RegistryV2HttpFixture.header(httpRange, "Content-Range"), "Content-Range");
+        RegistryV2HttpFixture.equal(String.valueOf(to - from + 1),
+            RegistryV2HttpFixture.header(httpRange, "Content-Length"), "Content-Length");
+    }
+
+    @And("the hosted artifact route serves the resumed bytes unchanged")
+    public void servesResumedBytesUnchanged() {
+        servesTheReportedRange("resumed byte range");
+    }
+
+    @And("the hosted artifact route serves the bounded bytes unchanged")
+    public void servesBoundedBytesUnchanged() {
+        servesTheReportedRange("bounded byte range");
+    }
+
+    @And("the hosted artifact route answers 416 with the total stored length")
+    public void answersUnsatisfiableRange() {
+        RegistryV2HttpFixture.status(httpRange, 416);
+        RegistryV2HttpFixture.equal("bytes */" + httpArtifactBytes.length,
+            RegistryV2HttpFixture.header(httpRange, "Content-Range"), "416 Content-Range");
+    }
+
+    @And("the hosted artifact route serves the whole artifact with 200 and its exact length")
+    public void servesWholeArtifact() {
+        RegistryV2HttpFixture.status(httpRange, 200);
+        RegistryV2HttpFixture.equal(String.valueOf(httpArtifactBytes.length),
+            RegistryV2HttpFixture.header(httpRange, "Content-Length"), "whole Content-Length");
+        if (!Arrays.equals(httpRange.body(), httpArtifactBytes)) {
+            throw new AssertionError("the whole hosted artifact differs from the published bytes");
+        }
+    }
+
+    @And("the Registry serves the checksum sidecar in full with 200 when a byte range is requested")
+    public void servesSidecarInFull() throws Exception {
+        HttpResponse<byte[]> response = http.request("GET", hostedUrl() + ".sha256", new byte[0],
+            "Range", "bytes=0-3");
+        RegistryV2HttpFixture.status(response, 200);
+        if (response.headers().firstValue("Content-Range").isPresent()) {
+            throw new AssertionError("the checksum sidecar reported a partial range: "
+                + response.headers().firstValue("Content-Range").orElse(""));
+        }
+    }
+
+    /**
+     * The served body must equal the span its own Content-Range names, so the
+     * assertion follows the wire report rather than a literal of the scenario.
+     */
+    private void servesTheReportedRange(String label) {
+        String header = RegistryV2HttpFixture.header(httpRange, "Content-Range");
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+            .compile("bytes (\\d+)-(\\d+)/(\\d+)").matcher(String.valueOf(header));
+        if (!matcher.matches()) {
+            throw new AssertionError("no byte range reported for the " + label + ": " + header);
+        }
+        int start = Integer.parseInt(matcher.group(1));
+        int end = Integer.parseInt(matcher.group(2));
+        RegistryV2HttpFixture.equal(String.valueOf(httpArtifactBytes.length), matcher.group(3),
+            label + " total");
+        byte[] expected = Arrays.copyOfRange(httpArtifactBytes, start, end + 1);
+        if (!Arrays.equals(httpRange.body(), expected)) {
+            throw new AssertionError("the served " + label + " differs from the published bytes");
+        }
+    }
+
+    private String hostedUrl() {
+        return "/repository/" + repositoryId + "/" + httpArtifactPath;
+    }
+
+    private void requireHttp() throws Exception {
+        if (!httpStarted) {
+            http.start();
+            http.requireMounted(repositoryId);
+            httpStarted = true;
+        }
+    }
+
+    private byte[] pattern(int size) {
+        byte[] content = new byte[size];
+        for (int i = 0; i < size; i++) {
+            content[i] = (byte) (i % 251);
+        }
+        return content;
+    }
+
+    @After
+    public void closeHttpFixture() throws Exception {
+        http.close();
+    }
 
     @Before
     public void setup() throws Exception {
@@ -255,7 +394,7 @@ public class MavenHostedSteps {
         // client-supplied value. A client attempting to write its own checksum at
         // the Registry-owned sidecar Native Path is rejected (403): the inbound
         // adapter maps the Registry-owned path to FORBIDDEN before storage.
-        HostedArtifactController controller = new HostedArtifactController(service);
+        HostedArtifactController controller = new HostedArtifactController(service, new ObjectMapper());
         NativePath sidecarPath = parsePath(artifactPath + ".sha256");
         ResponseEntity<Object> response = controller.putArtifact(
             repositoryId, joinPath(sidecarPath), null,
@@ -402,7 +541,7 @@ public class MavenHostedSteps {
         // reference whose Digest differs (conditional update). The stored Blob and
         // reference at the Native Path are unchanged.
         byte[] different = "different-content-at-same-native-path".getBytes(StandardCharsets.UTF_8);
-        HostedArtifactController controller = new HostedArtifactController(service);
+        HostedArtifactController controller = new HostedArtifactController(service, new ObjectMapper());
         ResponseEntity<Object> response = controller.putArtifact(
             repositoryId, joinPath(parsePath(artifactPath)), null,
             wrapped(different)).block();

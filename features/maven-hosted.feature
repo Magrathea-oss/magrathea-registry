@@ -11,6 +11,9 @@ Feature: Hosted Maven release artifact storage by Native Path
   - Reading an artifact returns the Blob addressed by its Native Path.
   - A checksum sidecar is generated from the Registry-computed Digest and never trusts a client-supplied value.
   - Artifact-level metadata (A-level metadata) is generated deterministically and served alongside the artifact.
+  - A byte range of a hosted artifact is served with 206 partial content and the exact requested bytes, so a client can resume a partially transferred download without the Registry holding the whole content in memory.
+  - A byte range that cannot be satisfied answers 416 with the total stored length, and a malformed byte range is ignored in favour of the whole artifact.
+  - A checksum sidecar and artifact-level metadata are small documents and are served in full; a byte range against them is answered with the whole document.
 
   @functional-requirement @implemented-and-validated @REQ-MVN-001
   Scenario: Upload a release artifact by Native Path
@@ -27,6 +30,23 @@ Feature: Hosted Maven release artifact storage by Native Path
     When a Maven client requests the artifact at the Native Path
     Then the Registry returns the stored artifact bytes
     And the Registry resolves the Native Path to its Digest
+
+  @functional-requirement @partial @REQ-MVN-001
+  Scenario: Resume a hosted artifact download by byte range
+    Given Repository "team-releases" publishes the artifact "org/example/demo-app/2.0.0/demo-app-2.0.0.jar" of 4096 bytes over HTTP
+    When a Maven client resumes that artifact download from byte 1000
+    Then the hosted artifact route answers 206 with the range bytes 1000-4095 of 4096
+    And the hosted artifact route serves the resumed bytes unchanged
+    And a Maven client requests a bounded range of that artifact from byte 100 to byte 199
+    And the hosted artifact route answers 206 with the range bytes 100-199 of 4096
+    And the hosted artifact route serves the bounded bytes unchanged
+    And a Maven client requests the last 16 bytes of that artifact
+    And the hosted artifact route answers 206 with the range bytes 4080-4095 of 4096
+    And a Maven client requests that artifact from byte 5000
+    And the hosted artifact route answers 416 with the total stored length
+    And a Maven client requests that artifact without a byte range
+    And the hosted artifact route serves the whole artifact with 200 and its exact length
+    And the Registry serves the checksum sidecar in full with 200 when a byte range is requested
 
   @functional-requirement @implemented-and-validated @REQ-MVN-001
   Scenario: Generate a checksum sidecar from the Registry-computed Digest

@@ -24,8 +24,6 @@ import reactor.core.publisher.Mono;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Inbound HTTP adapter for the repository distribution mirror layout
@@ -45,13 +43,11 @@ import java.util.regex.Pattern;
  * exact length rather than a chunked transfer.</p>
  *
  * <p>A {@code Range} request is served with {@code 206 Partial Content} carrying the
- * exact requested byte range, so a client can resume a partially transferred
- * file: an open-ended range ({@code bytes=N-}) serves the suffix from byte N, a
- * bounded range ({@code bytes=X-Y}) serves the inclusive byte span, a suffix range
- * ({@code bytes=-N}) serves the last N bytes, and an unsatisfiable range returns
- * {@code 416} with {@code Content-Range: bytes *}/{size} and no body. A malformed
- * {@code Range} value is ignored per RFC 9110 and the full file is served with
- * {@code 200}.</p>
+ * exact requested byte range, so a client can resume a partially transferred file;
+ * an unsatisfiable range returns {@code 416} with {@code Content-Range: bytes *}
+ * against the stored total, and a malformed {@code Range} is ignored per RFC 9110 so
+ * the full file is served with {@code 200}. The arithmetic of that interpretation is
+ * shared with the other streaming routes through {@link ByteRange}.</p>
  *
  * <p>The distribution mirror layout is fixed in this route rather than carried by
  * the compiled profile: profile-carried protocol selection is still unimplemented
@@ -67,7 +63,6 @@ import java.util.regex.Pattern;
 @RestController
 public final class DistributionMirrorController {
 
-    private static final Pattern RANGE_PATTERN = Pattern.compile("^bytes=(\\d*)-(\\d*)$");
     private static final DataBufferFactory BUFFERS = DefaultDataBufferFactory.sharedInstance;
 
     private final HostedArtifactService service;
@@ -105,68 +100,28 @@ public final class DistributionMirrorController {
 
     private Mono<ResponseEntity<Flux<DataBuffer>>> serve(String repository, NativePath nativePath,
             HostedArtifactStreamMetadata metadata, String range) {
-        long size = metadata.size();
-        if (range == null) {
-            return Mono.just(fullResponse(repository, nativePath, metadata, size));
-        }
-        Matcher matcher = RANGE_PATTERN.matcher(range.trim());
-        if (!matcher.matches()) {
-            // A syntactically invalid Range is ignored per RFC 9110.
-            return Mono.just(fullResponse(repository, nativePath, metadata, size));
-        }
-        String first = matcher.group(1);
-        String last = matcher.group(2);
-        if (first.isEmpty() && last.isEmpty()) {
-            return Mono.just(fullResponse(repository, nativePath, metadata, size));
-        }
-        long start;
-        long end;
-        if (first.isEmpty()) {
-            // bytes=-N: the last N bytes of the file.
-            long suffix = Long.parseLong(last);
-            if (suffix == 0L) {
-                return Mono.just(notSatisfiable(size));
-            }
-            start = Math.max(0L, size - suffix);
-            end = size - 1L;
-        } else if (last.isEmpty()) {
-            // bytes=N-: the suffix from byte N, which is how a client resumes a
-            // partially transferred download.
-            start = Long.parseLong(first);
-            end = size - 1L;
-        } else {
-            start = Long.parseLong(first);
-            end = Math.min(Long.parseLong(last), size - 1L);
-        }
-        if (start > end) {
-            return Mono.just(notSatisfiable(size));
-        }
-        return Mono.just(partialResponse(repository, nativePath, metadata, start, end));
+        ByteRange requested = ByteRange.of(range, metadata.size());
+        return Mono.just(switch (requested.outcome()) {
+            case PARTIAL -> stream(repository, nativePath, requested.start(), requested.length(),
+                contentHeaders(requested.length(), requested.contentRange()), HttpStatus.PARTIAL_CONTENT);
+            case UNSATISFIABLE -> notSatisfiable(requested.unqualifiedTotal());
+            case FULL -> stream(repository, nativePath, 0L, requested.total(),
+                contentHeaders(requested.total(), null), HttpStatus.OK);
+        });
     }
 
-    private ResponseEntity<Flux<DataBuffer>> fullResponse(String repository, NativePath nativePath,
-            HostedArtifactStreamMetadata metadata, long size) {
-        return body(repository, nativePath, 0L, size, contentHeaders(size, null), HttpStatus.OK);
-    }
-
-    private ResponseEntity<Flux<DataBuffer>> partialResponse(String repository, NativePath nativePath,
-            HostedArtifactStreamMetadata metadata, long start, long end) {
-        long length = end - start + 1L;
-        HttpHeaders headers = contentHeaders(length, "bytes " + start + "-" + end + "/" + metadata.size());
-        return body(repository, nativePath, start, length, headers, HttpStatus.PARTIAL_CONTENT);
-    }
-
-    private ResponseEntity<Flux<DataBuffer>> notSatisfiable(long size) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.set("Content-Range", "bytes */" + size);
-        return new ResponseEntity<Flux<DataBuffer>>(Flux.empty(), headers, HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE);
-    }
-
-    private ResponseEntity<Flux<DataBuffer>> body(String repository, NativePath nativePath,
-            long offset, long length, HttpHeaders headers, HttpStatus status) {
-        Flux<DataBuffer> stream = service.readStream(repository, nativePath, offset, length)
+    private ResponseEntity<Flux<DataBuffer>> stream(String repository, NativePath nativePath, long offset,
+            long length, HttpHeaders headers, HttpStatus status) {
+        Flux<DataBuffer> body = service.readStream(repository, nativePath, offset, length)
             .map(DistributionMirrorController::wrap);
-        return new ResponseEntity<Flux<DataBuffer>>(stream, headers, status);
+        return new ResponseEntity<Flux<DataBuffer>>(body, headers, status);
+    }
+
+    private ResponseEntity<Flux<DataBuffer>> notSatisfiable(String contentRange) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Content-Range", contentRange);
+        return new ResponseEntity<Flux<DataBuffer>>(Flux.empty(), headers,
+            HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE);
     }
 
     private HttpHeaders contentHeaders(long contentLength, String contentRange) {
@@ -199,14 +154,14 @@ public final class DistributionMirrorController {
      * response.
      */
     private ResponseEntity<Flux<DataBuffer>> error(HttpStatus status, StoreError error) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
         byte[] payload;
         try {
             payload = json.writeValueAsBytes(error);
         } catch (JsonProcessingException failure) {
             throw new IllegalStateException("unable to render the error document " + error.error(), failure);
         }
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setContentLength(payload.length);
         return new ResponseEntity<Flux<DataBuffer>>(Flux.just(BUFFERS.wrap(payload)), headers, status);
     }
