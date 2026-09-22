@@ -35,6 +35,30 @@ public interface BlobStore {
     Mono<Digest> store(Digest digest, byte[] bytes);
 
     /**
+     * Stores the streamed content as an immutable Blob addressed by the Digest the
+     * implementation computes from the streamed bytes, and returns that digest
+     * (REQ-CAS-001, REQ-PAC-001).
+     *
+     * <p>The content is staged on disk chunk by chunk and is never materialized as a
+     * byte array, so a publication is bounded by the caller's declared capacity
+     * rather than by the memory the request path happens to hold. The Registry
+     * computes the Digest from the bytes it receives and never trusts a
+     * client-supplied checksum. The staged content is published atomically to its
+     * Digest address, so a partial stream never becomes observable at a content
+     * address. As in {@code store}, identical content whose Digest already exists is
+     * deduplicated and an existing Digest address is never overwritten.</p>
+     *
+     * <p>The stream is consumed exactly once. A failed or cancelled stream discards
+     * its staging entry and never leaves a partial Blob at a Digest address; a stale
+     * staging entry surviving termination is removed by the implementation's startup
+     * recovery pass.</p>
+     *
+     * @param content a {@code Flux} of byte buffers carrying the Blob bytes (0..N)
+     * @return a {@code Mono} resolving to the stored Blob's digest (0..1)
+     */
+    Mono<Digest> storeStreamed(Flux<ByteBuffer> content);
+
+    /**
      * Reads the immutable Blob addressed by {@code digest}.
      *
      * @param digest the content address of the Blob

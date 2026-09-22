@@ -28,10 +28,32 @@ public final class Sha256Digest implements DigestCalculator {
             .subscribeOn(Schedulers.boundedElastic());
     }
 
-    private Digest computeBlocking(byte[] bytes) throws NoSuchAlgorithmException {
-        MessageDigest md = MessageDigest.getInstance("SHA-256");
-        byte[] hash = md.digest(bytes);
-        String hex = HexFormat.of().formatHex(hash);
-        return new Digest(hex);
+    private Digest computeBlocking(byte[] bytes) {
+        MessageDigest md = newDigest();
+        return new Digest(hex(md.digest(bytes)));
+    }
+
+    /**
+     * The maintained JDK provider the Registry digest is computed with. The
+     * streaming write path of {@link FilesystemBlobStore} updates this same
+     * provider chunk by chunk, so a streamed publication and a buffered one
+     * compute the identical content address from the identical bytes.
+     */
+    public static MessageDigest newDigest() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 is unavailable", unavailable);
+        }
+    }
+
+    /** The canonical lowercase-hex form of a raw hash, as the Digest value expects. */
+    public static String hex(byte[] hash) {
+        return HexFormat.of().formatHex(hash);
+    }
+
+    /** The Registry digest of a raw hash, in canonical hex form. */
+    public static Digest digestOf(byte[] hash) {
+        return new Digest(hex(hash));
     }
 }

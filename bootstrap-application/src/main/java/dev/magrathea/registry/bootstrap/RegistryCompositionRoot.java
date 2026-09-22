@@ -104,9 +104,10 @@ public class RegistryCompositionRoot {
     HostedArtifactService hostedArtifactService(
             RepositoryRegistry registry, BlobStore blobStore, ReferenceStore referenceStore,
             DigestCalculator digestCalculator, ChecksumSidecarGenerator sidecarGenerator,
-            AlevelMetadataGenerator metadataGenerator) {
+            AlevelMetadataGenerator metadataGenerator,
+            @Value("${registry.upload.max-size:4294967296}") long maxUploadSize) {
         return new HostedArtifactService(registry, blobStore, referenceStore,
-            digestCalculator, sidecarGenerator, metadataGenerator);
+            digestCalculator, sidecarGenerator, metadataGenerator, maxUploadSize);
     }
 
     @Bean

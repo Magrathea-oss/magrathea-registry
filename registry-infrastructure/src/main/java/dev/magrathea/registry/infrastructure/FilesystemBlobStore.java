@@ -8,12 +8,14 @@ import reactor.core.scheduler.Schedulers;
 import reactor.core.publisher.SynchronousSink;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -78,6 +80,96 @@ public final class FilesystemBlobStore implements BlobStore {
         } catch (IOException | RuntimeException failure) {
             Files.deleteIfExists(temp);
             throw failure;
+        }
+    }
+
+    /**
+     * A staging entry: the temp file that carries the streamed bytes, the digest
+     * provider updated by every written byte, and the scratch buffer that bounds the
+     * copy memory per emission regardless of the upstream chunk size.
+     */
+    private static final class Stage {
+        private final Path temp;
+        private final OutputStream out;
+        private final MessageDigest digest;
+        private final byte[] scratch = new byte[STREAM_CHUNK_SIZE];
+
+        Stage(Path temp, OutputStream out, MessageDigest digest) {
+            this.temp = temp;
+            this.out = out;
+            this.digest = digest;
+        }
+    }
+
+    @Override
+    public Mono<Digest> storeStreamed(Flux<ByteBuffer> content) {
+        return Mono.fromCallable(this::openStage)
+            .subscribeOn(Schedulers.boundedElastic())
+            .flatMap(stage -> content
+                .concatMap(chunk -> Mono.<Void>fromRunnable(() -> writeChunk(stage, chunk))
+                    .subscribeOn(Schedulers.boundedElastic()))
+                .then(Mono.fromCallable(() -> commitStage(stage))
+                    .subscribeOn(Schedulers.boundedElastic()))
+                .doOnCancel(() -> discardStage(stage))
+                .onErrorResume(failure -> {
+                    discardStage(stage);
+                    return Mono.error(failure);
+                }));
+    }
+
+    private Stage openStage() throws IOException {
+        Files.createDirectories(blobsDir);
+        Path temp = Files.createTempFile(blobsDir, "blob-", ".tmp");
+        return new Stage(temp,
+            Files.newOutputStream(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING),
+            Sha256Digest.newDigest());
+    }
+
+    private void writeChunk(Stage stage, ByteBuffer chunk) {
+        try {
+            while (chunk.hasRemaining()) {
+                int read = Math.min(stage.scratch.length, chunk.remaining());
+                chunk.get(stage.scratch, 0, read);
+                stage.out.write(stage.scratch, 0, read);
+                stage.digest.update(stage.scratch, 0, read);
+            }
+        } catch (IOException failure) {
+            // The write runs inside a fromRunnable handoff, which cannot carry a
+            // checked exception; the unchecked wrapper aborts the stream and the
+            // staging entry is discarded.
+            throw new java.io.UncheckedIOException("unable to stage the streamed content", failure);
+        }
+    }
+
+    private Digest commitStage(Stage stage) throws IOException {
+        stage.out.close();
+        Digest digest = Sha256Digest.digestOf(stage.digest.digest());
+        Path target = resolveBlob(digest);
+        if (Files.exists(target)) {
+            // Content-addressed dedup, the same rule as the buffered write: an
+            // existing Digest address is never overwritten.
+            Files.deleteIfExists(stage.temp);
+            return digest;
+        }
+        try {
+            Files.move(stage.temp, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.FileAlreadyExistsException concurrent) {
+            Files.deleteIfExists(stage.temp);
+        }
+        return digest;
+    }
+
+    private void discardStage(Stage stage) {
+        try {
+            stage.out.close();
+        } catch (IOException ignored) {
+            // The staging entry is being discarded; a failed close changes nothing.
+        }
+        try {
+            Files.deleteIfExists(stage.temp);
+        } catch (IOException ignored) {
+            // The staging entry is being discarded; the startup recovery pass removes
+            // any stale temp file that survives termination.
         }
     }
 

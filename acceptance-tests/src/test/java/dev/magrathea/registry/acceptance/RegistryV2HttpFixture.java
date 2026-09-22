@@ -17,8 +17,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.List;
 
 /** Test-only, scenario-owned real HTTP boundary. No production beans are replaced. */
 final class RegistryV2HttpFixture implements AutoCloseable {
@@ -26,6 +28,17 @@ final class RegistryV2HttpFixture implements AutoCloseable {
     private HttpClient client;
     private Path dataDirectory;
     private URI endpoint;
+    private final List<String> extraProperties = new ArrayList<>();
+
+    /**
+     * Adds a runtime property to the application this fixture starts, before
+     * {@code start()} runs. Used by scenarios that qualify a configuration-governed
+     * limit, such as the declared artifact upload capacity and the in-memory request
+     * body size a streamed publication must exceed.
+     */
+    void withProperty(String name, String value) {
+        extraProperties.add("--" + name + "=" + value);
+    }
 
     void start() throws IOException {
         Path target = Path.of("target").toAbsolutePath();
@@ -49,9 +62,12 @@ final class RegistryV2HttpFixture implements AutoCloseable {
         application.setWebApplicationType(WebApplicationType.REACTIVE);
         application.setRegisterShutdownHook(false);
         application.addInitializers(observed -> context = observed);
-        application.run("--server.address=127.0.0.1", "--server.port=0",
+        List<String> arguments = new ArrayList<>(List.of(
+            "--server.address=127.0.0.1", "--server.port=0",
             "--registry.data-dir=" + dataDirectory, "--spring.main.banner-mode=off",
-            "--logging.level.root=ERROR");
+            "--logging.level.root=ERROR"));
+        arguments.addAll(extraProperties);
+        application.run(arguments.toArray(String[]::new));
         int port = ((ReactiveWebServerApplicationContext) context).getWebServer().getPort();
         endpoint = URI.create("http://127.0.0.1:" + port + "/");
         client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))

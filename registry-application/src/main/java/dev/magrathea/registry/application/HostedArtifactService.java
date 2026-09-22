@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Application use case for hosted artifact storage by Native Path (REQ-MVN-001),
@@ -45,16 +46,32 @@ public final class HostedArtifactService {
     private final DigestCalculator digestCalculator;
     private final ChecksumSidecarGenerator sidecarGenerator;
     private final AlevelMetadataGenerator metadataGenerator;
+    private final long maxUploadSize;
+
+    /** The upload capacity a hosted publication carries when none is configured. */
+    public static final long DEFAULT_MAX_UPLOAD_SIZE = 4L * 1024 * 1024 * 1024;
 
     public HostedArtifactService(RepositoryRegistry registry, BlobStore blobStore,
             ReferenceStore referenceStore, DigestCalculator digestCalculator,
             ChecksumSidecarGenerator sidecarGenerator, AlevelMetadataGenerator metadataGenerator) {
+        this(registry, blobStore, referenceStore, digestCalculator, sidecarGenerator, metadataGenerator,
+            DEFAULT_MAX_UPLOAD_SIZE);
+    }
+
+    public HostedArtifactService(RepositoryRegistry registry, BlobStore blobStore,
+            ReferenceStore referenceStore, DigestCalculator digestCalculator,
+            ChecksumSidecarGenerator sidecarGenerator, AlevelMetadataGenerator metadataGenerator,
+            long maxUploadSize) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.blobStore = Objects.requireNonNull(blobStore, "blobStore");
         this.referenceStore = Objects.requireNonNull(referenceStore, "referenceStore");
         this.digestCalculator = Objects.requireNonNull(digestCalculator, "digestCalculator");
         this.sidecarGenerator = Objects.requireNonNull(sidecarGenerator, "sidecarGenerator");
         this.metadataGenerator = Objects.requireNonNull(metadataGenerator, "metadataGenerator");
+        if (maxUploadSize < 0L) {
+            throw new IllegalArgumentException("maxUploadSize must not be negative");
+        }
+        this.maxUploadSize = maxUploadSize;
     }
 
     /**
@@ -84,6 +101,67 @@ public final class HostedArtifactService {
                     .then(generateAndStoreDocs(artifactDigest, basename, path)
                         .flatMap(docs -> publish(repositoryId, path, sidecarPath, metadataPath,
                             artifactDigest, docs))));
+        });
+    }
+
+    /**
+     * Publishes the streamed artifact bytes at {@code path} in a hosted repository
+     * (REQ-PAC-001).
+     *
+     * <p>The request content is streamed to the Blob store in bounded chunks and the
+     * Registry computes the content address from the streamed bytes, so a publication
+     * is not bounded by the memory a buffered request body would need. The amount of
+     * content is bounded by the declared upload capacity: a content length already
+     * above the capacity is rejected before any byte is staged, and an undeclared
+     * stream that grows past the capacity is rejected at the emission that crosses
+     * it. Either rejection publishes nothing: no Blob is committed and no Reference
+     * is created.</p>
+     *
+     * @param repositoryId the repository id
+     * @param path         the artifact Native Path within the repository
+     * @param content      the streamed artifact bytes
+     * @param declaredSize the content length the client declared, or a negative
+     *                     value when the length is unknown
+     * @return a {@code Mono} resolving to the computed Digest, sidecar and metadata
+     *         (0..1); errors with {@link ArtifactTooLargeException} when the content
+     *         exceeds the declared capacity, or with {@link
+     *         RepositoryNotFoundException} or {@link UnsupportedRepositoryKindException}
+     *         on an unconfigured or non-hosted repository
+     */
+    public Mono<HostedArtifactStoreResult> storeStreamed(String repositoryId, NativePath path,
+            Flux<ByteBuffer> content, long declaredSize) {
+        return Mono.defer(() -> {
+            Repository repository = requireHosted(repositoryId);
+            ProtocolBehavior protocol = repository.protocol();
+            String basename = path.segments().get(path.segments().size() - 1);
+            NativePath sidecarPath = appendSuffix(path, protocol.checksumSidecarSuffix());
+            NativePath metadataPath = appendSuffix(path, protocol.metadataSuffix());
+
+            if (declaredSize > maxUploadSize) {
+                return Mono.error(new ArtifactTooLargeException(declaredSize, maxUploadSize));
+            }
+            return blobStore.storeStreamed(capacityLimited(content))
+                .flatMap(artifactDigest -> generateAndStoreDocs(artifactDigest, basename, path)
+                    .flatMap(docs -> publish(repositoryId, path, sidecarPath, metadataPath,
+                        artifactDigest, docs)));
+        });
+    }
+
+    /**
+     * Wraps {@code content} so the emission that crosses the declared upload capacity
+     * errors and cancels the upstream stream, keeping the staged bytes within the
+     * capacity. The received count is per subscription, never shared across them.
+     */
+    private Flux<ByteBuffer> capacityLimited(Flux<ByteBuffer> content) {
+        return Flux.defer(() -> {
+            AtomicLong received = new AtomicLong();
+            return content.concatMap(chunk -> {
+                long total = received.addAndGet(chunk.remaining());
+                if (total > maxUploadSize) {
+                    return Mono.error(new ArtifactTooLargeException(total, maxUploadSize));
+                }
+                return Mono.just(chunk);
+            });
         });
     }
 

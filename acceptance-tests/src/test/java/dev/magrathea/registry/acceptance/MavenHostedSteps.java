@@ -22,6 +22,9 @@ import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import reactor.core.publisher.Flux;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
@@ -255,8 +258,8 @@ public class MavenHostedSteps {
         HostedArtifactController controller = new HostedArtifactController(service);
         NativePath sidecarPath = parsePath(artifactPath + ".sha256");
         ResponseEntity<Object> response = controller.putArtifact(
-            repositoryId, joinPath(sidecarPath),
-            Mono.just("client-supplied-checksum".getBytes(StandardCharsets.UTF_8))).block();
+            repositoryId, joinPath(sidecarPath), null,
+            wrapped("client-supplied-checksum".getBytes(StandardCharsets.UTF_8))).block();
         clientWriteStatus = response.getStatusCode().value();
         if (clientWriteStatus != 403) {
             throw new AssertionError("client-supplied checksum was not rejected; expected 403, got "
@@ -401,8 +404,8 @@ public class MavenHostedSteps {
         byte[] different = "different-content-at-same-native-path".getBytes(StandardCharsets.UTF_8);
         HostedArtifactController controller = new HostedArtifactController(service);
         ResponseEntity<Object> response = controller.putArtifact(
-            repositoryId, joinPath(parsePath(artifactPath)),
-            Mono.just(different)).block();
+            repositoryId, joinPath(parsePath(artifactPath)), null,
+            wrapped(different)).block();
         int status = response.getStatusCode().value();
         if (status != 409) {
             throw new AssertionError("different-content publish was not rejected as stale; expected 409, got "
@@ -472,6 +475,14 @@ public class MavenHostedSteps {
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * The publication body as a stream of request buffers, the way the inbound
+     * adapter receives a streamed PUT.
+     */
+    private Flux<DataBuffer> wrapped(byte[] bytes) {
+        return Flux.just(DefaultDataBufferFactory.sharedInstance.wrap(bytes));
     }
 
     private String joinPath(NativePath path) {

@@ -7,6 +7,7 @@ import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
@@ -41,6 +42,11 @@ public class PacmanHostedSteps {
     private HttpResponse<byte[]> packageRead;
     private HttpResponse<byte[]> rangeRead;
     private byte[] rangeBytes;
+    private byte[] streamedBytes;
+    private String streamedName;
+    private HttpResponse<byte[]> streamedPublish;
+    private HttpResponse<byte[]> oversizedPublish;
+    private String oversizedName;
 
     @When("a Pacman client resumes the repository database download for architecture {string} from byte {int}")
     public void clientResumesRepositoryDatabaseDownload(String arch, int from) throws Exception {
@@ -102,6 +108,84 @@ public class PacmanHostedSteps {
             "Range", "bytes=garbage");
         status(response, 200);
         assertUnchanged(response.body(), databaseBytes, "full body after a malformed Range");
+    }
+
+    @Given("Repository {string} accepts a streamed publication for architecture {string}")
+    public void acceptsStreamedPublication(String repository, String arch) throws Exception {
+        repositoryId = repository;
+        architecture = arch;
+        // The capability under test is a publication that exceeds the in-memory
+        // request body limit, so the limit is lowered and the declared upload
+        // capacity raised accordingly: the scenario proves the streamed route
+        // accepts content the buffered route could not hold.
+        registry.withProperty("spring.codec.max-in-memory-size", "1MB");
+        registry.withProperty("registry.upload.max-size", "8388608");
+        requireStarted();
+    }
+
+    @When("a publisher publishes a {int} MiB package {string} for architecture {string} through the hosted artifact route")
+    public void publishStreamedPackage(int mib, String file, String arch) throws Exception {
+        architecture = arch;
+        byte[] content = contentOfMiB(mib);
+        streamedPublish = registry.request("PUT",
+            "/repository/" + repositoryId + "/" + nativePath(file), content,
+            "Content-Type", "application/octet-stream");
+        streamedBytes = content;
+        streamedName = file;
+        // The reuse step asserts a fresh read of the streamed publication.
+        packageBytes = content;
+        publishedPackage = file;
+        packageRead = registry.request("GET", distributionUrl(file));
+    }
+
+    @When("a publisher attempts a {int} MiB package {string} for architecture {string} through the hosted artifact route")
+    public void attemptOversizedPackage(int mib, String file, String arch) throws Exception {
+        architecture = arch;
+        oversizedName = file;
+        oversizedPublish = registry.request("PUT",
+            "/repository/" + repositoryId + "/" + nativePath(file), contentOfMiB(mib),
+            "Content-Type", "application/octet-stream");
+    }
+
+    @Then("the Registry publishes the streamed package with the Registry-computed digest")
+    public void publishesStreamedPackageWithComputedDigest() throws Exception {
+        status(streamedPublish, 201);
+        String reported = jsonField(new String(streamedPublish.body(), StandardCharsets.UTF_8), "digest");
+        equal(digest(streamedBytes), reported, "streamed publication digest");
+    }
+
+    @And("the Registry rejects the oversized publication with 413 and a typed capacity error")
+    public void rejectsOversizedPublication() {
+        status(oversizedPublish, 413);
+        String body = new String(oversizedPublish.body(), StandardCharsets.UTF_8);
+        equal("PAYLOAD_TOO_LARGE", jsonField(body, "error"), "oversized publication error code");
+    }
+
+    @And("no publication exists at the oversized package address")
+    public void noPublicationAtOversizedAddress() throws Exception {
+        status(registry.request("GET", distributionUrl(oversizedName)), 404);
+        status(registry.request("GET", "/repository/" + repositoryId + "/" + nativePath(oversizedName)), 404);
+    }
+
+    @And("the Registry still serves the published package bytes unchanged")
+    public void stillServesPublishedPackageBytesUnchanged() throws Exception {
+        assertUnchanged(fetch(streamedName), streamedBytes, "streamed package after a rejected publication");
+    }
+
+    private byte[] contentOfMiB(int mib) {
+        byte[] content = new byte[mib * 1048576];
+        java.util.Random random = new java.util.Random(0x5EED_5EEDL);
+        random.nextBytes(content);
+        return content;
+    }
+
+    private String jsonField(String json, String field) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+            .compile("\"" + field + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        if (!matcher.find()) {
+            throw new AssertionError("field '" + field + "' is absent from the response: " + json);
+        }
+        return matcher.group(1);
     }
 
     @Given("Repository {string} publishes the package {string} for architecture {string}")
