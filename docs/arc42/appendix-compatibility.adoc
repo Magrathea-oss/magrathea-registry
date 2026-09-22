@@ -107,6 +107,16 @@ Validated application and HTTP behavior:
   than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
+* `PUT /repository/{repo}/{*path}` publishes a hosted artifact from a streamed request body: the
+  content is staged on disk and addressed by the Digest computed from the streamed bytes, so an
+  accepted publication is bounded by the declared upload capacity `registry.upload.max-size`
+  (default 4 GiB) rather than by the in-memory request body size the buffered route needed, and an
+  over-capacity publication answers `413` with the typed `PAYLOAD_TOO_LARGE` document and
+  publishes nothing. A publication beyond the in-memory body limit was verified at 2 MiB with a
+  1 MB codec limit, and a 120 MiB publication completed under a `-Xmx64m` maximum heap (B.2.2).
+  The decision is recorded in
+  link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009].
+
 * `GET|HEAD /{repository}/{owner}/{model}/resolve/{revision}/{path}` serves a published model
   file for a hosted Repository at the revision resolve layout, backed by the Native Path
   `{owner}/{model}/files/{path}`, unchanged: the read path performs no transformation and
@@ -120,9 +130,9 @@ Validated application and HTTP behavior:
   revision are fixed in the route rather than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 84 Cucumber**, with two
+Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 85 Cucumber**, with two
 group-mount scenarios skipped. Passing test totals are distinct from the feature status
-inventory: ten requirements, 67 scenarios, 14 `@implemented-and-validated`, 38 `@partial`,
+inventory: ten requirements, 68 scenarios, 14 `@implemented-and-validated`, 39 `@partial`,
 and 15 `@not-implemented`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
@@ -204,10 +214,28 @@ read returned `200` with `Content-Length: 100663296` and a SHA-256 equal to the 
 `Content-Range: bytes 52428800-100663295/100663296` and 48234496 byte-identical bytes, and a
 bounded `bytes=20971520-31457280` request returned `206` with 10485761 byte-identical bytes. A
 64 MB heap cannot hold a 96 MB byte array, so the serving path streams the stored Blob in bounded
-chunks instead of materializing it. The same capacity probe recorded the remaining limit on the
-write path: a 120 MiB upload is rejected with `413 Payload Too Large`, because the upload path
-still materializes the request body under the configured `spring.codec.max-in-memory-size` of
-`100MB` (B.4.2.1, B.7).
+chunks instead of materializing it. The same capacity probe recorded the write-path limit in the
+state at that time: a 120 MiB upload was rejected with `413 Payload Too Large`, because the upload
+path materialized the request body under the configured `spring.codec.max-in-memory-size` of
+`100MB`. That limit is superseded by the streamed publication slice below (B.4.2.1, B.7,
+link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]).
+
+The fourth Pacman slice removes that write-path limit. A capacity probe against executable JAR
+build `30ca403b22472439…` started the Registry with a `-Xmx64m` maximum heap and the shipped
+4 GiB upload capacity, published a 120 MiB file through the hosted artifact route and received
+`201` with the Registry-computed digest
+`fb874d06e6bd2105a90523d5b103f14d4a265358e80301ad6db3df9380da8a16`, which equals the SHA-256 of
+the published file; the same content was then served whole with `200`, `Content-Length: 125829120`
+and the identical SHA-256, and a byte range starting at 60 MiB answered `206` with 62914560
+byte-identical bytes. A 64 MB heap cannot hold a 120 MB byte array, so the publication path
+streams the request body to disk instead of materializing it. The same probe then restarted
+against the same data directory with `--registry.upload.max-size=1048576` and attempted a 2 MiB
+publication: it returned `413` with the typed error document `{"error":"PAYLOAD_TOO_LARGE"}`
+naming the attempted size and the capacity, the attempted address then returned `404` on both the
+distribution layout and the hosted read route, and the earlier 120 MiB publication stayed
+readable, so an over-capacity publication publishes nothing and breaks nothing. Raw diagnostics
+are under `acceptance-tests/target/native-pacman-upload-8h8lthgb/` and the probe is
+link:../../acceptance-tests/target/native-pacman-upload.py[native-pacman-upload.py].
 
 The scope of this evidence is a single publication per Native Path. Publishing different bytes at
 an already published Native Path is rejected with `409 REFERENCE_EXISTS` (`a different revision is
@@ -445,13 +473,16 @@ at the HTTP level are necessary but never sufficient.
   metadata documents of a technology belong to its profile (`ProtocolBehavior`), not to an
   adapter. Protocol capability selection by bundled profiles is still unimplemented (B.7), so
   it is a prerequisite shared by all four technologies.
-* **Large objects.** Hugging Face models and Git LFS objects are multi-gigabyte. The distribution
-  mirror read path now streams the stored Blob in bounded chunks and answers `Range` requests, so
-  serving no longer needs the object to fit in memory (B.2.2). The upload path still materializes
-  the request body, so the codec limit of 100 MB is enforced as `413 Payload Too Large` — measured
-  at 120 MiB — and the remaining read routes still materialize `byte[]`. Streaming upload with
-  disk staging reconciled with ADR 005, plus explicit capacity and expiry limits (B.7), stays a
-  prerequisite for Hugging Face, Git LFS and Pacman packages of ROCm size.
+* **Large objects.** Hugging Face models and Git LFS objects are multi-gigabyte. The hosted
+  publication route and the distribution mirror read route are now streamed: publication stages
+  the request body on disk keyed by the streamed Digest and serving answers `Range` requests, so
+  neither path needs the object to fit in memory, and accepted content is bounded by the declared
+  upload capacity `registry.upload.max-size` (default 4 GiB) instead of by request memory (B.2.2,
+  link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]). The Registry V2
+  upload sessions still accumulate byte arrays under the 100 MB codec limit, and the remaining
+  read routes (`GET /repository/{repo}/{*path}`, the revision resolve route and the V2 Blob GET)
+  still materialize `byte[]`. Qualification at ROCm package size, upload-session expiry and
+  staging retention (B.7) stay open.
 * **Authentication** stays outside v0.1: the probes use anonymous access, and every technology
   keeps the hosted-kind check only. No publisher authentication or authorization, no TLS
   termination and no read/write separation exists, which an operational deployment needs (B.7,
@@ -494,10 +525,17 @@ Slices:
    without materializing it. A third `@partial` scenario documents the open-ended, bounded and
    suffix ranges with `206`, the unsatisfiable range with `416` and the malformed range ignored
    into `200`, and native probes resumed a published database with `curl` and served a 96 MiB
-   file through a Registry restarted with a `-Xmx64m` heap (evidence in B.2.2). The upload path
-   still materializes the request body, so a 120 MiB publication is rejected with `413` and the
-   capacity limit is now a write-path gap rather than a read-path gap.
-4. Deferred in this technology: registry-side signing (the publisher signs, the registry serves
+   file through a Registry restarted with a `-Xmx64m` heap (evidence in B.2.2). The capacity
+   limit that probe recorded was a write-path gap, and the next slice closed it.
+4. Delivered: `REQ-PAC-001` — publish a package beyond the in-memory body limit within a declared
+   capacity limit. A fourth `@partial` scenario lowers the in-memory request body limit to 1 MB
+   and the upload capacity to 8 MiB, publishes a 2 MiB package through the streamed hosted route
+   with the Registry-computed digest and serves it back unchanged, then attempts a 9 MiB
+   publication and asserts `413` with the typed capacity error and that nothing exists at the
+   attempted address. A native capacity probe published 120 MiB under a `-Xmx64m` heap and
+   rejected a 2 MiB publication against a 1 MiB capacity (evidence in B.2.2, decision recorded in
+   link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]).
+5. Deferred in this technology: registry-side signing (the publisher signs, the registry serves
    `.sig` bytes unchanged), `XferCommand`, mirrors, delta packages and an atomic publication set
    for a repository update.
 
@@ -711,13 +749,18 @@ how the compatibility question was first framed and which part of it was wrong.
 
 == B.7 Qualification and documentation gaps
 
-* `actionable`: streaming upload, explicit capacity and expiry limits, and streaming on the
-  remaining read routes. The distribution mirror read path now streams the stored Blob in bounded
-  chunks and answers `Range` requests: a 96 MiB published file is served whole and in byte ranges
-  by a Registry running with a `-Xmx64m` maximum heap (B.2.2). Upload sessions still accumulate
-  byte arrays, so the configured 100 MB codec limit rejects a 120 MiB publication with `413`, and
-  the remaining Blob body read API still materializes content. HEAD metadata and bounded tag pages
-  do not solve these separate resource limits. Payload staging must be reconciled with ADR 005.
+* `actionable`: streaming on the remaining routes, plus explicit expiry and retention limits. The
+  hosted publication route now streams the request body into an on-disk staging entry keyed by the
+  streamed Digest and publishes it by atomic move, so accepted content is bounded by the declared
+  upload capacity (`registry.upload.max-size`, default 4 GiB) rather than by request memory: a
+  120 MiB publication completes under a `-Xmx64m` heap, and a 2 MiB publication against a 1 MiB
+  capacity is rejected with `413 PAYLOAD_TOO_LARGE` without publishing anything (B.2.2,
+  link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]). The distribution
+  mirror read path streams the stored Blob in bounded chunks and answers `Range` requests (B.2.2).
+  Still open: Registry V2 upload sessions accumulate byte arrays under the configured 100 MB codec
+  limit, and the remaining Blob body read routes still materialize content. HEAD metadata and
+  bounded tag pages do not solve these separate resource limits. Upload-session expiry and staging
+  retention remain unreconciled with ADR 005.
 * `actionable`: transport-cancellation, forced-crash, corruption and power-loss matrices.
   Graceful restart and the exercised concurrency cases are not proof of those properties; the
   existing reference history scan and CAS write and recovery implementation retain unqualified
@@ -761,6 +804,13 @@ how the compatibility question was first framed and which part of it was wrong.
 * `stale`: the ARC42 runtime chapter and this appendix needed reconciliation. Chapter 6 has been
   realigned for the startup, range and mount increments; the remaining reconciliation is
   tracked in chapter 11 (R8).
+* `stale`: the ADR index repeats ADR 002 wording that the code does not carry. The ADR 002 row
+  claims the layout `blobs/sha256/<hex-prefix>/<full-hex>` and the publication rule
+  `temp+fsync+rename+parent-fsync`, while `FilesystemBlobStore` stores `blobs/<full-hex>` flat and
+  publishes by temporary file plus `ATOMIC_MOVE` with no `fsync` at all, on the buffered and the
+  streamed write path alike. Either the ADR wording or the adapter must be corrected; the
+  mismatch is recorded here rather than claimed as satisfied, and the durability matrices above
+  remain a separate open gap.
 
 * `blocked`: Pacman go-live claims. A published reference cannot be replaced at the same Native
   Path, so a rolling repository database cannot be republished at its own URL: a second
@@ -784,8 +834,9 @@ how the compatibility question was first framed and which part of it was wrong.
 * `actionable`: qualification tests at package sizes that matter. The local package cache holds
   `python-pytorch-opt-rocm` at 1.1 GiB in two versions and `rocm-llvm` between 1.1 GiB and
   1.4 GiB, and an external review reported debug-symbol packages near 7.3 GiB that were not
-  verified on this host. The current write path rejects a 120 MiB publication with `413` (B.2.2),
-  so no package of that class can be published or served today.
+  verified on this host. A 120 MiB publication now streams and serves under a `-Xmx64m` heap
+  (B.2.2), so the mechanism is proven at that size, but no publication of a 1.1 GiB or larger
+  package has been performed, so qualification at the sizes that matter is still open.
 
 This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
 Pacman the database and file-listing refresh, the package download and install facets and the
