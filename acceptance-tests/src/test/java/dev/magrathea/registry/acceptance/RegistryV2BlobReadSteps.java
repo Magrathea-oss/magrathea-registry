@@ -4,6 +4,7 @@ import dev.magrathea.registry.application.RepositoryRegistry;
 import dev.magrathea.registry.bootstrap.MagratheaRegistryApplication;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.cucumber.java.After;
+import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -281,6 +282,78 @@ public class RegistryV2BlobReadSteps {
                     }
                 }
             }
+        }
+    }
+
+    private transient HttpResponse<byte[]> resumed;
+    private transient int resumeOffset;
+
+    @When("a Docker client resumes that Blob download from byte {int}")
+    public void resumeBlobDownload(int from) throws Exception {
+        resumeOffset = from;
+        resumed = ranged("GET", endpoint.resolve(blobPath + expectedDigest), "bytes=" + from + "-");
+    }
+
+    @Then("the Registry responds {int} with the remaining Blob bytes and the stored total in Content-Range")
+    public void partialBlobDownload(int status) {
+        assertStatus(resumed, status);
+        assertHeader(resumed, "Content-Range", "bytes " + resumeOffset + "-" + (expectedBytes.length - 1)
+            + "/" + expectedBytes.length);
+        assertHeader(resumed, "Content-Length", String.valueOf(expectedBytes.length - resumeOffset));
+        byte[] tail = Arrays.copyOfRange(expectedBytes, resumeOffset, expectedBytes.length);
+        if (!Arrays.equals(tail, resumed.body())) {
+            throw new AssertionError("Partial Blob bytes differ from the stored content: served "
+                + resumed.body().length + " of " + tail.length + " expected bytes");
+        }
+    }
+
+    @And("the Registry reports the Blob Digest and the Blob media type for the partial response")
+    public void partialBlobIdentity() {
+        assertDigest(resumed);
+        assertHeader(resumed, "Content-Type", "application/octet-stream");
+    }
+
+    @And("the Registry answers an unsatisfiable Blob byte range with the stored total")
+    public void unsatisfiableBlobRange() throws Exception {
+        HttpResponse<byte[]> response = ranged("GET", endpoint.resolve(blobPath + expectedDigest),
+            "bytes=" + (expectedBytes.length + 79L) + "-");
+        assertStatus(response, 416);
+        assertHeader(response, "Content-Range", "bytes */" + expectedBytes.length);
+        if (response.body().length != 0) {
+            throw new AssertionError("A 416 Blob response carried a body of " + response.body().length
+                + " bytes");
+        }
+    }
+
+    @And("the Registry serves the whole Blob when the client resumes without a valid byte range")
+    public void wholeBlobOnMalformedRange() throws Exception {
+        HttpResponse<byte[]> response = ranged("GET", endpoint.resolve(blobPath + expectedDigest),
+            "bytes=garbage");
+        assertStatus(response, 200);
+        if (!Arrays.equals(expectedBytes, response.body())) {
+            throw new AssertionError("An ignored malformed Range did not serve the whole Blob");
+        }
+        assertDigest(response);
+    }
+
+    /**
+     * Sends a request that carries one extra header. The Range header is the only
+     * per-request header these assertions need, and the request stays on the local
+     * Registry.
+     */
+    private HttpResponse<byte[]> ranged(String method, URI uri, String range) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10))
+            .header("Content-Type", "application/octet-stream")
+            .header("Range", range)
+            .method(method, HttpRequest.BodyPublishers.noBody())
+            .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private void assertHeader(HttpResponse<byte[]> response, String name, String expected) {
+        String actual = response.headers().firstValue(name).orElse("<missing>");
+        if (!expected.equals(actual)) {
+            throw new AssertionError("Blob " + name + ": expected " + expected + ", got " + actual);
         }
     }
 

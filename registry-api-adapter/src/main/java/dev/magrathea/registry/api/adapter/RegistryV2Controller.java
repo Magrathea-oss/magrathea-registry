@@ -10,6 +10,9 @@ import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadUnk
 import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadBusyException;
 import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadRangeException;
 import dev.magrathea.registry.application.RegistryV2UploadSessionStore.ChunkRange;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -27,9 +30,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -60,8 +65,9 @@ public final class RegistryV2Controller {
     }
 
     @GetMapping("/v2/{*path}")
-    public Mono<ResponseEntity<Object>> get(@PathVariable String path,
+    public Mono<ResponseEntity<Flux<DataBuffer>>> get(@PathVariable String path,
             @RequestHeader(value = "Accept", required = false) String accept,
+            @RequestHeader(value = "Range", required = false) String range,
             @RequestParam(value = "n", defaultValue = "100") int pageSize,
             @RequestParam(value = "last", defaultValue = "") String last) {
         return Mono.defer(() -> {
@@ -69,60 +75,129 @@ public final class RegistryV2Controller {
             normalized = normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
             if (normalized.equals("_catalog")) {
                 return service.catalogPage(pageSize, last)
-                    .map(page -> {
-                        ResponseEntity.BodyBuilder response = ResponseEntity.ok()
-                            .contentType(MediaType.APPLICATION_JSON);
-                        if (page.hasMore()) {
-                            String next = org.springframework.web.util.UriComponentsBuilder
-                                .fromPath("/v2/_catalog")
-                                .queryParam("n", pageSize).queryParam("last", page.repositories().getLast())
-                                .build().encode().toUriString();
-                            response.header("Link", "<" + next + ">; rel=\"next\"");
-                        }
-                        return response.body((Object) new CatalogResponse(page.repositories()));
-                    });
+                    .map(page -> document(HttpStatus.OK, new CatalogResponse(page.repositories()),
+                        continuationHeaders("/v2/_catalog", pageSize, page.hasMore(),
+                            () -> page.repositories().getLast())));
             }
             NameAndTail parsed = parse(path);
             List<String> tail = parsed.tail();
             if (tail.size() == 2 && tail.get(0).equals("blobs")) {
-                return service.readBlobWithDigest(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
-                    .map(result -> ResponseEntity.ok()
-                        .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
-                        .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                        .body((Object) result.bytes()))
-                    .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+                return service.blobMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
+                    .map(stored -> blobContent(stored, range))
+                    .defaultIfEmpty(empty(HttpStatus.NOT_FOUND));
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
                 return service.readManifestWithMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
-                    .map(result -> manifestResponse(result, accept, false))
-                    .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+                    .map(result -> manifestGet(result, accept))
+                    .defaultIfEmpty(empty(HttpStatus.NOT_FOUND));
             }
             if (tail.size() == 3 && tail.get(0).equals("blobs") && tail.get(1).equals("uploads")) {
                 return service.uploadOffset(parsed.repositoryId(), parsed.imagePath(), tail.get(2))
-                    .map(offset -> ResponseEntity.status(HttpStatus.NO_CONTENT)
-                        .header(UPLOAD_UUID_HEADER, tail.get(2))
-                        .header(RANGE_HEADER, "0-" + Math.max(0, offset - 1))
-                        .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/uploads/" + tail.get(2))
-                        .build());
+                    .map(offset -> {
+                        HttpHeaders headers = new HttpHeaders();
+                        headers.set(UPLOAD_UUID_HEADER, tail.get(2));
+                        headers.set(RANGE_HEADER, "0-" + Math.max(0, offset - 1));
+                        headers.set(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/uploads/" + tail.get(2));
+                        return new ResponseEntity<Flux<DataBuffer>>(Flux.empty(), headers, HttpStatus.NO_CONTENT);
+                    });
             }
             if (tail.size() == 2 && tail.get(0).equals("tags") && tail.get(1).equals("list")) {
                 return service.listTagPage(parsed.repositoryId(), parsed.imagePath(), pageSize, last)
-                    .map(page -> {
-                        ResponseEntity.BodyBuilder response = ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON);
-                        if (page.hasMore()) {
-                            String next = org.springframework.web.util.UriComponentsBuilder
-                                .fromPath("/v2/" + parsed.name() + "/tags/list")
-                                .queryParam("n", pageSize).queryParam("last", page.tags().getLast())
-                                .build().encode().toUriString();
-                            response.header("Link", "<" + next + ">; rel=\"next\"");
-                        }
-                        return response.body((Object) new TagListResponse(parsed.name(), page.tags()));
-                    });
+                    .map(page -> document(HttpStatus.OK, new TagListResponse(parsed.name(), page.tags()),
+                        continuationHeaders("/v2/" + parsed.name() + "/tags/list", pageSize,
+                            page.hasMore(), () -> page.tags().getLast())));
             }
-            return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+            return Mono.just(empty(HttpStatus.NOT_FOUND));
         }).onErrorResume(IllegalArgumentException.class,
-            e -> Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body((Object) new StoreError("INVALID_PATH", e.getMessage()))));
+            e -> Mono.just(error(HttpStatus.BAD_REQUEST, new StoreError("INVALID_PATH", e.getMessage()))));
+    }
+
+    /**
+     * Streams the stored Blob, or answers {@code 416} when the requested range lies
+     * outside the stored content. The {@code Docker-Content-Digest} of the stored
+     * Blob is reported for the whole body and for a partial body alike, so a client
+     * can resume a download and still verify the content it was promised.
+     */
+    private ResponseEntity<Flux<DataBuffer>> blobContent(RegistryV2Service.BlobMetadata stored, String range) {
+        ByteRange requested = ByteRange.of(range, stored.size());
+        if (ByteRange.Outcome.UNSATISFIABLE == requested.outcome()) {
+            return notSatisfiable(requested.unqualifiedTotal());
+        }
+        boolean partial = ByteRange.Outcome.PARTIAL == requested.outcome();
+        long offset = partial ? requested.start() : 0L;
+        long length = partial ? requested.length() : stored.size();
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(CONTENT_DIGEST_HEADER, "sha256:" + stored.digest().hex());
+        headers.setContentType(MediaType.APPLICATION_OCTET_STREAM);
+        headers.setContentLength(length);
+        if (partial) {
+            headers.set("Content-Range", requested.contentRange());
+        }
+        Flux<DataBuffer> body = service.readBlobStream(stored.digest(), offset, length)
+            .map(RegistryV2Controller::wrap);
+        return new ResponseEntity<Flux<DataBuffer>>(body, headers,
+            partial ? HttpStatus.PARTIAL_CONTENT : HttpStatus.OK);
+    }
+
+    private ResponseEntity<Flux<DataBuffer>> notSatisfiable(String contentRange) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Content-Range", contentRange);
+        return new ResponseEntity<Flux<DataBuffer>>(Flux.empty(), headers,
+            HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE);
+    }
+
+    /** A response of the declared buffer stream that carries no body. */
+    private ResponseEntity<Flux<DataBuffer>> empty(HttpStatus status) {
+        return new ResponseEntity<Flux<DataBuffer>>(Flux.empty(), status);
+    }
+
+    /**
+     * Renders a protocol document as JSON bytes in one buffer: the declared body type
+     * of this route is a buffer stream, so a document is written as bytes rather than
+     * as an object the message writers could not encode.
+     */
+    private ResponseEntity<Flux<DataBuffer>> document(HttpStatus status, Object payload, HttpHeaders headers) {
+        byte[] body = jsonBytes(payload);
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setContentLength(body.length);
+        return new ResponseEntity<Flux<DataBuffer>>(Flux.just(wrap(body)), headers, status);
+    }
+
+    private ResponseEntity<Flux<DataBuffer>> error(HttpStatus status, StoreError error) {
+        return document(status, error, new HttpHeaders());
+    }
+
+    private byte[] jsonBytes(Object payload) {
+        try {
+            return MANIFEST_DOCUMENTS.writeValueAsBytes(payload);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException failure) {
+            throw new IllegalStateException("unable to render the response document " + payload, failure);
+        }
+    }
+
+    /**
+     * The bounded continuation header of a paged listing, when one exists. The last
+     * key is read only for a page that has more, because an exhausted listing has no
+     * last element to name.
+     */
+    private HttpHeaders continuationHeaders(String base, int pageSize, boolean hasMore,
+            java.util.function.Supplier<String> last) {
+        HttpHeaders headers = new HttpHeaders();
+        if (!hasMore) {
+            return headers;
+        }
+        String next = org.springframework.web.util.UriComponentsBuilder.fromPath(base)
+            .queryParam("n", pageSize).queryParam("last", last.get()).build().encode().toUriString();
+        headers.set("Link", "<" + next + ">; rel=\"next\"");
+        return headers;
+    }
+
+    private static DataBuffer wrap(byte[] content) {
+        return DefaultDataBufferFactory.sharedInstance.wrap(content);
+    }
+
+    private static DataBuffer wrap(ByteBuffer content) {
+        return DefaultDataBufferFactory.sharedInstance.wrap(content);
     }
 
     @PostMapping("/v2/{*path}")
@@ -273,7 +348,7 @@ public final class RegistryV2Controller {
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
                 return service.readManifestWithMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
-                    .map(result -> manifestResponse(result, accept, true))
+                    .map(result -> manifestHead(result, accept))
                     .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
@@ -400,17 +475,33 @@ public final class RegistryV2Controller {
         }
     }
 
-    private ResponseEntity<Object> manifestResponse(RegistryV2Service.ManifestReadResult result,
-            String accept, boolean head) {
+    private ResponseEntity<Flux<DataBuffer>> manifestGet(RegistryV2Service.ManifestReadResult result, String accept) {
+        if (!accepts(MediaType.parseMediaType(result.mediaType()), accept)) {
+            return empty(HttpStatus.NOT_ACCEPTABLE);
+        }
+        return new ResponseEntity<Flux<DataBuffer>>(Flux.just(wrap(result.bytes())), manifestHeaders(result),
+            HttpStatus.OK);
+    }
+
+    private ResponseEntity<Object> manifestHead(RegistryV2Service.ManifestReadResult result, String accept) {
         if (!accepts(MediaType.parseMediaType(result.mediaType()), accept)) {
             return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).build();
         }
-        ResponseEntity.BodyBuilder response = ResponseEntity.ok()
-            .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
-            .eTag("\"sha256:" + result.digest().hex() + "\"")
-            .contentType(MediaType.parseMediaType(result.mediaType()))
-            .contentLength(result.bytes().length);
-        return head ? response.build() : response.body(result.bytes());
+        return new ResponseEntity<>(manifestHeaders(result), HttpStatus.OK);
+    }
+
+    /**
+     * The identity headers of a Manifest representation: the stored Digest, the
+     * Digest as ETag, the negotiated media type and the stored content length. They
+     * are reported for a {@code GET} body and a {@code HEAD} probe alike.
+     */
+    private HttpHeaders manifestHeaders(RegistryV2Service.ManifestReadResult result) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex());
+        headers.setETag("\"sha256:" + result.digest().hex() + "\"");
+        headers.setContentType(MediaType.parseMediaType(result.mediaType()));
+        headers.setContentLength(result.bytes().length);
+        return headers;
     }
 
     /** HTTP representation negotiation, not protocol routing or application policy. */

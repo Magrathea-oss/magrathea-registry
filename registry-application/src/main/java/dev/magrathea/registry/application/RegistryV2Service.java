@@ -10,6 +10,7 @@ import dev.magrathea.registry.repositoryapplication.ReferenceStore;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -206,19 +207,18 @@ public final class RegistryV2Service {
     }
 
     /**
-     * Reads the body and its persisted digest from the same published reference,
-     * leaving the transport adapter only response formatting to perform.
+     * Streams a span of the stored content addressed by its published Digest, in
+     * bounded buffers, so a Blob read and a byte-range resume do not need the whole
+     * object resident.
      *
-     * @return one request-scoped projection, or empty when the Blob is absent
+     * @param digest the Registry-computed Digest of the published Blob
+     * @param offset the first byte to serve
+     * @param length the number of bytes to serve
+     * @return a cold {@code Flux} of byte buffers (0..N); empty when the Blob is absent
      */
-    public Mono<BlobReadResult> readBlobWithDigest(String repositoryId, String imagePath, String digest) {
-        return blobDigest(repositoryId, imagePath, digest)
-            .flatMap(storedDigest -> blobStore.read(storedDigest)
-                .map(bytes -> new BlobReadResult(storedDigest, bytes)));
+    public Flux<ByteBuffer> readBlobStream(Digest digest, long offset, long length) {
+        return blobStore.readStream(digest, offset, length);
     }
-
-    /** Request-scoped projection with no identity; transfers its body to the response writer. */
-    public record BlobReadResult(Digest digest, byte[] bytes) { }
 
     /**
      * Resolves a Blob address to the Registry-computed digest stored in its

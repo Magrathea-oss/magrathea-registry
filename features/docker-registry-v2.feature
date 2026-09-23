@@ -15,6 +15,7 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
   - A Blob upload uses an Upload Session: POST starts it, PATCH appends chunks, PUT commits it with a Digest.
   - A Blob upload may instead be a cross-Repository mount: the Registry reuses the Digest the source Docker name publishes and adds only a Repository-scoped reference for the target image path.
   - Blob and Manifest reads return the Registry-computed content digest header and 404 when the address is absent.
+  - A Blob read answers a partial Range request with 206, the exact requested span and the stored total in Content-Range; an unsatisfiable range answers 416 with that total, and a malformed range is ignored in favour of the whole Blob.
   - Tags list returns the Tags stored for the image path.
   - The Registry catalog lists the mounted Repositories, paged with a bounded continuation.
   - A Manifest reference may be removed by Tag or Digest address; the stored content stays addressable through any other reference.
@@ -170,6 +171,15 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     When a Docker client downloads that Blob by its SHA-256 Digest
     Then the Registry responds 200 with the original Blob bytes and its computed Digest
     And HEAD finds the same Blob with its Digest while GET and HEAD reject an absent Digest
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Resume a Blob download by byte range
+    Given hosted Repository "docker-releases" stores Blob content "registry-v2-download" for image "real-image"
+    When a Docker client resumes that Blob download from byte 6
+    Then the Registry responds 206 with the remaining Blob bytes and the stored total in Content-Range
+    And the Registry reports the Blob Digest and the Blob media type for the partial response
+    And the Registry answers an unsatisfiable Blob byte range with the stored total
+    And the Registry serves the whole Blob when the client resumes without a valid byte range
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Upload a manifest by ref
