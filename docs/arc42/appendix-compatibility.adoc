@@ -88,6 +88,18 @@ Validated application and HTTP behavior:
   same bounded page size and a continuation `Link`. The catalog reflects the mounted
   Repository set, not only repositories that already hold content, and it reads no
   persistence store.
+* `GET /v2/{name}/blobs/{digest}` serves the stored Blob as a reactive `Flux<DataBuffer>` stream
+  backed by a chunked Blob read, so the stored content is never materialized as a byte array on
+  the serving path, and the response carries the stored content length together with the
+  Registry-computed `Docker-Content-Digest`. A `Range` request is served with `206 Partial
+  Content`, the exact requested span and `Content-Range: bytes {start}-{end}/{size}`, and the
+  Digest header is reported for a partial response as well, so a resumed download stays
+  verifiable; an unsatisfiable range is answered with `416` and `Content-Range: bytes */{size}` and
+  no body, and a malformed `Range` is ignored per RFC 9110 so the whole Blob is served with `200`.
+  `HEAD` resolves the stored metadata only, so probing size and Digest never reads the content, and
+  an absent address returns `404` with no body. The catalog document, the Tag page, the Manifest
+  representation and the Upload Session offset response of the same handler are rendered as whole
+  buffers, because the declared body type of a streaming route is a buffer stream (B.2.5).
 * `GET /{repository}/os/{arch}/{file}` serves a published file for a hosted Repository at the
   distribution mirror layout, unchanged: the read path performs no transformation and generates
   no document, so the client receives exactly the published bytes. The response body is a reactive
@@ -101,9 +113,10 @@ Validated application and HTTP behavior:
   server error; URL segments that cannot form a Native Path return `400 INVALID_PATH`. A real
   `pacman -Sy` refreshed the repository database and a real `pacman -S`
   installed a fixture package through this route, and a real `curl` byte-range request resumed a
-  published file through this route (B.2.2). Byte-range support covers this route and the hosted
-  artifact read route, while the revision resolve route and the Registry V2 Blob read route still
-  ignore `Range` and serve the whole content (B.4.2.1). The layout is fixed in the route rather
+  published file through this route (B.2.2). Byte-range support now covers every read route that
+  serves stored content: the distribution mirror layout, the hosted artifact address, the revision
+  resolve layout and the Registry V2 Blob address (B.2.4, B.2.5). The remaining request-path
+  materialization is the Registry V2 upload session (B.4.2.1). The layout is fixed in the route rather
   than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
@@ -135,13 +148,20 @@ Validated application and HTTP behavior:
   the default revision returns `404`, and an unmounted Repository or a Repository of another kind
   also returns `404` instead of a server error; URL segments that cannot form a Native Path
   return `400 INVALID_PATH`. A real `huggingface_hub.hf_hub_download` client
-  downloaded the published model file through this route (B.2.3). The layout and the accepted
+  downloaded the published model file through this route (B.2.3). The body is a reactive
+  `Flux<DataBuffer>` stream backed by a chunked Blob read, so the stored model file is never
+  materialized as a byte array on the serving path, and a `Range` request is answered with
+  `206 Partial Content`, the exact requested span and the stored total in `Content-Range`, with
+  `416` and `bytes */{size}` for an unsatisfiable range and with the whole file for a malformed
+  one; the `ETag` and `X-Repo-Commit` identity headers are reported for a partial response as
+  well (B.2.5). A `HEAD` probe resolves only the stored metadata, so a size and digest check never
+  reads the content. The layout and the accepted
   revision are fixed in the route rather than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 86 Cucumber**, with two
+Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 88 Cucumber**, with two
 group-mount scenarios skipped. Passing test totals are distinct from the feature status
-inventory: ten requirements, 69 scenarios, 14 `@implemented-and-validated`, 40 `@partial`,
+inventory: ten requirements, 71 scenarios, 14 `@implemented-and-validated`, 42 `@partial`,
 and 15 `@not-implemented`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
@@ -327,6 +347,32 @@ link:../../acceptance-tests/target/native-maven-range.py[native-maven-range.py].
 artifacts are build-disposable, not workflow receipts, training episodes, or a permanent native
 Cucumber validation mode.
 
+=== B.2.5 Native resolve and Blob byte-range evidence (bounded, supplementary)
+
+A byte-range probe against executable JAR build `d3b88d5300a42d03…` published a 96 MiB payload
+(100663296 bytes) twice over the default heap — as a model file at the hosted Native Path
+`magrathea/magrathea-model/files/model.bin` (`201`) and as a Blob committed through a Registry V2
+upload session for image `real-image` of Repository `docker-releases` (`201`) — and then restarted
+the Registry over the same data directory with a `-Xmx64m` maximum heap and read both addresses
+back. The revision resolve layout served the whole model file with `200`, `Content-Length: 100663296`
+and the published SHA-256, answered `bytes=52428800-` with `206`, `Content-Range:
+bytes 52428800-100663295/100663296`, 48234496 byte-identical bytes and the digest `ETag` retained,
+answered `bytes=999999999-` with `416` and `Content-Range: bytes */100663296`, and served the whole
+file when the range was malformed. The V2 Blob address served the whole content with `200`, the
+identical SHA-256 and `Docker-Content-Digest: sha256:519664a3d8c83f97…`, answered the same deep
+range with `206`, the exact span, the stored total and the Digest header on the partial response,
+answered `bytes=999999999-` with `416` and the total, and served the whole content for a malformed
+range; `HEAD` answered `200` with `Content-Length: 100663296`, the Digest header and zero bytes
+downloaded. A 64 MB heap cannot hold a 96 MiB byte array, so neither read path materializes the
+stored content. The upload session that produced the Blob ran uncapped, because that write path
+still materializes its request body (B.4.2.1). The Cucumber scenarios for the same behavior drive
+real HTTP at 36 and 20 bytes (B.2, scenarios `Resume a published model file download by byte range`
+and `Resume a Blob download by byte range`). Raw diagnostics are under
+`acceptance-tests/target/native-oci-hf-range-16mdwmu4/` and the probe is
+link:../../acceptance-tests/target/native-oci-hf-range.py[native-oci-hf-range.py]. Those target
+artifacts are build-disposable, not workflow receipts, training episodes, or a permanent native
+Cucumber validation mode.
+
 == B.3 Repository compatibility at the generic blob-storage level
 
 === B.3.1 What the registry already implements
@@ -472,9 +518,10 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
 * **Hugging Face**: `@partial` — Blob storage works and the revision resolve layout serves a
   published model file for the default revision with the Registry-computed digest as the `ETag`,
   the stored content length and the resolved revision as `X-Repo-Commit`; a real
-  `huggingface_hub.hf_hub_download` download pass (B.2.3). The metadata document, the tree
-  listing, revision resolution beyond the default revision, the commit and LFS write path and
-  byte-range resume are `@absent` or unvalidated.
+  `huggingface_hub.hf_hub_download` download pass (B.2.3). The resolve route streams the stored
+  model file and answers a `Range` request, so a byte-range resume works at 96 MiB under a
+  `-Xmx64m` maximum heap (B.2.5). The metadata document, the tree listing, revision resolution
+  beyond the default revision and the commit and LFS write path are `@absent` or unvalidated.
 * Every other repository type in B.3.2 is configuration-only: its hosted profile compiles and
   mounts, but no protocol adapter exists.
 
@@ -512,10 +559,12 @@ at the HTTP level are necessary but never sufficient.
   neither path needs the object to fit in memory, and accepted content is bounded by the declared
   upload capacity `registry.upload.max-size` (default 4 GiB) instead of by request memory (B.2.2,
   link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]). The Registry V2
-  upload sessions still accumulate byte arrays under the 100 MB codec limit, and the remaining
-  read routes (the revision resolve route and the V2 Blob GET) still materialize `byte[]`. The
-  hosted artifact read route is streamed and answers `Range` (B.2.4). Qualification at ROCm
-  package size, upload-session expiry and staging retention (B.7) stay open.
+  upload sessions still accumulate byte arrays under the 100 MB codec limit, and that write path is
+  the last request path that materializes content. Every read route of the hosted artifact
+  capability and both protocol read routes — the distribution mirror layout, the hosted artifact
+  address, the revision resolve layout and the V2 Blob address — stream the stored content in
+  bounded chunks and answer `Range` (B.2.4, B.2.5). Qualification at ROCm package size,
+  upload-session expiry and staging retention (B.7) stay open.
 * **Authentication** stays outside v0.1: the probes use anonymous access, and every technology
   keeps the hosted-kind check only. No publisher authentication or authorization, no TLS
   termination and no read/write separation exists, which an operational deployment needs (B.7,
@@ -794,12 +843,12 @@ how the compatibility question was first framed and which part of it was wrong.
   link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]). The distribution
   mirror read path streams the stored Blob in bounded chunks and answers `Range` requests (B.2.2).
   Still open: Registry V2 upload sessions accumulate byte arrays under the configured 100 MB codec
-  limit, and the revision resolve route and the V2 Blob read route still materialize content. The
-  hosted artifact read route is now streamed and answers `Range`: a 96 MiB artifact is served whole
-  and in byte ranges by a Registry running with a `-Xmx64m` maximum heap, while the checksum
-  sidecar and the A-level metadata stay whole documents (B.2.4). HEAD metadata and bounded tag
-  pages do not solve these separate resource limits. Upload-session expiry and staging retention
-  remain unreconciled with ADR 005.
+  limit, and that write path is the last request path that materializes content. Every read route
+  now streams and answers `Range` under a `-Xmx64m` maximum heap: a 96 MiB hosted artifact, a 96
+  MiB model file on the revision resolve layout and a 96 MiB Blob on the V2 Blob address are each
+  served whole and in byte ranges, while the checksum sidecar and the A-level metadata stay whole
+  documents (B.2.4, B.2.5). HEAD metadata and bounded tag pages do not solve these separate
+  resource limits. Upload-session expiry and staging retention remain unreconciled with ADR 005.
 * `actionable`: transport-cancellation, forced-crash, corruption and power-loss matrices.
   Graceful restart and the exercised concurrency cases are not proof of those properties; the
   existing reference history scan and CAS write and recovery implementation retain unqualified
@@ -826,9 +875,10 @@ how the compatibility question was first framed and which part of it was wrong.
   default-revision resolve download is validated natively (B.2.3). Registry-side signing,
   `XferCommand`, mirrors and delta packages are `@absent` or unvalidated, and the Hugging Face
   metadata document, tree listing, revision resolution beyond the default
-  revision, commit and LFS write path are `@absent` or unvalidated. Byte-range resume on the
-  revision resolve route and on the Registry V2 Blob read route is likewise `@absent`; the hosted
-  `/repository/{repo}/{*path}` read route now streams and answers `Range` (B.2.4).
+  revision, commit and LFS write path are `@absent` or unvalidated. Byte-range resume is now
+  delivered on every read route that serves stored content — the distribution mirror layout, the
+  hosted artifact address, the revision resolve layout and the Registry V2 Blob address — each
+  streamed and verified at 96 MiB under a `-Xmx64m` maximum heap (B.2.4, B.2.5).
 * `actionable`: the mount performs no authorization and no repository-relationship check, which
   the Distribution specification leaves to access control; that is deferred with the rest of
   authentication. Only the hosted-kind check applies.
