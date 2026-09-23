@@ -125,6 +125,92 @@ public class HuggingFaceHostedSteps {
      * the model, the third segment is the {@code files} marker, and the remaining
      * segments are the file path within the model.
      */
+    private transient HttpResponse<byte[]> resolvedRange;
+
+    @When("a Hugging Face client resumes the model file download of {string} in Repository {string} from byte {int}")
+    public void clientResumesModelFileDownload(String file, String repository, int from) throws Exception {
+        // The scenario names no revision, so the resolve layout is exercised at the revision the
+        // Registry resolves today.
+        this.revision = "main";
+        resolvedRange = registry.request("GET", resolveUrl(file), new byte[0], "Range", "bytes=" + from + "-");
+    }
+
+    @Then("the resolve route answers {int} with the range bytes {int}-{int} of {int}")
+    public void resolveRouteAnswersRange(int status, int from, int to, int total) {
+        status(resolvedRange, status);
+        equal("bytes " + from + "-" + to + "/" + total, header(resolvedRange, "Content-Range"),
+            "resolve Content-Range");
+        equal(String.valueOf(to - from + 1), header(resolvedRange, "Content-Length"),
+            "resolve Content-Length");
+    }
+
+    @And("the resolve route serves the resumed model file bytes unchanged")
+    public void resolveRouteServesResumedBytesUnchanged() {
+        serveSpanReportedBy(resolvedRange, "resumed model file byte range");
+    }
+
+    @And("the resolve route reports the model file digest in the ETag header and the revision in the X-Repo-Commit header")
+    public void resolveRouteReportsIdentityHeaders() throws Exception {
+        equal(quotedDigest(publishedBytes), header(resolvedRange, "ETag"), "resumed model file ETag");
+        equal("main", header(resolvedRange, "X-Repo-Commit"), "resumed model file X-Repo-Commit");
+    }
+
+    @And("the resolve route reports the bounded model file range bytes {int}-{int} of {int} and the last {int} bytes as separate ranges")
+    public void resolveRouteReportsBoundedAndSuffixRanges(int from, int to, int total, int suffix)
+            throws Exception {
+        HttpResponse<byte[]> bounded = registry.request("GET", resolveUrl("config.json"), new byte[0],
+            "Range", "bytes=" + from + "-" + to);
+        status(bounded, 206);
+        equal("bytes " + from + "-" + to + "/" + total, header(bounded, "Content-Range"),
+            "bounded Content-Range");
+        equal(String.valueOf(to - from + 1), header(bounded, "Content-Length"), "bounded Content-Length");
+        serveSpanReportedBy(bounded, "bounded model file byte range");
+
+        int start = publishedBytes.length - suffix;
+        HttpResponse<byte[]> tail = registry.request("GET", resolveUrl("config.json"), new byte[0],
+            "Range", "bytes=-" + suffix);
+        status(tail, 206);
+        equal("bytes " + start + "-" + (publishedBytes.length - 1) + "/" + publishedBytes.length,
+            header(tail, "Content-Range"), "suffix Content-Range");
+        equal(String.valueOf(suffix), header(tail, "Content-Length"), "suffix Content-Length");
+        serveSpanReportedBy(tail, "suffix model file byte range");
+    }
+
+    @And("the resolve route answers an unsatisfiable model file byte range with the stored total")
+    public void resolveRouteAnswersUnsatisfiableRange() throws Exception {
+        HttpResponse<byte[]> unsatisfiable = registry.request("GET", resolveUrl("config.json"), new byte[0],
+            "Range", "bytes=100-");
+        status(unsatisfiable, 416);
+        equal("bytes */" + publishedBytes.length, header(unsatisfiable, "Content-Range"),
+            "416 Content-Range");
+    }
+
+    @And("the resolve route serves the whole model file when the client resumes without a valid byte range")
+    public void resolveRouteServesWholeModelFileOnMalformedRange() throws Exception {
+        HttpResponse<byte[]> whole = registry.request("GET", resolveUrl("config.json"), new byte[0],
+            "Range", "bytes=garbage");
+        status(whole, 200);
+        equal(String.valueOf(publishedBytes.length), header(whole, "Content-Length"), "whole Content-Length");
+        assertUnchanged(whole.body(), publishedBytes, "whole model file");
+    }
+
+    /**
+     * The served body has to equal the span its own Content-Range names, so the
+     * assertion follows the wire report rather than a literal of the scenario.
+     */
+    private void serveSpanReportedBy(HttpResponse<byte[]> response, String label) {
+        String reported = header(response, "Content-Range");
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+            .compile("bytes (\\d+)-(\\d+)/(\\d+)").matcher(String.valueOf(reported));
+        if (!matcher.matches()) {
+            throw new AssertionError("no byte range reported for the " + label + ": " + reported);
+        }
+        int start = Integer.parseInt(matcher.group(1));
+        int end = Integer.parseInt(matcher.group(2));
+        equal(String.valueOf(publishedBytes.length), matcher.group(3), label + " total");
+        assertUnchanged(response.body(), Arrays.copyOfRange(publishedBytes, start, end + 1), label);
+    }
+
     private String resolveUrl(String file) {
         return "/" + repositoryId + "/" + resolvePrefix() + "/resolve/" + revision + "/" + file;
     }

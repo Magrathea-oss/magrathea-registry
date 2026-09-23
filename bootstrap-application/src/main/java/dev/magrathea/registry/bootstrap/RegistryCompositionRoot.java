@@ -128,8 +128,8 @@ public class RegistryCompositionRoot {
     }
 
     @Bean
-    RevisionResolveController revisionResolveController(HostedArtifactService service) {
-        return new RevisionResolveController(service);
+    RevisionResolveController revisionResolveController(HostedArtifactService service, ObjectMapper json) {
+        return new RevisionResolveController(service, json);
     }
 
     @Bean
