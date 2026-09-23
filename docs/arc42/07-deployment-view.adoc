@@ -18,8 +18,10 @@ image::../architecture/c4/deployment.puml[Deployment: Single-Node MVP,align=cent
     Blob Store.
   * **Reference Store Volume** (local durable filesystem) — hosts the Durable Reference
     Store.
-  * **Transient Upload Sessions** (in-memory) — staging for uploads not yet durably
-    committed.
+  * **Transient Upload Sessions** (staged files in the data directory under `uploads/`) —
+    staging for uploads not yet durably committed; bounded by the declared upload capacity,
+    reclaimed when abandoned, and emptied on restart
+    (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]).
 
 == 7.2 Packaging
 

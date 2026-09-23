@@ -33,7 +33,12 @@ atomicity semantics:
 * **Durable reference store** — current-state repository / WAL-idempotency; conditional
   revision updates and current-state removal of an addressed reference (removal serializes on
   the same per-repository commit claim and is never garbage collection).
-* **Transient upload sessions** — in-memory, not durable; staging before commit.
+* **Transient upload sessions** — staged on disk under `uploads/`, not durable across
+  restarts; staging before commit, bounded by the declared upload capacity
+  (`registry.upload.max-size`) and reclaimed when abandoned
+  (`registry.upload.session-idle-timeout`). A rejected upload publishes nothing and
+  discards its session
+  (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]).
 
 No event sourcing in v0.1: no domain aggregate event history is justified and no ADR
 exists for it.

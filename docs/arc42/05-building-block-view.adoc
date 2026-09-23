@@ -28,7 +28,7 @@ Data containers (database-free MVP stores):
 |---|---|---|
 | CAS Blob Store | Immutable SHA-256 content-addressed store; dedup; never overwrite; layout `blobs/sha256/<hex-prefix>/<full-hex>` | Filesystem, SHA-256 |
 | Durable Reference Store | Small durable current-state store: Native Path -> Digest; single-writer conditional updates | Filesystem |
-| Transient Upload Sessions | In-memory staging for uploads not yet durably committed | In-memory |
+| Transient Upload Sessions | Staged upload content not yet durably committed: one file per session under `uploads/` in the data directory, bounded by `registry.upload.max-size`, reclaimed when abandoned; lost on restart | Filesystem |
 
 == 5.2 C3 — Component view (registry-domain)
 

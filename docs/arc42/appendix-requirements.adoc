@@ -3,7 +3,7 @@
 *Status: STALE INVENTORY — declared as debt R9 in
 link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
 generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
-hold 10 files and 71 scenarios, with the status split 14 `@implemented-and-validated`, 42
+hold 10 files and 73 scenarios, with the status split 14 `@implemented-and-validated`, 44
 `@partial`, and 15 `@not-implemented`. Sections A.1 to A.5, the declarations in A.6, and the
 totals in A.7 still describe that earlier 36-scenario state, except the current additions
 recorded in A.8; they are historical evidence and
@@ -441,11 +441,12 @@ recorded in link:appendix-compatibility.adoc[appendix-compatibility.adoc] sectio
 B.2.3. The
 scenarios stay `@partial` until documentation and independent review are complete.
 
-Two newer scenarios are not A.8 additions because they extend requirements that predate the
+Four newer scenarios are not A.8 additions because they extend requirements that predate the
 reconciliation: `Resume a hosted artifact download by byte range` in
 link:../../features/maven-hosted.feature[maven-hosted.feature] belongs to `REQ-MVN-001`, and
-`Resume a Blob download by byte range` in
-link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] belongs to
+`Resume a Blob download by byte range`, `Commit a Blob upload beyond the in-memory body limit
+within a declared capacity` and `Reclaim staging left by an abandoned Upload Session` in
+link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] belong to
 `REQ-OCI-001`. They are counted in the banner totals above and appear in the stale scenario
 listing only when the appendix is regenerated (R9).
 

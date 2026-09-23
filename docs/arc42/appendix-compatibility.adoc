@@ -32,14 +32,19 @@ qualification.
 
 The living requirements are in link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] (`REQ-OCI-001`). All six
 original scenario identities execute, together with isolation, retry, cancellation, range,
-concurrency, representation, restart and conditional-update examples: **63 expanded V2 cases
+concurrency, representation, restart and conditional-update examples: **66 expanded V2 cases
 pass**. Their status remains `@partial`; independent reviews are deferred until the end.
 
 Validated application and HTTP behavior:
 
 * Ordered PATCH chunks plus the final PUT body; computed digest validation, retry after a
   mismatch, inclusive ranges, session status and cancellation, and owner-scoped
-  GET/PATCH/PUT/DELETE. Concurrent commits have a single winner.
+  GET/PATCH/PUT/DELETE. Concurrent commits have a single winner. The final PUT body is
+  streamed and staged on disk, the committed Digest is computed by streaming the staged
+  content, and the staged resource is stored by streaming, so a monolithic upload needs no
+  request-memory copy; accepted content is bounded by the declared upload capacity
+  `registry.upload.max-size` (default 4 GiB) rather than by the codec limit
+  (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010], B.2.6).
 * Invalid PATCH and final PUT ranges return `416` with the accepted range, the upload UUID and
   the continuation `Location`. Malformed or empty encodings and numeric overflow are rejected
   without accepting bytes or consuming the session, and a valid retry publishes the exact
@@ -47,6 +52,14 @@ Validated application and HTTP behavior:
   headers, even when their range is invalid. This follows the
   https://github.com/distribution/distribution/blob/v3.0.0/docs/content/spec/api.md#chunked-upload[Distribution
   v3.0.0 upload contract].
+* Upload Sessions stage accepted bytes in a file under `uploads/` beside the stored Blobs, so
+  a session no longer accumulates content in the heap. A chunk that would push the staged
+  bytes past the declared capacity discards the session and answers `413 PAYLOAD_TOO_LARGE`
+  without publishing anything. Staged bytes of an abandoned session are reclaimed when a new
+  session starts after `registry.upload.session-idle-timeout` (default 15 minutes) has passed
+  without touching them, and the staging directory is emptied when the store is constructed,
+  because sessions do not survive a restart; a session whose staged bytes are gone answers
+  `404` to `GET`, `PATCH`, `PUT` and `DELETE` (B.2.6).
 * Cross-repository Blob mount (`POST ...?mount=<digest>&from=<name>`) reuses a Digest the
   source Docker name publishes and adds only a repository/image-scoped reference for the
   target, without copying shared CAS content. A malformed Digest, an unmounted source
@@ -115,8 +128,9 @@ Validated application and HTTP behavior:
   installed a fixture package through this route, and a real `curl` byte-range request resumed a
   published file through this route (B.2.2). Byte-range support now covers every read route that
   serves stored content: the distribution mirror layout, the hosted artifact address, the revision
-  resolve layout and the Registry V2 Blob address (B.2.4, B.2.5). The remaining request-path
-  materialization is the Registry V2 upload session (B.4.2.1). The layout is fixed in the route rather
+  resolve layout and the Registry V2 Blob address (B.2.4, B.2.5). The upload commit writes
+  streamed content to disk, so the remaining request-path materialization is the PATCH chunk
+  body of a Registry V2 Upload Session (B.4.2.1). The layout is fixed in the route rather
   than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
@@ -159,9 +173,9 @@ Validated application and HTTP behavior:
   revision are fixed in the route rather than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 88 Cucumber**, with two
+Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 90 Cucumber**, with two
 group-mount scenarios skipped. Passing test totals are distinct from the feature status
-inventory: ten requirements, 71 scenarios, 14 `@implemented-and-validated`, 42 `@partial`,
+inventory: ten requirements, 73 scenarios, 14 `@implemented-and-validated`, 44 `@partial`,
 and 15 `@not-implemented`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
@@ -364,14 +378,49 @@ range with `206`, the exact span, the stored total and the Digest header on the 
 answered `bytes=999999999-` with `416` and the total, and served the whole content for a malformed
 range; `HEAD` answered `200` with `Content-Length: 100663296`, the Digest header and zero bytes
 downloaded. A 64 MB heap cannot hold a 96 MiB byte array, so neither read path materializes the
-stored content. The upload session that produced the Blob ran uncapped, because that write path
-still materializes its request body (B.4.2.1). The Cucumber scenarios for the same behavior drive
+stored content. The upload session that produced the Blob ran uncapped, because that write
+path materialized its request body at that build; the upload commit now streams to staged
+disk storage and is measured in B.2.6. The Cucumber scenarios for the same behavior drive
 real HTTP at 36 and 20 bytes (B.2, scenarios `Resume a published model file download by byte range`
 and `Resume a Blob download by byte range`). Raw diagnostics are under
 `acceptance-tests/target/native-oci-hf-range-16mdwmu4/` and the probe is
 link:../../acceptance-tests/target/native-oci-hf-range.py[native-oci-hf-range.py]. Those target
 artifacts are build-disposable, not workflow receipts, training episodes, or a permanent native
 Cucumber validation mode.
+
+=== B.2.6 Native Upload Session streaming, capacity and retention evidence (bounded, supplementary)
+
+The Registry V2 upload commit used to buffer its whole request body, so a monolithic upload
+needed the content resident in memory and was capped by the in-memory codec limit. This
+measurement starts the packaged executable JAR with a `-Xmx64m` maximum heap and asks that
+route to accept a Blob in one PUT, to accumulate a chunked upload across PATCH and PUT, to
+reject a body that crosses the declared upload capacity, and to reclaim staged bytes left
+by an abandoned session. A 64 MB heap cannot hold a 96 MiB byte array, so an accepted
+upload proves the write path streams into staged disk storage. Executable JAR build
+`d65f154d6ef5fad0`, 96 MiB random payload committed in one PUT against
+`docker-releases/real-image`: `201` with
+`Docker-Content-Digest: sha256:ae1d6c2f500d40d5…`, then served whole as `100663296` bytes;
+the same content read back after a restart over the same data directory. A chunked upload
+appended a 6 MiB chunk at offset 0 (`202`, `Range: 0-6291455`) and a 5 MiB chunk at the
+acknowledged offset (`202`, `Range: 0-11534335`), committed against the Digest of the
+concatenation (`201`, `Docker-Content-Digest: sha256:2bcf98e762042d5f…`) and served
+`11534336` bytes equal to prefix plus suffix, again after a restart. Capacity:
+`registry.upload.max-size=1048576` rejected a 2 MiB commit with `413` and the typed error
+`PAYLOAD_TOO_LARGE` naming the staged total of `1053696` bytes against the `1048576` byte
+capacity; the attempted Digest stayed `404`, the session answered `404` (discarded, because
+the published content is the staged content), and an earlier Blob was still served.
+Retention: `registry.upload.session-idle-timeout=1ms` staged a 6 MiB chunk as
+`uploads/<session-id>.staged`, and starting a later session reclaimed that file; the
+abandoned session then answered `404` to `GET` and to `PATCH`. The `PATCH` chunk append
+still arrives as a buffered request body under the codec limit, so a chunk is bounded by
+that limit while the staged content is bounded by the declared capacity (B.4.2.1). The
+Cucumber scenarios for the same behavior drive real HTTP at 2 MiB and 1 MiB with the codec
+limit lowered to 1 MB (B.2, scenarios `Commit a Blob upload beyond the in-memory body limit
+within a declared capacity` and `Reclaim staging left by an abandoned Upload Session`). Raw
+diagnostics are under `acceptance-tests/target/native-upload-staging-x0d28a2e/` and the
+probe is link:../../acceptance-tests/target/native-upload-staging.py[native-upload-staging.py].
+Those target artifacts are build-disposable, not workflow receipts, training episodes, or a
+permanent native Cucumber validation mode.
 
 == B.3 Repository compatibility at the generic blob-storage level
 
@@ -554,17 +603,20 @@ at the HTTP level are necessary but never sufficient.
   adapter. Protocol capability selection by bundled profiles is still unimplemented (B.7), so
   it is a prerequisite shared by all four technologies.
 * **Large objects.** Hugging Face models and Git LFS objects are multi-gigabyte. The hosted
-  publication route and the distribution mirror read route are now streamed: publication stages
+  publication route and the Registry V2 upload commit are now streamed: publication stages
   the request body on disk keyed by the streamed Digest and serving answers `Range` requests, so
   neither path needs the object to fit in memory, and accepted content is bounded by the declared
   upload capacity `registry.upload.max-size` (default 4 GiB) instead of by request memory (B.2.2,
-  link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]). The Registry V2
-  upload sessions still accumulate byte arrays under the 100 MB codec limit, and that write path is
-  the last request path that materializes content. Every read route of the hosted artifact
+  B.2.6, link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009] and
+  link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]). The remaining
+  request path that materializes content is the `PATCH` chunk body of a Registry V2 Upload
+  Session, which stays under the 100 MB codec limit; the staged content a chunk appends is
+  bounded by the declared capacity instead. Every read route of the hosted artifact
   capability and both protocol read routes — the distribution mirror layout, the hosted artifact
   address, the revision resolve layout and the V2 Blob address — stream the stored content in
-  bounded chunks and answer `Range` (B.2.4, B.2.5). Qualification at ROCm package size,
-  upload-session expiry and staging retention (B.7) stay open.
+  bounded chunks and answer `Range` (B.2.4, B.2.5). Qualification at ROCm package size
+  (B.7) stays open; upload-session expiry and staging retention are now reconciled with
+  ADR 005 through ADR 010.
 * **Authentication** stays outside v0.1: the probes use anonymous access, and every technology
   keeps the hosted-kind check only. No publisher authentication or authorization, no TLS
   termination and no read/write separation exists, which an operational deployment needs (B.7,
@@ -842,13 +894,20 @@ how the compatibility question was first framed and which part of it was wrong.
   capacity is rejected with `413 PAYLOAD_TOO_LARGE` without publishing anything (B.2.2,
   link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]). The distribution
   mirror read path streams the stored Blob in bounded chunks and answers `Range` requests (B.2.2).
-  Still open: Registry V2 upload sessions accumulate byte arrays under the configured 100 MB codec
-  limit, and that write path is the last request path that materializes content. Every read route
+  The Registry V2 Upload Session now stages accepted bytes in a file under `uploads/`, commits
+  the final body as a stream, computes the committed Digest by streaming the staged content,
+  bounds the staged total by the same declared capacity and reclaims staged bytes left by an
+  abandoned session after `registry.upload.session-idle-timeout` (B.2.6,
+  link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]). The last
+  request path that materializes content is the `PATCH` chunk body, which stays under the
+  configured 100 MB codec limit. Every read route
   now streams and answers `Range` under a `-Xmx64m` maximum heap: a 96 MiB hosted artifact, a 96
   MiB model file on the revision resolve layout and a 96 MiB Blob on the V2 Blob address are each
   served whole and in byte ranges, while the checksum sidecar and the A-level metadata stay whole
   documents (B.2.4, B.2.5). HEAD metadata and bounded tag pages do not solve these separate
-  resource limits. Upload-session expiry and staging retention remain unreconciled with ADR 005.
+  resource limits. Upload-session expiry and staging retention are reconciled with ADR 005 by
+  ADR 010; the sweep is amortized on session start, so a process that receives no new session
+  relies on restart to reclaim.
 * `actionable`: transport-cancellation, forced-crash, corruption and power-loss matrices.
   Graceful restart and the exercised concurrency cases are not proof of those properties; the
   existing reference history scan and CAS write and recovery implementation retain unqualified
