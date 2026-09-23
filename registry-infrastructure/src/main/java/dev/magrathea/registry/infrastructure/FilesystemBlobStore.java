@@ -5,12 +5,10 @@ import dev.magrathea.registry.repositoryapplication.BlobStore;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-import reactor.core.publisher.SynchronousSink;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -37,7 +35,7 @@ import java.util.stream.Stream;
 public final class FilesystemBlobStore implements BlobStore {
 
     /** Streaming read chunk size: bounded per-emission, never the whole Blob. */
-    static final int STREAM_CHUNK_SIZE = 64 * 1024;
+    static final int STREAM_CHUNK_SIZE = ChunkedFileStreams.CHUNK_SIZE;
 
     private final Path blobsDir;
 
@@ -187,65 +185,15 @@ public final class FilesystemBlobStore implements BlobStore {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    /**
+     * Streams the requested span of the stored Blob. The chunk mechanics of a stored
+     * file are shared with the Upload Session staging through
+     * {@link ChunkedFileStreams}, so a byte range cannot be interpreted differently by
+     * two readers of the same store.
+     */
     @Override
     public Flux<ByteBuffer> readStream(Digest digest, long offset, long length) {
-        return Flux.<ByteBuffer, StreamState>generate(
-                () -> openStreamBlocking(digest, offset, length),
-                (StreamState state, SynchronousSink<ByteBuffer> sink) -> {
-                    if (state == null || state.remaining() <= 0L) {
-                        sink.complete();
-                        return state;
-                    }
-                    ByteBuffer buffer = ByteBuffer.allocate(
-                        (int) Math.min(STREAM_CHUNK_SIZE, state.remaining()));
-                    int read;
-                    try {
-                        read = state.channel().read(buffer);
-                    } catch (IOException failure) {
-                        sink.error(failure);
-                        return state;
-                    }
-                    if (read <= 0) {
-                        sink.complete();
-                        return state;
-                    }
-                    buffer.flip();
-                    sink.next(buffer);
-                    return new StreamState(state.channel(), state.remaining() - read);
-                },
-                state -> closeStreamBlocking(state))
-            .subscribeOn(Schedulers.boundedElastic());
-    }
-
-    private record StreamState(FileChannel channel, long remaining) { }
-
-    private StreamState openStreamBlocking(Digest digest, long offset, long length) throws IOException {
-        Path target = resolveBlob(digest);
-        if (!Files.isRegularFile(target)) {
-            return null;
-        }
-        long stored = Files.size(target);
-        if (offset < 0L || length < 0L || offset + length > stored) {
-            throw new IllegalArgumentException(
-                "byte range [" + offset + ", " + (offset + length) + ") is outside the stored content of " + stored);
-        }
-        if (length == 0L) {
-            return null;
-        }
-        FileChannel channel = FileChannel.open(target, StandardOpenOption.READ);
-        channel.position(offset);
-        return new StreamState(channel, length);
-    }
-
-    private void closeStreamBlocking(StreamState state) {
-        if (state == null || state.channel() == null) {
-            return;
-        }
-        try {
-            state.channel().close();
-        } catch (IOException ignored) {
-            // Closing on teardown is best-effort; the Blob file is immutable.
-        }
+        return ChunkedFileStreams.stream(resolveBlob(digest), offset, length);
     }
 
     private byte[] readBlocking(Digest digest) throws IOException {

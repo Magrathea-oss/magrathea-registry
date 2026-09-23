@@ -13,6 +13,7 @@ import dev.magrathea.registry.application.RegistryV2UploadSessionStore;
 import dev.magrathea.registry.application.RepositoryRegistry;
 import dev.magrathea.registry.infrastructure.FilesystemBlobStore;
 import dev.magrathea.registry.infrastructure.FilesystemReferenceStore;
+import dev.magrathea.registry.infrastructure.FilesystemUploadStaging;
 import dev.magrathea.registry.infrastructure.JacksonAlevelMetadataGenerator;
 import dev.magrathea.registry.infrastructure.Sha256ChecksumSidecarGenerator;
 import dev.magrathea.registry.infrastructure.Sha256Digest;
@@ -23,11 +24,13 @@ import dev.magrathea.registry.repositoryapplication.ChecksumSidecarGenerator;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
+import dev.magrathea.registry.repositoryapplication.UploadStaging;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.nio.file.Path;
+import java.time.Duration;
 
 /**
  * Composition root wiring for the Magrathea Registry Spring Boot application.
@@ -135,13 +138,21 @@ public class RegistryCompositionRoot {
     @Bean
     RegistryV2Service registryV2Service(RepositoryRegistry registry, BlobStore blobStore,
             ReferenceStore referenceStore, DigestCalculator digestCalculator,
-            RegistryV2UploadSessionStore sessionStore) {
-        return new RegistryV2Service(registry, blobStore, referenceStore, digestCalculator, sessionStore);
+            RegistryV2UploadSessionStore sessionStore,
+            @Value("${registry.upload.max-size:4294967296}") long maxUploadSize) {
+        return new RegistryV2Service(registry, blobStore, referenceStore, digestCalculator, sessionStore,
+            maxUploadSize);
     }
 
     @Bean
-    RegistryV2UploadSessionStore registryV2UploadSessionStore() {
-        return new RegistryV2UploadSessionStore();
+    UploadStaging uploadStaging(@Value("${registry.data-dir:registry-data}") String dataDir) {
+        return new FilesystemUploadStaging(Path.of(dataDir));
+    }
+
+    @Bean
+    RegistryV2UploadSessionStore registryV2UploadSessionStore(UploadStaging staging,
+            @Value("${registry.upload.session-idle-timeout:15m}") Duration sessionIdleTimeout) {
+        return new RegistryV2UploadSessionStore(staging, sessionIdleTimeout);
     }
 
     @Bean

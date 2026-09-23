@@ -1,5 +1,6 @@
 package dev.magrathea.registry.api.adapter;
 
+import dev.magrathea.registry.application.ArtifactTooLargeException;
 import dev.magrathea.registry.application.RegistryV2DigestMismatchException;
 import dev.magrathea.registry.application.RegistryV2InvalidManifestException;
 import dev.magrathea.registry.application.ManifestDescriptor;
@@ -11,6 +12,7 @@ import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadBus
 import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadRangeException;
 import dev.magrathea.registry.application.RegistryV2UploadSessionStore.ChunkRange;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -249,7 +251,9 @@ public final class RegistryV2Controller {
                         .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/uploads/" + tail.get(2))
                         .<Object>build())
                     .onErrorResume(UploadRangeException.class,
-                        failure -> Mono.just(invalidRange(failure, parsed)));
+                        failure -> Mono.just(invalidRange(failure, parsed)))
+                    .onErrorResume(ArtifactTooLargeException.class,
+                        breach -> Mono.just(payloadTooLarge(breach)));
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
         }).onErrorResume(IllegalArgumentException.class,
@@ -259,7 +263,7 @@ public final class RegistryV2Controller {
 
     @PutMapping("/v2/{*path}")
     public Mono<ResponseEntity<Object>> put(@PathVariable String path,
-            @RequestBody(required = false) byte[] body,
+            @RequestBody(required = false) Flux<DataBuffer> body,
             @RequestParam(required = false) String digest,
             @RequestHeader(value = "Content-Type", defaultValue = MediaType.APPLICATION_JSON_VALUE) String contentType,
             @RequestHeader(value = "Content-Range", required = false) String contentRange,
@@ -268,25 +272,31 @@ public final class RegistryV2Controller {
             NameAndTail parsed = parse(path);
             List<String> tail = parsed.tail();
             if (tail.size() == 3 && tail.get(0).equals("blobs") && tail.get(1).equals("uploads")) {
-                return service.commitUpload(parsed.repositoryId(), parsed.imagePath(), tail.get(2), digest, body,
-                    chunkRange(contentRange))
+                Flux<ByteBuffer> content = body == null
+                    ? Flux.empty() : body.map(RegistryV2Controller::copyOf);
+                return service.commitUpload(parsed.repositoryId(), parsed.imagePath(), tail.get(2), digest,
+                    content, chunkRange(contentRange))
                     .map(result -> ResponseEntity.status(HttpStatus.CREATED)
                         .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
                         .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/sha256:" + result.digest().hex())
                         .<Object>build())
                     .onErrorResume(UploadRangeException.class,
-                        failure -> Mono.just(invalidRange(failure, parsed)));
+                        failure -> Mono.just(invalidRange(failure, parsed)))
+                    .onErrorResume(ArtifactTooLargeException.class,
+                        breach -> Mono.just(payloadTooLarge(breach)));
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
-                byte[] manifestBytes = body == null ? new byte[0] : body;
-                ManifestReferences references = manifestReferences(manifestBytes);
-                return service.putManifest(parsed.repositoryId(), parsed.imagePath(), tail.get(1),
-                    MediaType.parseMediaType(contentType).toString(), manifestBytes, expectedRevision(ifMatch),
-                    references.blobs(), references.children())
-                    .map(result -> ResponseEntity.status(HttpStatus.CREATED)
-                        .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
-                        .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/manifests/sha256:" + result.digest().hex())
-                        .build());
+                return aggregate(body == null ? Flux.empty() : body).flatMap(manifestBytes -> {
+                    ManifestReferences references = manifestReferences(manifestBytes);
+                    return service.putManifest(parsed.repositoryId(), parsed.imagePath(), tail.get(1),
+                        MediaType.parseMediaType(contentType).toString(), manifestBytes, expectedRevision(ifMatch),
+                        references.blobs(), references.children())
+                        .map(result -> ResponseEntity.status(HttpStatus.CREATED)
+                            .header(CONTENT_DIGEST_HEADER, "sha256:" + result.digest().hex())
+                            .header(LOCATION_HEADER,
+                                "/v2/" + parsed.name() + "/manifests/sha256:" + result.digest().hex())
+                            .build());
+                });
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
         }).onErrorResume(RegistryV2DigestMismatchException.class,
@@ -298,6 +308,35 @@ public final class RegistryV2Controller {
         ).onErrorResume(IllegalArgumentException.class,
             e -> Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body((Object) new StoreError("INVALID_PATH", e.getMessage()))));
+    }
+
+    /**
+     * Copies one request buffer to heap memory and releases the pooled original, so the
+     * application port receives a technology-neutral byte buffer it may hold while the
+     * content is staged on disk.
+     */
+    private static ByteBuffer copyOf(DataBuffer buffer) {
+        ByteBuffer view = buffer.asByteBuffer();
+        byte[] copy = new byte[view.remaining()];
+        view.get(copy);
+        DataBufferUtils.release(buffer);
+        return ByteBuffer.wrap(copy);
+    }
+
+    /**
+     * Joins the request body into one byte array. A Manifest document is a small
+     * protocol document this handler validates as a whole, so it is aggregated, while
+     * the Blob body of the same route stays a stream.
+     */
+    private static Mono<byte[]> aggregate(Flux<DataBuffer> body) {
+        return DataBufferUtils.join(body)
+            .map(buffer -> {
+                byte[] bytes = new byte[buffer.readableByteCount()];
+                buffer.read(bytes);
+                DataBufferUtils.release(buffer);
+                return bytes;
+            })
+            .defaultIfEmpty(new byte[0]);
     }
 
     @DeleteMapping("/v2/{*path}")
@@ -381,6 +420,15 @@ public final class RegistryV2Controller {
             .header(LOCATION_HEADER, "/v2/" + parsed.name() + "/blobs/uploads/" + parsed.tail().get(2))
             .header(RANGE_HEADER, "0-" + Math.max(0, failure.offset() - 1))
             .body(new ProtocolErrors(List.of(new ProtocolError("BLOB_UPLOAD_INVALID", failure.getMessage()))));
+    }
+
+    /**
+     * Rejects an Upload Session body that crossed the declared upload capacity. The
+     * use case already discarded the session, so no content reached the store.
+     */
+    private ResponseEntity<Object> payloadTooLarge(ArtifactTooLargeException breach) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+            .body((Object) new StoreError("PAYLOAD_TOO_LARGE", breach.getMessage()));
     }
 
     private ChunkRange chunkRange(String value) {

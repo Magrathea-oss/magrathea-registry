@@ -47,6 +47,15 @@ final class RegistryV2HttpFixture implements AutoCloseable {
         startApplication();
     }
 
+    /**
+     * The data directory this fixture started the Registry over, so a scenario that
+     * qualifies staging retention can inspect what is left on disk. Test-only view of
+     * scenario-owned state; no production bean is replaced.
+     */
+    java.nio.file.Path dataDirectory() {
+        return dataDirectory;
+    }
+
     void requireMounted(String repositoryId) {
         context.getBean(RepositoryRegistry.class).find(repositoryId)
             .orElseThrow(() -> new AssertionError("Repository was not mounted: " + repositoryId));

@@ -1,7 +1,10 @@
 package dev.magrathea.registry.repositoryapplication;
 
 import dev.magrathea.registry.domain.Digest;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+
+import java.nio.ByteBuffer;
 
 /**
  * Application port for computing the Registry digest of content (REQ-MVN-001).
@@ -23,4 +26,14 @@ public interface DigestCalculator {
      * @return a {@code Mono} resolving to the canonical {@link Digest} (0..1)
      */
     Mono<Digest> compute(byte[] bytes);
+
+    /**
+     * Computes the Registry digest of streamed content without materializing it. The
+     * streamed and the buffered computation are the same policy: identical bytes must
+     * produce the identical content address.
+     *
+     * @param content a cold {@code Flux} of byte buffers (0..N)
+     * @return a {@code Mono} resolving to the canonical {@link Digest} (0..1)
+     */
+    Mono<Digest> computeStreamed(Flux<ByteBuffer> content);
 }

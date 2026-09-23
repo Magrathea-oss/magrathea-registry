@@ -2,6 +2,7 @@ package dev.magrathea.registry.acceptance;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.cucumber.java.After;
+import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -46,6 +47,124 @@ public class RegistryV2UploadSteps {
         }
         patched = registry.request("PATCH", location, bytes(chunk), "Content-Type", "application/octet-stream");
         status(patched, 202);
+    }
+
+    private byte[] streamed;
+    private String streamedDigest;
+    private String abandonedUpload;
+    private String abandonedDigest;
+    private String oversizedLocation;
+    private transient HttpResponse<byte[]> oversizedCommit;
+
+    @Given("an Upload Session for image {string} accepts a streamed final body under a lowered in-memory limit with a declared capacity of {int} MiB")
+    public void uploadSessionUnderLimits(String image, int capacityMebib) throws Exception {
+        name = image;
+        registry.withProperty("spring.codec.max-in-memory-size", "1MB");
+        registry.withProperty("registry.upload.max-size", String.valueOf(capacityMebib * 1048576L));
+        registry.start();
+        started = registry.request("POST", "/v2/" + name + "/blobs/uploads/");
+        status(started, 202);
+        location = header(started, "Location");
+    }
+
+    @When("the client commits a final chunk of {int} MiB")
+    public void commitMebibFinalChunk(int mebib) throws Exception {
+        streamed = pattern(mebib * 1048576);
+        streamedDigest = digest(streamed);
+        committed = registry.request("PUT", location + "?digest=" + streamedDigest, streamed,
+            "Content-Type", "application/octet-stream");
+    }
+
+    @Then("the Registry publishes the committed {int} MiB Blob and serves it unchanged")
+    public void publishesAndServesCommittedMebibBlob(int mebib) throws Exception {
+        status(committed, 201);
+        equal(streamedDigest, header(committed, "Docker-Content-Digest"), "committed Docker-Content-Digest");
+        HttpResponse<byte[]> served = registry.request("GET", "/v2/" + name + "/blobs/" + streamedDigest);
+        status(served, 200);
+        if (!Arrays.equals(streamed, served.body())) {
+            throw new AssertionError("The served Blob differs from the committed content");
+        }
+    }
+
+    @And("the Registry rejects a final chunk of {int} MiB against the declared capacity with a typed error")
+    public void rejectsOversizedFinalChunk(int mebib) throws Exception {
+        HttpResponse<byte[]> another = registry.request("POST", "/v2/" + name + "/blobs/uploads/");
+        status(another, 202);
+        oversizedLocation = header(another, "Location");
+        byte[] content = pattern(mebib * 1048576);
+        String oversizedDigest = digest(content);
+        oversizedCommit = registry.request("PUT", oversizedLocation + "?digest=" + oversizedDigest, content,
+            "Content-Type", "application/octet-stream");
+        status(oversizedCommit, 413);
+        String body = new String(oversizedCommit.body(), java.nio.charset.StandardCharsets.UTF_8);
+        if (!body.contains("PAYLOAD_TOO_LARGE")) {
+            throw new AssertionError("The oversized commit reported no typed capacity error: " + body);
+        }
+        attemptedDigest = oversizedDigest;
+    }
+
+    @And("the rejected commit publishes nothing, discards its Upload Session and leaves the earlier Blob served")
+    public void rejectedCommitPublishesNothing() throws Exception {
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + attemptedDigest), 404);
+        status(registry.request("GET", oversizedLocation), 404);
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + streamedDigest), 200);
+    }
+
+    @Given("an Upload Session for image {string} stages on disk with an idle timeout of {int} millisecond")
+    public void uploadSessionWithIdleTimeout(String image, int timeoutMillis) throws Exception {
+        name = image;
+        registry.withProperty("registry.upload.session-idle-timeout", timeoutMillis + "ms");
+        registry.start();
+        started = registry.request("POST", "/v2/" + name + "/blobs/uploads/");
+        status(started, 202);
+        location = header(started, "Location");
+        abandonedUpload = location.substring(location.lastIndexOf('/') + 1);
+    }
+
+    @When("a client abandons that Upload Session after appending a chunk and a second Upload Session is started")
+    public void abandonSessionAndStartAnother() throws Exception {
+        prefix = "first-";
+        patched = registry.request("PATCH", location, bytes(prefix), "Content-Type", "application/octet-stream");
+        status(patched, 202);
+        abandonedDigest = digest(bytes(prefix));
+        Thread.sleep(200L);
+        status(registry.request("POST", "/v2/" + name + "/blobs/uploads/"), 202);
+    }
+
+    @Then("the Registry reclaims the staged bytes of the abandoned Upload Session")
+    public void stagedBytesAreReclaimed() throws Exception {
+        java.nio.file.Path staging = registry.dataDirectory().resolve("uploads");
+        List<String> names = new ArrayList<>();
+        if (java.nio.file.Files.isDirectory(staging)) {
+            try (java.util.stream.Stream<java.nio.file.Path> entries = java.nio.file.Files.list(staging)) {
+                entries.forEach(p -> names.add(p.getFileName().toString()));
+            }
+        }
+        if (names.contains(abandonedUpload + ".staged")) {
+            throw new AssertionError("The abandoned Upload Session still holds staged bytes: " + names);
+        }
+    }
+
+    @And("the abandoned Upload Session is unavailable to GET PATCH PUT and DELETE while its content stays unpublished")
+    public void abandonedSessionUnavailable() throws Exception {
+        status(registry.request("GET", location), 404);
+        status(registry.request("PATCH", location, bytes("x-"), "Content-Type", "application/octet-stream"), 404);
+        status(registry.request("PUT", location + "?digest=" + abandonedDigest, new byte[0],
+            "Content-Type", "application/octet-stream"), 404);
+        status(registry.request("DELETE", location), 404);
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + abandonedDigest), 404);
+    }
+
+    /**
+     * Deterministic content of an arbitrary size, so a committed MiB-scale body can
+     * be compared byte for byte without a random fixture.
+     */
+    private byte[] pattern(int size) {
+        byte[] content = new byte[size];
+        for (int i = 0; i < size; i++) {
+            content[i] = (byte) (i % 251);
+        }
+        return content;
     }
 
     @When("the client commits final chunk {string} with the SHA-256 Digest of {string}")

@@ -9,6 +9,7 @@ import dev.magrathea.registry.repositoryapplication.ReferenceEntry;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -36,20 +37,37 @@ public final class RegistryV2Service {
     /** Protocol version advertised by the Registry V2 API version check. */
     public static final String API_VERSION = "registry/2.0";
 
+    /** Default declared upload capacity of an Upload Session: 4 GiB. */
+    private static final long DEFAULT_MAX_UPLOAD_SIZE = 4L * 1024 * 1024 * 1024;
+
     private final RepositoryRegistry registry;
     private final BlobStore blobStore;
     private final ReferenceStore referenceStore;
     private final DigestCalculator digestCalculator;
     private final RegistryV2UploadSessionStore sessionStore;
+    private final long maxUploadSize;
 
     public RegistryV2Service(RepositoryRegistry registry, BlobStore blobStore,
             ReferenceStore referenceStore, DigestCalculator digestCalculator,
             RegistryV2UploadSessionStore sessionStore) {
+        this(registry, blobStore, referenceStore, digestCalculator, sessionStore,
+            DEFAULT_MAX_UPLOAD_SIZE);
+    }
+
+    /**
+     * @param maxUploadSize the declared upload capacity an Upload Session may
+     *            accumulate, enforced on the staged byte count rather than on request
+     *            memory
+     */
+    public RegistryV2Service(RepositoryRegistry registry, BlobStore blobStore,
+            ReferenceStore referenceStore, DigestCalculator digestCalculator,
+            RegistryV2UploadSessionStore sessionStore, long maxUploadSize) {
         this.registry = registry;
         this.blobStore = blobStore;
         this.referenceStore = referenceStore;
         this.digestCalculator = digestCalculator;
         this.sessionStore = sessionStore;
+        this.maxUploadSize = maxUploadSize;
     }
 
     /** The Registry V2 API version (the {@code /v2/} API version check). */
@@ -67,7 +85,7 @@ public final class RegistryV2Service {
     public Mono<String> startUpload(String repositoryId, String imagePath) {
         return Mono.defer(() -> {
             requireHosted(repositoryId);
-            return Mono.just(sessionStore.start(repositoryId, imagePath));
+            return sessionStore.start(repositoryId, imagePath);
         });
     }
 
@@ -104,57 +122,105 @@ public final class RegistryV2Service {
     }
 
     /**
-     * Appends a chunk to an upload session and returns the accumulated offset.
+     * Appends a chunk to the staged content of an upload session and returns the
+     * accumulated offset. The staged byte count is the capacity decision: an Upload
+     * Session that would exceed the declared capacity is discarded and publishes
+     * nothing, so rejected content stays outside the store.
      *
      * @param uploadId the upload session id
      * @param chunk    the chunk bytes
      * @return a {@code Mono} resolving to the accumulated byte count (0..1)
      */
-    public Mono<Integer> appendChunk(String repositoryId, String imagePath, String uploadId,
+    public Mono<Long> appendChunk(String repositoryId, String imagePath, String uploadId,
             byte[] chunk, RegistryV2UploadSessionStore.ChunkRange range) {
-        return Mono.defer(() -> Mono.just(sessionStore.append(repositoryId, imagePath, uploadId, chunk, range)));
+        return sessionStore.append(repositoryId, imagePath, uploadId, chunk, range)
+            .flatMap(offset -> {
+                if (offset <= maxUploadSize) {
+                    return Mono.just(offset);
+                }
+                return sessionStore.cancel(repositoryId, imagePath, uploadId)
+                    .then(Mono.error(new ArtifactTooLargeException(offset, maxUploadSize)));
+            });
     }
 
-    public Mono<Integer> uploadOffset(String repositoryId, String imagePath, String uploadId) {
-        return Mono.fromSupplier(() -> sessionStore.offset(repositoryId, imagePath, uploadId));
+    public Mono<Long> uploadOffset(String repositoryId, String imagePath, String uploadId) {
+        return sessionStore.offset(repositoryId, imagePath, uploadId);
     }
 
     public Mono<Void> cancelUpload(String repositoryId, String imagePath, String uploadId) {
-        return Mono.fromRunnable(() -> sessionStore.cancel(repositoryId, imagePath, uploadId));
+        return sessionStore.cancel(repositoryId, imagePath, uploadId);
     }
 
     /**
-     * Commits an upload session: computes the Registry digest of the content,
-     * verifies it against the client-supplied digest, and stores the immutable
-     * Blob plus its reference.
+     * Commits an upload session: stages the streamed final body behind the accepted
+     * chunks, computes the Registry digest of the staged content without materializing
+     * it, verifies it against the client-supplied digest, and stores the immutable Blob
+     * plus its reference by streaming the staged resource into the content-addressed
+     * store.
      *
-     * <p>The final PUT body is appended to all accepted PATCH chunks. An empty
-     * session also supports sending the entire Blob in that final request.</p>
+     * <p>The final PUT body is streamed, so a monolithic upload - the shape a client
+     * sends when it PUTs the whole Blob in one request - is never resident in memory.
+     * A body that crosses the declared capacity cancels the upstream read, discards the
+     * session and publishes nothing. A digest mismatch rolls the staged resource back to
+     * the accepted prefix, so the session stays resumable.</p>
      *
      * @param uploadId     the upload session id
      * @param clientDigest the client-supplied digest (e.g. {@code sha256:...})
-     * @param body         the request body bytes (may be empty for the chunked flow)
+     * @param finalChunk   the streamed request body of the final PUT (0..N)
      * @return a {@code Mono} resolving to the committed Blob digest (0..1);
      *         errors with {@link RegistryV2DigestMismatchException} on a mismatch
      */
     public Mono<RegistryV2UploadResult> commitUpload(String repositoryId, String imagePath,
-            String uploadId, String clientDigest, byte[] body, RegistryV2UploadSessionStore.ChunkRange range) {
-        return Mono.using(
-            () -> sessionStore.beginCommit(repositoryId, imagePath, uploadId, body, range),
-            commit -> digestCalculator.compute(commit.bytes())
-                .flatMap(computed -> {
-                    String expected = "sha256:" + computed.hex();
-                    if (!expected.equals(clientDigest)) {
-                        return Mono.error(new RegistryV2DigestMismatchException(expected, clientDigest));
-                    }
-                    return blobStore.store(computed, commit.bytes())
-                        .then(referenceStore.publish(repositoryId,
-                            List.of(new ReferenceEntry(blobPath(imagePath, computed.hex()), computed))))
-                        .thenReturn(new RegistryV2UploadResult(computed));
-                })
-                .doOnSuccess(ignored -> commit.published()),
-            RegistryV2UploadSessionStore.Commit::close);
+            String uploadId, String clientDigest, Flux<ByteBuffer> finalChunk,
+            RegistryV2UploadSessionStore.ChunkRange range) {
+        return Mono.defer(() -> {
+            requireHosted(repositoryId);
+            return Mono.usingWhen(sessionStore.beginCommit(repositoryId, imagePath, uploadId, range),
+                commit -> commitBody(commit, repositoryId, imagePath, clientDigest, range, finalChunk),
+                commit -> rollback(commit));
+        });
+    }
 
+    /**
+     * Stages and publishes one claimed commit. The capacity guard bounds the streamed
+     * final body by what the declared capacity still allows, so the staged byte count
+     * cannot pass it, and a breach abandons the session instead of leaving the
+     * oversized content staged.
+     */
+    private Mono<RegistryV2UploadResult> commitBody(RegistryV2UploadSessionStore.Commit commit,
+            String repositoryId, String imagePath, String clientDigest,
+            RegistryV2UploadSessionStore.ChunkRange range, Flux<ByteBuffer> finalChunk) {
+        long accepted = commit.stagedSize();
+        Flux<ByteBuffer> bounded = UploadCapacity.limit(finalChunk,
+            Math.max(0L, maxUploadSize - accepted), maxUploadSize);
+        return commit.appendFinal(bounded, range)
+            .onErrorResume(ArtifactTooLargeException.class, breach -> {
+                commit.abandon();
+                return Mono.error(breach);
+            })
+            .then(Mono.defer(() -> publishStaged(commit, repositoryId, imagePath, clientDigest)))
+            .doOnSuccess(ignored -> commit.published());
+    }
+
+    private Mono<RegistryV2UploadResult> publishStaged(RegistryV2UploadSessionStore.Commit commit,
+            String repositoryId, String imagePath, String clientDigest) {
+        return digestCalculator.computeStreamed(commit.content())
+            .flatMap(computed -> {
+                String expected = "sha256:" + computed.hex();
+                if (!expected.equals(clientDigest)) {
+                    return Mono.error(new RegistryV2DigestMismatchException(expected, clientDigest));
+                }
+                return blobStore.storeStreamed(commit.content())
+                    .flatMap(stored -> referenceStore.publish(repositoryId,
+                        List.of(new ReferenceEntry(blobPath(imagePath, stored.hex()), stored)))
+                        .thenReturn(new RegistryV2UploadResult(stored)));
+            });
+    }
+
+    private Mono<Void> rollback(RegistryV2UploadSessionStore.Commit commit) {
+        return Mono.fromRunnable(commit::close)
+            .subscribeOn(Schedulers.boundedElastic())
+            .then();
     }
 
     /** Bounded catalog page projection over the mounted Repository ids; no persistence read. */

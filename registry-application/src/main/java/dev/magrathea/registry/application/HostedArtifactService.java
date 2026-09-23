@@ -18,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Application use case for hosted artifact storage by Native Path (REQ-MVN-001),
@@ -140,28 +139,10 @@ public final class HostedArtifactService {
             if (declaredSize > maxUploadSize) {
                 return Mono.error(new ArtifactTooLargeException(declaredSize, maxUploadSize));
             }
-            return blobStore.storeStreamed(capacityLimited(content))
+            return blobStore.storeStreamed(UploadCapacity.limit(content, maxUploadSize, maxUploadSize))
                 .flatMap(artifactDigest -> generateAndStoreDocs(artifactDigest, basename, path)
                     .flatMap(docs -> publish(repositoryId, path, sidecarPath, metadataPath,
                         artifactDigest, docs)));
-        });
-    }
-
-    /**
-     * Wraps {@code content} so the emission that crosses the declared upload capacity
-     * errors and cancels the upstream stream, keeping the staged bytes within the
-     * capacity. The received count is per subscription, never shared across them.
-     */
-    private Flux<ByteBuffer> capacityLimited(Flux<ByteBuffer> content) {
-        return Flux.defer(() -> {
-            AtomicLong received = new AtomicLong();
-            return content.concatMap(chunk -> {
-                long total = received.addAndGet(chunk.remaining());
-                if (total > maxUploadSize) {
-                    return Mono.error(new ArtifactTooLargeException(total, maxUploadSize));
-                }
-                return Mono.just(chunk);
-            });
         });
     }
 

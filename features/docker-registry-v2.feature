@@ -13,6 +13,8 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
   - A Manifest is stored by image path and referenced by a Tag or Digest ref.
   - A Manifest may be published only when every Blob it references (its config and layers) is already published for the same Repository and image path.
   - A Blob upload uses an Upload Session: POST starts it, PATCH appends chunks, PUT commits it with a Digest.
+  - An Upload Session stages accepted content on disk rather than in request memory, its cumulative size is bounded by the declared upload capacity, and a session that exceeds that capacity is rejected with a typed error, discarded and publishes nothing.
+  - Staged bytes left by an abandoned Upload Session are reclaimed, and the abandoned session is unavailable to GET, PATCH, PUT and DELETE afterwards.
   - A Blob upload may instead be a cross-Repository mount: the Registry reuses the Digest the source Docker name publishes and adds only a Repository-scoped reference for the target image path.
   - Blob and Manifest reads return the Registry-computed content digest header and 404 when the address is absent.
   - A Blob read answers a partial Range request with 206, the exact requested span and the stored total in Content-Range; an unsatisfiable range answers 416 with that total, and a malformed range is ignored in favour of the whole Blob.
@@ -34,6 +36,21 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     When the client commits final chunk "last" with the SHA-256 Digest of "first-last"
     Then the Registry publishes Blob content "first-last" with its computed Digest
     And the upload responses identify the session, accepted byte range and published Blob Location
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Commit a Blob upload beyond the in-memory body limit within a declared capacity
+    Given an Upload Session for image "docker-releases/real-image" accepts a streamed final body under a lowered in-memory limit with a declared capacity of 8 MiB
+    When the client commits a final chunk of 2 MiB
+    Then the Registry publishes the committed 2 MiB Blob and serves it unchanged
+    And the Registry rejects a final chunk of 9 MiB against the declared capacity with a typed error
+    And the rejected commit publishes nothing, discards its Upload Session and leaves the earlier Blob served
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Reclaim staging left by an abandoned Upload Session
+    Given an Upload Session for image "docker-releases/real-image" stages on disk with an idle timeout of 1 millisecond
+    When a client abandons that Upload Session after appending a chunk and a second Upload Session is started
+    Then the Registry reclaims the staged bytes of the abandoned Upload Session
+    And the abandoned Upload Session is unavailable to GET PATCH PUT and DELETE while its content stays unpublished
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Mount a Blob published by another hosted Repository without uploading it

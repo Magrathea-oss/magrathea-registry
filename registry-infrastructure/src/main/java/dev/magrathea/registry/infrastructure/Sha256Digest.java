@@ -2,9 +2,11 @@ package dev.magrathea.registry.infrastructure;
 
 import dev.magrathea.registry.domain.Digest;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -31,6 +33,27 @@ public final class Sha256Digest implements DigestCalculator {
     private Digest computeBlocking(byte[] bytes) {
         MessageDigest md = newDigest();
         return new Digest(hex(md.digest(bytes)));
+    }
+
+    /**
+     * Updates one {@code MessageDigest} provider chunk by chunk over the streamed
+     * content and reports the digest when the stream ends. The provider is the same
+     * maintained "SHA-256" instance the buffered and the streamed write paths use, so
+     * a streamed read cannot drift from a buffered one on identical bytes.
+     */
+    @Override
+    public Mono<Digest> computeStreamed(Flux<ByteBuffer> content) {
+        return Mono.fromCallable(Sha256Digest::newDigest)
+            .subscribeOn(Schedulers.boundedElastic())
+            .flatMap(md -> Flux.from(content)
+                .doOnNext(chunk -> update(md, chunk))
+                .then(Mono.fromSupplier(() -> new Digest(hex(md.digest())))));
+    }
+
+    private void update(MessageDigest md, ByteBuffer chunk) {
+        byte[] bytes = new byte[chunk.remaining()];
+        chunk.get(bytes);
+        md.update(bytes);
     }
 
     /**
