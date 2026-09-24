@@ -39,18 +39,22 @@ public final class RegistryV2UploadSessionStore {
         this.idleTimeout = Objects.requireNonNull(idleTimeout, "idleTimeout");
     }
 
-    /** Identity equality is intentional: cleanup may only release its own commit claim. */
+    /**
+     * Identity equality is intentional: cleanup may only release its own claim, and a
+     * claim means one in-flight streamed write owns the session - a chunk append or a
+     * commit.
+     */
     private static final class State {
         private final String repositoryId;
         private final String imagePath;
         private final long offset;
-        private final boolean committing;
+        private final boolean claimed;
 
-        private State(String repositoryId, String imagePath, long offset, boolean committing) {
+        private State(String repositoryId, String imagePath, long offset, boolean claimed) {
             this.repositoryId = repositoryId;
             this.imagePath = imagePath;
             this.offset = offset;
-            this.committing = committing;
+            this.claimed = claimed;
         }
     }
 
@@ -73,26 +77,6 @@ public final class RegistryV2UploadSessionStore {
             sessions.put(id, new State(repositoryId, imagePath, 0L, false));
             return id;
         }).subscribeOn(Schedulers.boundedElastic());
-    }
-
-    /**
-     * Appends an accepted chunk to the staged content and reports the new offset.
-     */
-    public Mono<Long> append(String repositoryId, String imagePath, String id, byte[] chunk,
-            ChunkRange range) {
-        return Mono.fromCallable(() -> {
-            State updated = sessions.compute(id, (key, state) -> {
-                requireOpen(state, repositoryId, imagePath);
-                long offset = stagedSize(id);
-                requireRange(offset, chunk, range);
-                staging.append(id, chunk);
-                return new State(repositoryId, imagePath, staging.size(id), false);
-            });
-            return updated.offset;
-        })
-            .subscribeOn(Schedulers.boundedElastic())
-            .onErrorResume(StagedUploadNotFoundException.class,
-                absent -> Mono.error(new UploadUnknownException()));
     }
 
     /** The accepted offset, read from the staged content rather than from a copy in memory. */
@@ -134,6 +118,98 @@ public final class RegistryV2UploadSessionStore {
             .subscribeOn(Schedulers.boundedElastic())
             .onErrorResume(StagedUploadNotFoundException.class,
                 absent -> Mono.error(new UploadUnknownException()));
+    }
+
+    /**
+     * Claims a session for one streamed chunk append, keeping the accepted prefix
+     * staged. The chunk body is streamed into the staged resource by the returned
+     * {@link ChunkAppend}, because its length is only known once the request body has
+     * been read.
+     */
+    public Mono<ChunkAppend> beginChunk(String repositoryId, String imagePath, String id,
+            ChunkRange range) {
+        return Mono.fromCallable(() -> sessions.compute(id, (key, state) -> {
+            requireOpen(state, repositoryId, imagePath);
+            long offset = stagedSize(id);
+            requireOpeningRange(offset, range);
+            return new State(repositoryId, imagePath, offset, true);
+        }))
+            .map(claimed -> new ChunkAppend(id, claimed))
+            .subscribeOn(Schedulers.boundedElastic())
+            .onErrorResume(StagedUploadNotFoundException.class,
+                absent -> Mono.error(new UploadUnknownException()));
+    }
+
+    /**
+     * The staging operations of a claimed chunk append. The claim keeps the accepted
+     * prefix stable while the chunk body is streamed, the accumulated offset is released
+     * once the declared range matches the bytes that arrived, and {@link #close()} rolls
+     * that body back to the accepted prefix so the session stays resumable.
+     */
+    public final class ChunkAppend implements AutoCloseable {
+
+        private final String id;
+        private final State claimed;
+        private boolean released;
+
+        private ChunkAppend(String id, State claimed) {
+            this.id = id;
+            this.claimed = claimed;
+        }
+
+        /** The accepted offset this chunk starts at. */
+        public long offset() {
+            return claimed.offset;
+        }
+
+        /**
+         * Stages the streamed chunk and verifies its declared range against the bytes
+         * that arrived, rolling the staged resource back to the accepted prefix when the
+         * declaration does not match.
+         */
+        public Mono<Void> append(Flux<ByteBuffer> chunk, ChunkRange range) {
+            return staging.appendStream(id, chunk)
+                .subscribeOn(Schedulers.boundedElastic())
+                .then(Mono.<Void>fromRunnable(() -> releaseVerified(range)));
+        }
+
+        /** The staged byte count behind the accepted prefix. */
+        public long stagedSize() {
+            return staging.size(id);
+        }
+
+        /** Removes the session and its staged content without accepting the chunk. */
+        public void abandon() {
+            staging.discard(id);
+            sessions.remove(id, claimed);
+            released = true;
+        }
+
+        @Override
+        public void close() {
+            if (!released) {
+                rollbackToAcceptedPrefix();
+            }
+        }
+
+        private void releaseVerified(ChunkRange range) {
+            long after = staging.size(id);
+            if (range instanceof ChunkRange.Inclusive) {
+                ChunkRange.Inclusive declared = (ChunkRange.Inclusive) range;
+                long expectedEnd = claimed.offset + (after - claimed.offset) - 1L;
+                if (declared.start() != claimed.offset || declared.end() != expectedEnd) {
+                    rollbackToAcceptedPrefix();
+                    throw new UploadRangeException(claimed.offset);
+                }
+            }
+            sessions.replace(id, claimed, new State(claimed.repositoryId, claimed.imagePath, after, false));
+            released = true;
+        }
+
+        private void rollbackToAcceptedPrefix() {
+            rollbackClaim(id, claimed);
+            released = true;
+        }
     }
 
     /**
@@ -189,14 +265,7 @@ public final class RegistryV2UploadSessionStore {
             if (!sessions.containsKey(id)) {
                 return;
             }
-            try {
-                staging.truncate(id, claimed.offset);
-            } catch (StagedUploadNotFoundException absent) {
-                sessions.remove(id, claimed);
-                return;
-            }
-            sessions.replace(id, claimed,
-                new State(claimed.repositoryId, claimed.imagePath, claimed.offset, false));
+            rollbackClaim(id, claimed);
         }
 
         private void verifyFinal(ChunkRange range) {
@@ -219,17 +288,24 @@ public final class RegistryV2UploadSessionStore {
         return staging.size(id);
     }
 
-    private void requireRange(long offset, byte[] chunk, ChunkRange range) {
-        int length = chunk == null ? 0 : chunk.length;
-        boolean matches = switch (range) {
-            case ChunkRange.Unspecified ignored -> true;
-            case ChunkRange.Malformed ignored -> false;
-            case ChunkRange.Inclusive(long start, long end) -> start == offset && end >= start
-                && end == offset + length - 1L;
-        };
-        if (!matches) {
-            throw new UploadRangeException(offset);
+    /**
+     * Rolls a claimed staged resource back to the offset its claim accepted and releases
+     * the claim, so a rejected streamed write leaves the session resumable. A staged
+     * resource that is already gone means the session was reclaimed meanwhile, and the
+     * claim is simply dropped.
+     */
+    private void rollbackClaim(String id, State claimed) {
+        if (!sessions.containsKey(id)) {
+            return;
         }
+        try {
+            staging.truncate(id, claimed.offset);
+        } catch (StagedUploadNotFoundException absent) {
+            sessions.remove(id, claimed);
+            return;
+        }
+        sessions.replace(id, claimed,
+            new State(claimed.repositoryId, claimed.imagePath, claimed.offset, false));
     }
 
     /**
@@ -253,7 +329,7 @@ public final class RegistryV2UploadSessionStore {
                 || !state.imagePath.equals(imagePath)) {
             throw new UploadUnknownException();
         }
-        if (state.committing) {
+        if (state.claimed) {
             throw new UploadBusyException();
         }
     }
@@ -279,10 +355,10 @@ public final class RegistryV2UploadSessionStore {
         }
     }
 
-    /** Typed application concurrency failure while publication owns the session. */
+    /** Typed application concurrency failure while another request owns the session. */
     public static final class UploadBusyException extends RuntimeException {
         public UploadBusyException() {
-            super("Upload Session is committing");
+            super("Upload Session is owned by another request");
         }
     }
 }

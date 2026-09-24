@@ -15,6 +15,7 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
   - A Blob upload uses an Upload Session: POST starts it, PATCH appends chunks, PUT commits it with a Digest.
   - An Upload Session stages accepted content on disk rather than in request memory, its cumulative size is bounded by the declared upload capacity, and a session that exceeds that capacity is rejected with a typed error, discarded and publishes nothing.
   - Staged bytes left by an abandoned Upload Session are reclaimed, and the abandoned session is unavailable to GET, PATCH, PUT and DELETE afterwards.
+  - A PATCH chunk body is streamed into the staged content, so an accepted chunk is bounded by the declared upload capacity rather than by the in-memory body limit, and a chunk that crosses that capacity is rejected without publishing anything.
   - A Blob upload may instead be a cross-Repository mount: the Registry reuses the Digest the source Docker name publishes and adds only a Repository-scoped reference for the target image path.
   - Blob and Manifest reads return the Registry-computed content digest header and 404 when the address is absent.
   - A Blob read answers a partial Range request with 206, the exact requested span and the stored total in Content-Range; an unsatisfiable range answers 416 with that total, and a malformed range is ignored in favour of the whole Blob.
@@ -51,6 +52,16 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     When a client abandons that Upload Session after appending a chunk and a second Upload Session is started
     Then the Registry reclaims the staged bytes of the abandoned Upload Session
     And the abandoned Upload Session is unavailable to GET PATCH PUT and DELETE while its content stays unpublished
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Append a chunk beyond the in-memory body limit within a declared capacity
+    Given an Upload Session for image "docker-releases/real-image" accepts a streamed chunk under a lowered in-memory limit with a declared capacity of 8 MiB
+    When a client appends a chunk of 3 MiB at the acknowledged offset
+    Then the Registry accepts the streamed chunk and reports the accumulated range
+    When the client commits the staged content with its SHA-256 Digest
+    Then the Registry publishes the committed 3 MiB Blob and serves it unchanged
+    And the Registry rejects a chunk of 9 MiB at the acknowledged offset against the declared capacity with a typed error
+    And the rejected chunk publishes nothing and discards its Upload Session
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Mount a Blob published by another hosted Repository without uploading it

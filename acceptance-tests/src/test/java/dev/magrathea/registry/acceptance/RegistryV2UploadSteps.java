@@ -155,6 +155,66 @@ public class RegistryV2UploadSteps {
         status(registry.request("GET", "/v2/" + name + "/blobs/" + abandonedDigest), 404);
     }
 
+    private long stagedOffset;
+    private byte[] chunked;
+
+    @Given("an Upload Session for image {string} accepts a streamed chunk under a lowered in-memory limit with a declared capacity of {int} MiB")
+    public void uploadSessionForStreamedChunk(String image, int capacityMebib) throws Exception {
+        name = image;
+        registry.withProperty("spring.codec.max-in-memory-size", "1MB");
+        registry.withProperty("registry.upload.max-size", String.valueOf(capacityMebib * 1048576L));
+        registry.start();
+        started = registry.request("POST", "/v2/" + name + "/blobs/uploads/");
+        status(started, 202);
+        location = header(started, "Location");
+    }
+
+    @When("a client appends a chunk of {int} MiB at the acknowledged offset")
+    public void appendMebibChunk(int mebib) throws Exception {
+        chunked = pattern(mebib * 1048576);
+        String span = stagedOffset + "-" + (stagedOffset + chunked.length - 1L);
+        patched = registry.request("PATCH", location, chunked,
+            "Content-Type", "application/octet-stream", "Content-Range", span);
+    }
+
+    @Then("the Registry accepts the streamed chunk and reports the accumulated range")
+    public void acceptedStreamedChunk() {
+        status(patched, 202);
+        stagedOffset += chunked.length;
+        equal("0-" + (stagedOffset - 1L), header(patched, "Range"), "accumulated chunk range");
+        streamed = chunked;
+    }
+
+    @When("the client commits the staged content with its SHA-256 Digest")
+    public void commitStagedContent() throws Exception {
+        streamedDigest = digest(streamed);
+        committed = registry.request("PUT", location + "?digest=" + streamedDigest, new byte[0],
+            "Content-Type", "application/octet-stream");
+    }
+
+    @And("the Registry rejects a chunk of {int} MiB at the acknowledged offset against the declared capacity with a typed error")
+    public void rejectsOversizedChunk(int mebib) throws Exception {
+        HttpResponse<byte[]> another = registry.request("POST", "/v2/" + name + "/blobs/uploads/");
+        status(another, 202);
+        oversizedLocation = header(another, "Location");
+        byte[] content = pattern(mebib * 1048576);
+        attemptedDigest = digest(content);
+        HttpResponse<byte[]> oversize = registry.request("PATCH", oversizedLocation, content,
+            "Content-Type", "application/octet-stream", "Content-Range", "0-" + (content.length - 1L));
+        status(oversize, 413);
+        String body = new String(oversize.body(), java.nio.charset.StandardCharsets.UTF_8);
+        if (!body.contains("PAYLOAD_TOO_LARGE")) {
+            throw new AssertionError("The oversized chunk reported no typed capacity error: " + body);
+        }
+    }
+
+    @And("the rejected chunk publishes nothing and discards its Upload Session")
+    public void rejectedChunkPublishesNothing() throws Exception {
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + attemptedDigest), 404);
+        status(registry.request("GET", oversizedLocation), 404);
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + streamedDigest), 200);
+    }
+
     /**
      * Deterministic content of an arbitrary size, so a committed MiB-scale body can
      * be compared byte for byte without a random fixture.

@@ -122,25 +122,42 @@ public final class RegistryV2Service {
     }
 
     /**
-     * Appends a chunk to the staged content of an upload session and returns the
-     * accumulated offset. The staged byte count is the capacity decision: an Upload
-     * Session that would exceed the declared capacity is discarded and publishes
-     * nothing, so rejected content stays outside the store.
+     * Appends a streamed chunk to the staged content of an upload session and returns
+     * the accumulated offset. The chunk body is streamed into the staged resource behind
+     * a session claim, so the request body is never materialized, and the declared range
+     * is verified against the bytes that arrived rather than against a pre-read length.
+     * The staged byte count is the capacity decision: a chunk that would exceed the
+     * declared capacity cancels the request body, discards the session and publishes
+     * nothing, and a range that does not match rolls the staged resource back to the
+     * accepted prefix so the session stays resumable.
      *
      * @param uploadId the upload session id
-     * @param chunk    the chunk bytes
+     * @param chunk    the streamed request body of the PATCH (0..N)
      * @return a {@code Mono} resolving to the accumulated byte count (0..1)
      */
     public Mono<Long> appendChunk(String repositoryId, String imagePath, String uploadId,
-            byte[] chunk, RegistryV2UploadSessionStore.ChunkRange range) {
-        return sessionStore.append(repositoryId, imagePath, uploadId, chunk, range)
-            .flatMap(offset -> {
-                if (offset <= maxUploadSize) {
-                    return Mono.just(offset);
-                }
-                return sessionStore.cancel(repositoryId, imagePath, uploadId)
-                    .then(Mono.error(new ArtifactTooLargeException(offset, maxUploadSize)));
-            });
+            Flux<ByteBuffer> chunk, RegistryV2UploadSessionStore.ChunkRange range) {
+        return Mono.usingWhen(sessionStore.beginChunk(repositoryId, imagePath, uploadId, range),
+            append -> appendChunkBody(append, chunk, range),
+            append -> rollback(append));
+    }
+
+    /**
+     * Stages one claimed chunk append. The capacity guard bounds the streamed body by
+     * the declared capacity counted from the accepted prefix, so the staged byte count
+     * cannot pass it, and a breach discards the session instead of leaving the oversized
+     * content staged.
+     */
+    private Mono<Long> appendChunkBody(RegistryV2UploadSessionStore.ChunkAppend append,
+            Flux<ByteBuffer> chunk, RegistryV2UploadSessionStore.ChunkRange range) {
+        Flux<ByteBuffer> bounded = UploadCapacity.limit(chunk, maxUploadSize, maxUploadSize,
+            append.offset());
+        return append.append(bounded, range)
+            .onErrorResume(ArtifactTooLargeException.class, breach -> {
+                append.abandon();
+                return Mono.error(breach);
+            })
+            .then(Mono.fromCallable(append::stagedSize));
     }
 
     public Mono<Long> uploadOffset(String repositoryId, String imagePath, String uploadId) {
@@ -191,8 +208,7 @@ public final class RegistryV2Service {
             String repositoryId, String imagePath, String clientDigest,
             RegistryV2UploadSessionStore.ChunkRange range, Flux<ByteBuffer> finalChunk) {
         long accepted = commit.stagedSize();
-        Flux<ByteBuffer> bounded = UploadCapacity.limit(finalChunk,
-            Math.max(0L, maxUploadSize - accepted), maxUploadSize);
+        Flux<ByteBuffer> bounded = UploadCapacity.limit(finalChunk, maxUploadSize, maxUploadSize, accepted);
         return commit.appendFinal(bounded, range)
             .onErrorResume(ArtifactTooLargeException.class, breach -> {
                 commit.abandon();
@@ -217,8 +233,14 @@ public final class RegistryV2Service {
             });
     }
 
-    private Mono<Void> rollback(RegistryV2UploadSessionStore.Commit commit) {
-        return Mono.fromRunnable(commit::close)
+    private Mono<Void> rollback(AutoCloseable claim) {
+        return Mono.fromRunnable(() -> {
+            try {
+                claim.close();
+            } catch (Exception failure) {
+                throw new IllegalStateException(failure);
+            }
+        })
             .subscribeOn(Schedulers.boundedElastic())
             .then();
     }

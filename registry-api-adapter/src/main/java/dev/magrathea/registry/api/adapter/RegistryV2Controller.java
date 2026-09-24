@@ -237,12 +237,15 @@ public final class RegistryV2Controller {
     }
 
     @PatchMapping("/v2/{*path}")
-    public Mono<ResponseEntity<Object>> patch(@PathVariable String path, @RequestBody byte[] chunk,
+    public Mono<ResponseEntity<Object>> patch(@PathVariable String path,
+            @RequestBody(required = false) Flux<DataBuffer> body,
             @RequestHeader(value = "Content-Range", required = false) String contentRange) {
         return Mono.defer(() -> {
             NameAndTail parsed = parse(path);
             List<String> tail = parsed.tail();
             if (tail.size() == 3 && tail.get(0).equals("blobs") && tail.get(1).equals("uploads")) {
+                Flux<ByteBuffer> chunk = body == null ? Flux.empty()
+                    : body.map(RegistryV2Controller::copyOf);
                 return service.appendChunk(parsed.repositoryId(), parsed.imagePath(), tail.get(2), chunk,
                     chunkRange(contentRange))
                     .map(offset -> ResponseEntity.status(HttpStatus.ACCEPTED)

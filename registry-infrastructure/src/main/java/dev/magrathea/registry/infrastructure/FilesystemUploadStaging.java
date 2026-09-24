@@ -61,22 +61,6 @@ public final class FilesystemUploadStaging implements UploadStaging {
     }
 
     @Override
-    public void append(String sessionId, byte[] chunk) {
-        if (chunk == null || chunk.length == 0) {
-            requireStaged(sessionId);
-            return;
-        }
-        try {
-            Files.write(staged(sessionId), chunk, StandardOpenOption.WRITE, StandardOpenOption.CREATE,
-                StandardOpenOption.APPEND);
-        } catch (java.nio.file.NoSuchFileException absent) {
-            throw new StagedUploadNotFoundException(sessionId);
-        } catch (IOException failure) {
-            throw new UncheckedIOException(failure);
-        }
-    }
-
-    @Override
     public Mono<Void> appendStream(String sessionId, Flux<ByteBuffer> body) {
         return Mono.fromCallable(() -> openAppendBlocking(sessionId))
             .subscribeOn(Schedulers.boundedElastic())
@@ -150,6 +134,7 @@ public final class FilesystemUploadStaging implements UploadStaging {
             .concatMap(chunk -> Mono.<Void>fromRunnable(() -> writeChunk(output, chunk))
                 .subscribeOn(Schedulers.boundedElastic()))
             .doOnCancel(() -> closeQuietly(output))
+            .doOnError(ignored -> closeQuietly(output))
             .then(Mono.fromRunnable(() -> closeQuietly(output)));
     }
 

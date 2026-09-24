@@ -12,8 +12,8 @@ import java.time.Duration;
  *
  * <p>An Upload Session accumulates content across one or more requests before it is
  * committed, so the accepted bytes must live somewhere between them. This port keeps
- * them outside request memory: the caller hands over a chunk or a stream and gets back
- * the accumulated size, and the committed content is read back as a cold stream in
+ * them outside request memory: the caller hands over a stream and gets back the
+ * accumulated size, and the committed content is read back as a cold stream in
  * bounded buffers. The port is technology-neutral: it names no file, no database and no
  * scheduler, and it holds no protocol rule — which session owns which staged resource,
  * and when a session is unknown, stale or consuming, stays with the application.</p>
@@ -32,14 +32,6 @@ public interface UploadStaging {
      * @param sessionId the opaque session id that owns the resource
      */
     void create(String sessionId);
-
-    /**
-     * Appends an already-materialized chunk to the staged content.
-     *
-     * @param sessionId the owning session id
-     * @param chunk     the accepted bytes
-     */
-    void append(String sessionId, byte[] chunk);
 
     /**
      * Appends a streamed chunk to the staged content without materializing it.
