@@ -2,9 +2,12 @@
 
 ## Status
 
-Accepted (supersedes the in-memory staging clause of ADR 005 for Registry V2 Upload
-Sessions). Recorded by the `bdd-java` workflow as the decision behind the streamed
-Upload Session write path.
+Accepted, partially superseded by ADR 011 (supersedes the in-memory staging clause of
+ADR 005 for Registry V2 Upload Sessions). Recorded by the `bdd-java` workflow as the
+decision behind the streamed Upload Session write path. Its clause that the `PATCH` chunk
+append stays a buffered request body is superseded by ADR 011, which streams the chunk
+into the staged resource; disk staging, the declared capacity and idle reclaim stay the
+authority of this decision.
 
 ## Context
 
