@@ -38,6 +38,7 @@ import reactor.core.publisher.Mono;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -53,9 +54,11 @@ public final class RegistryV2Controller {
     private static final ObjectMapper MANIFEST_DOCUMENTS = new ObjectMapper();
 
     private final RegistryV2Service service;
+    private final long maxManifestSize;
 
-    public RegistryV2Controller(RegistryV2Service service) {
+    public RegistryV2Controller(RegistryV2Service service, long maxManifestSize) {
         this.service = service;
+        this.maxManifestSize = maxManifestSize;
     }
 
     @GetMapping(value = {"/v2", "/v2/"})
@@ -289,7 +292,8 @@ public final class RegistryV2Controller {
                         breach -> Mono.just(payloadTooLarge(breach)));
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
-                return aggregate(body == null ? Flux.empty() : body).flatMap(manifestBytes -> {
+                return aggregate(boundedDocument(body == null ? Flux.empty() : body, maxManifestSize))
+                    .flatMap(manifestBytes -> {
                     ManifestReferences references = manifestReferences(manifestBytes);
                     return service.putManifest(parsed.repositoryId(), parsed.imagePath(), tail.get(1),
                         MediaType.parseMediaType(contentType).toString(), manifestBytes, expectedRevision(ifMatch),
@@ -302,7 +306,9 @@ public final class RegistryV2Controller {
                 });
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
-        }).onErrorResume(RegistryV2DigestMismatchException.class,
+        }).onErrorResume(DocumentTooLarge.class,
+            breach -> Mono.just(documentTooLarge(breach))
+        ).onErrorResume(RegistryV2DigestMismatchException.class,
             e -> Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body((Object) new ProtocolErrors(List.of(new ProtocolError("DIGEST_INVALID", e.getMessage())))))
         ).onErrorResume(RegistryV2InvalidManifestException.class,
@@ -327,9 +333,10 @@ public final class RegistryV2Controller {
     }
 
     /**
-     * Joins the request body into one byte array. A Manifest document is a small
-     * protocol document this handler validates as a whole, so it is aggregated, while
-     * the Blob body of the same route stays a stream.
+     * Joins the request body into one byte array. A Manifest document is a protocol
+     * document this handler validates as a whole, so it is aggregated after the
+     * declared document bound has been enforced, while the Blob body of the same route
+     * stays a stream.
      */
     private static Mono<byte[]> aggregate(Flux<DataBuffer> body) {
         return DataBufferUtils.join(body)
@@ -340,6 +347,51 @@ public final class RegistryV2Controller {
                 return bytes;
             })
             .defaultIfEmpty(new byte[0]);
+    }
+
+    /**
+     * Bounds the Manifest request document by the declared document bound while its
+     * buffers arrive, so the Registry never holds more of a document than the configured
+     * bound. The emission that crosses the bound releases that buffer and cancels the
+     * rest of the request body, which is what keeps the materialization the document
+     * needs inside a declared number instead of inside whatever the client decides to
+     * send.
+     */
+    private static Flux<DataBuffer> boundedDocument(Flux<DataBuffer> body, long bound) {
+        return Flux.defer(() -> {
+            AtomicLong arrived = new AtomicLong();
+            return body.concatMap(buffer -> {
+                long total = arrived.addAndGet(buffer.readableByteCount());
+                if (total > bound) {
+                    DataBufferUtils.release(buffer);
+                    return Mono.error(new DocumentTooLarge(total, bound));
+                }
+                return Mono.just(buffer);
+            });
+        });
+    }
+
+    /**
+     * Rejected request document beyond the declared Manifest document bound. The
+     * rejection publishes nothing: the document was never aggregated, validated or
+     * stored, and the Upload Session routes are unaffected by this bound.
+     */
+    private static final class DocumentTooLarge extends RuntimeException {
+
+        private DocumentTooLarge(long size, long bound) {
+            super("manifest document of " + size + " bytes exceeds the declared manifest "
+                + "document bound of " + bound + " bytes");
+        }
+    }
+
+    /**
+     * Renders a rejected request document as the Registry's own typed error, so the
+     * client sees the same capacity contract as the upload routes rather than a
+     * framework error document.
+     */
+    private ResponseEntity<Object> documentTooLarge(DocumentTooLarge breach) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+            .body((Object) new StoreError("PAYLOAD_TOO_LARGE", breach.getMessage()));
     }
 
     @DeleteMapping("/v2/{*path}")

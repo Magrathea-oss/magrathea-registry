@@ -156,7 +156,8 @@ public class RegistryCompositionRoot {
     }
 
     @Bean
-    RegistryV2Controller registryV2Controller(RegistryV2Service service) {
-        return new RegistryV2Controller(service);
+    RegistryV2Controller registryV2Controller(RegistryV2Service service,
+            @Value("${registry.manifest.max-size:4194304}") long maxManifestSize) {
+        return new RegistryV2Controller(service, maxManifestSize);
     }
 }

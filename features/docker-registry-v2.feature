@@ -12,6 +12,7 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
   - A Blob is immutable and Digest-addressed; the Registry computes the Digest from the content and never trusts a client-supplied one.
   - A Manifest is stored by image path and referenced by a Tag or Digest ref.
   - A Manifest may be published only when every Blob it references (its config and layers) is already published for the same Repository and image path.
+  - A Manifest request document is bounded by the declared document bound, because the Registry must hold the whole document to digest and validate it; a document beyond that bound is rejected with a typed error and publishes nothing.
   - A Blob upload uses an Upload Session: POST starts it, PATCH appends chunks, PUT commits it with a Digest.
   - An Upload Session stages accepted content on disk rather than in request memory, its cumulative size is bounded by the declared upload capacity, and a session that exceeds that capacity is rejected with a typed error, discarded and publishes nothing.
   - Staged bytes left by an abandoned Upload Session are reclaimed, and the abandoned session is unavailable to GET, PATCH, PUT and DELETE afterwards.
@@ -62,6 +63,23 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     Then the Registry publishes the committed 3 MiB Blob and serves it unchanged
     And the Registry rejects a chunk of 9 MiB at the acknowledged offset against the declared capacity with a typed error
     And the rejected chunk publishes nothing and discards its Upload Session
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Reject a Manifest document beyond the declared document bound
+    Given a Manifest document bound of 4 MiB for image "docker-releases/real-image"
+    When a client publishes a valid padded Manifest document of 8 MiB
+    Then the Registry rejects the Manifest document with a typed bound error
+    And the rejected Manifest publishes no reference and stores no content
+    When a client publishes a valid padded Manifest document of 1 MiB
+    Then the Registry publishes the Manifest document and serves it
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario: Reject a Manifest document while its body is still arriving
+    Given a Manifest document bound of 1 MiB for image "docker-releases/real-image"
+    When a client publishes a valid padded Manifest document of 12 MiB
+    Then the Registry rejects the Manifest document with a typed bound error
+    And the rejection reports the crossing byte count at the declared bound rather than the whole body
+    And the rejected Manifest publishes no reference and stores no content
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Mount a Blob published by another hosted Repository without uploading it

@@ -74,6 +74,110 @@ public class RegistryV2ManifestSteps {
         manifestDigest = digest(manifest);
     }
 
+    @Given("a Manifest document bound of {int} MiB for image {string}")
+    public void manifestDocumentBound(int mebib, String image) throws Exception {
+        registry.withProperty("registry.manifest.max-size", String.valueOf(mebib * 1048576L));
+        registry.start();
+        name = image;
+        byte[] config = bytes("{\"architecture\":\"amd64\",\"os\":\"linux\",\"config\":{},"
+            + "\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[]}}");
+        configDigest = registry.publishBlob(name, config);
+        configLength = config.length;
+        ref = "latest";
+    }
+
+    /**
+     * A well-formed OCI Manifest of an exact document size: the padding lives in an
+     * annotation, so the document stays valid for the Registry's own descriptor
+     * validation and only its size crosses the declared bound.
+     */
+    private byte[] documentOf(int totalBytes) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        com.fasterxml.jackson.databind.node.ObjectNode document = mapper.createObjectNode();
+        document.put("schemaVersion", 2);
+        document.put("mediaType", OCI_MANIFEST);
+        com.fasterxml.jackson.databind.node.ObjectNode config = document.putObject("config");
+        config.put("mediaType", "application/vnd.oci.image.config.v1+json");
+        config.put("digest", configDigest);
+        config.put("size", configLength);
+        document.putArray("layers");
+        String base = mapper.writeValueAsString(document);
+        String shell = base.substring(0, base.length() - 1) + ",\"annotations\":{\"padding\":\"";
+        String padding = "x".repeat(Math.max(0, totalBytes - shell.length() - 3));
+        return bytes(shell + padding + "\"}}");
+    }
+
+    @When("a client publishes a valid padded Manifest document of {int} MiB")
+    public void publishPaddedDocument(int mebib) throws Exception {
+        manifest = documentOf(mebib * 1048576);
+        manifestDigest = digest(manifest);
+        publication = registry.request("PUT", manifestPath(ref), manifest,
+            "Content-Type", OCI_MANIFEST);
+    }
+
+    @Then("the Registry rejects the Manifest document with a typed bound error")
+    public void rejectedByDocumentBound() throws Exception {
+        status(publication, 413);
+        String body = new String(publication.body(), java.nio.charset.StandardCharsets.UTF_8);
+        equal("PAYLOAD_TOO_LARGE", new ObjectMapper().readTree(body).path("error").asText(),
+            "rejection error code");
+        if (body.contains("requestId")) {
+            throw new AssertionError("The rejection is a framework error document: " + body);
+        }
+    }
+
+    /**
+     * The Registry reports the byte count at which the arriving document crossed the
+     * declared bound, which is what distinguishes a bound enforced while the body
+     * arrives from a whole-body read that is rejected afterwards. A Registry that read
+     * the request through would report a crossing size close to the body it was sent,
+     * and with it the heap it held for a document this route must materialize in order
+     * to digest and validate.
+     */
+    @Then("the rejection reports the crossing byte count at the declared bound rather than the whole body")
+    public void rejectionReportsTheCrossingSize() throws Exception {
+        String body = new String(publication.body(), java.nio.charset.StandardCharsets.UTF_8);
+        java.util.regex.Matcher reported = java.util.regex.Pattern
+            .compile("manifest document of (\\d+) bytes exceeds the declared manifest "
+                + "document bound of (\\d+) bytes").matcher(body);
+        if (!reported.find()) {
+            throw new AssertionError("The rejection does not report where the body crossed the "
+                + "declared bound: " + body);
+        }
+        long bound = Long.parseLong(reported.group(2));
+        long crossing = Long.parseLong(reported.group(1));
+        if (bound != 1048576L) {
+            throw new AssertionError("The Registry reported a declared bound of " + bound
+                + " instead of the configured 1 MiB");
+        }
+        if (crossing <= bound) {
+            throw new AssertionError("The reported crossing size does not exceed the bound it "
+                + "crossed: " + crossing);
+        }
+        if (crossing > bound + 3 * 1048576L) {
+            throw new AssertionError("The Registry held " + crossing + " bytes of a document whose "
+                + "declared bound is " + bound + ", so the bound was not enforced while the body "
+                + "arrived");
+        }
+    }
+
+    @Then("the rejected Manifest publishes no reference and stores no content")
+    public void rejectedDocumentPublishesNothing() throws Exception {
+        status(registry.request("GET", manifestPath(ref), new byte[0], "Accept", OCI_MANIFEST), 404);
+        status(registry.request("GET", "/v2/" + name + "/blobs/" + manifestDigest), 404);
+    }
+
+    @Then("the Registry publishes the Manifest document and serves it")
+    public void publishesAndServesDocument() throws Exception {
+        status(publication, 201);
+        HttpResponse<byte[]> served = registry.request("GET", manifestPath(ref), new byte[0],
+            "Accept", OCI_MANIFEST);
+        status(served, 200);
+        if (!Arrays.equals(manifest, served.body())) {
+            throw new AssertionError("The served Manifest differs from the published document");
+        }
+    }
+
     @When("a client publishes that Manifest with {word} referencing an unpublished Blob")
     public void publishWithUnpublishedReference(String descriptor) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
