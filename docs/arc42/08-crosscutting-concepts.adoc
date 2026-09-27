@@ -58,6 +58,12 @@ exists for it.
   `400 INVALID_REQUEST` (commit `1f1b48f`). Inheritance-cycle rejection is surfaced as
   `409 Conflict`. Status: implementation-informed from pinned commits; needs-review if
   the mapping contract is extended beyond profile compilation.
+* **Typed capacity rejections** — a request body beyond a declared bound is answered by the
+  Registry's own error document rather than a framework one: a streamed content route whose
+  staged bytes cross `registry.upload.max-size` (default 4 GiB) and a `PUT` Manifest document
+  that crosses `registry.manifest.max-size` (default 4 MiB) both answer `413 PAYLOAD_TOO_LARGE`
+  and publish nothing (link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR
+  009], link:../adr/adr-012-bounded-manifest-request-document.md[ADR 012]).
 
 == 8.5 Observability
 

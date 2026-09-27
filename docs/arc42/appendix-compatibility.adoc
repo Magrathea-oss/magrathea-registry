@@ -32,7 +32,7 @@ qualification.
 
 The living requirements are in link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] (`REQ-OCI-001`). All six
 original scenario identities execute, together with isolation, retry, cancellation, range,
-concurrency, representation, restart and conditional-update examples: **67 expanded V2 cases
+concurrency, representation, restart and conditional-update examples: **69 expanded V2 cases
 pass**. Their status remains `@partial`; independent reviews are deferred until the end.
 
 Validated application and HTTP behavior:
@@ -67,6 +67,14 @@ Validated application and HTTP behavior:
   typed `BLOB_UPLOAD_INVALID` error instead of interleaving bytes into the staged content, and a
   declared `Content-Range` whose end does not match the bytes that arrived rolls the staged
   resource back to the accepted prefix and leaves the session resumable (B.2.6).
+* The `PUT` Manifest document is bounded by the declared `registry.manifest.max-size` (default
+  4 MiB) at the point its body arrives, so the route cannot be made to hold an arbitrary number
+  of bytes: the emission that crosses the bound releases its buffer and cancels the rest of the
+  request, and the rejection answers `413 PAYLOAD_TOO_LARGE` as the Registry's own error
+  document with nothing published. Below the bound the document is still materialized and
+  validated as a whole, because the published Digest is computed over the exact bytes and the
+  declared descriptors are resolved against the published references
+  (link:../adr/adr-012-bounded-manifest-request-document.md[ADR 012], B.2.6).
 * Cross-repository Blob mount (`POST ...?mount=<digest>&from=<name>`) reuses a Digest the
   source Docker name publishes and adds only a repository/image-scoped reference for the
   target, without copying shared CAS content. A malformed Digest, an unmounted source
@@ -137,8 +145,10 @@ Validated application and HTTP behavior:
   serves stored content: the distribution mirror layout, the hosted artifact address, the revision
   resolve layout and the Registry V2 Blob address (B.2.4, B.2.5). Both Upload Session write
   bodies - the chunk append and the final commit - stream into staged disk storage, so no Blob
-  content request path materializes its body; the remaining request-path materialization is the
-  Registry V2 Manifest `PUT` document (B.4.2.1). The layout is fixed in the route rather
+  content request path materializes its body. The Registry V2 Manifest `PUT` document is
+  materialized by design and bounded by the declared `registry.manifest.max-size` (default
+  4 MiB) while its body arrives (B.4.2.1,
+  link:../adr/adr-012-bounded-manifest-request-document.md[ADR 012]). The layout is fixed in the route rather
   than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
@@ -444,6 +454,25 @@ probe is link:../../acceptance-tests/target/native-upload-staging.py[native-uplo
 Those target artifacts are build-disposable, not workflow receipts, training episodes, or a
 permanent native Cucumber validation mode.
 
+The Manifest request document is bounded by the declared `registry.manifest.max-size` (default
+4 MiB) at the point its body arrives, asserted by two `@partial` scenarios of the Registry V2
+feature. `Reject a Manifest document beyond the declared document bound` starts the Registry
+with a 4 MiB bound, publishes an 8 MiB valid padded document and receives `413` carrying the
+typed `PAYLOAD_TOO_LARGE` error and no framework error document, then verifies that the
+rejected document created no reference and stored no content, and that a 1 MiB document
+publishes and is served byte-identically. `Reject a Manifest document while its body is still
+arriving` lowers the declared bound to 1 MiB and sends a 12 MiB valid document: the Registry
+stops the body at `1056768` bytes, 8 KiB past the bound it was configured with, which is the
+measurement that distinguishes a bound enforced during arrival from a whole-body read rejected
+afterwards. The defect these scenarios close was measured before the bound existed: executable
+JAR build `7a8a8194fe72f586…` on a `-Xmx512m` maximum heap with the shipped 100 MB codec limit
+read a 157286400 byte Manifest body in full and answered `400 MANIFEST_INVALID` at a peak
+resident set of 781552 kB, storing nothing; raw diagnostics are under
+`acceptance-tests/target/manifest-unbound-pre-fix/`, whose `SUMMARY.txt` records those
+numbers. No probe script is claimed for this behavior: the assertion lives in the executable
+specification, and the recorded measurement is a pre-fix contrast rather than a validation
+mode.
+
 == B.3 Repository compatibility at the generic blob-storage level
 
 === B.3.1 What the registry already implements
@@ -633,9 +662,11 @@ at the HTTP level are necessary but never sufficient.
   link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010] and
   link:../adr/adr-011-streamed-upload-session-chunk-append.md[ADR 011]). A 96 MiB chunk is
   accepted by one `PATCH` under a `-Xmx64m` heap, so the chunk route shares the declared
-  capacity instead of the codec limit. The remaining request path that materializes content is
-  the Registry V2 `PUT` Manifest document, which stays under the 100 MB codec limit; it is a
-  JSON document rather than Blob content. Every read route of the hosted artifact
+  capacity instead of the codec limit. The Registry V2 `PUT` Manifest document is the one
+  request body the Registry still materializes, which it must do to digest and validate the
+  document as a whole, and it is bounded by the declared `registry.manifest.max-size` (default
+  4 MiB) while the body arrives
+  (link:../adr/adr-012-bounded-manifest-request-document.md[ADR 012]). Every read route of the hosted artifact
   capability and both protocol read routes — the distribution mirror layout, the hosted artifact
   address, the revision resolve layout and the V2 Blob address — stream the stored content in
   bounded chunks and answer `Range` (B.2.4, B.2.5). Qualification at ROCm package size
@@ -932,9 +963,12 @@ how the compatibility question was first framed and which part of it was wrong.
   resource back without consuming the session, and a chunk that crosses the declared capacity
   discards the session and publishes nothing (B.2.6,
   link:../adr/adr-011-streamed-upload-session-chunk-append.md[ADR 011]). No Blob-content
-  request path materializes its body any more; the remaining request-path materialization is
-  the Registry V2 `PUT` Manifest document, a JSON body that stays under the configured 100 MB
-  codec limit. Every read route
+  request path materializes its body any more. The Registry V2 `PUT` Manifest document is
+  materialized by design and bounded by the declared `registry.manifest.max-size` (default
+  4 MiB) enforced while the body arrives, which replaces the claim this appendix previously
+  made that the 100 MB codec limit bounded that route: the limit never applied to it, because
+  the handler joins the body buffers itself (B.2.6,
+  link:../adr/adr-012-bounded-manifest-request-document.md[ADR 012]). Every read route
   now streams and answers `Range` under a `-Xmx64m` maximum heap: a 96 MiB hosted artifact, a 96
   MiB model file on the revision resolve layout and a 96 MiB Blob on the V2 Blob address are each
   served whole and in byte ranges, while the checksum sidecar and the A-level metadata stay whole
