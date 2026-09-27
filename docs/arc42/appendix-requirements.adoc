@@ -3,8 +3,8 @@
 *Status: STALE INVENTORY — declared as debt R9 in
 link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
 generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
-hold 10 files and 79 scenarios, with the status split 14 `@implemented-and-validated`, 50
-`@partial`, and 15 `@not-implemented`. Sections A.1 to A.5, the declarations in A.6, and the
+hold 10 files and 82 scenarios, with the status split 14 `@implemented-and-validated`, 50
+`@partial`, and 18 `@not-implemented`. Sections A.1 to A.5, the declarations in A.6, and the
 totals in A.7 still describe that earlier 36-scenario state, except the current additions
 recorded in A.8; they are historical evidence and
 must not be read as the current inventory or the current declared statuses. Current observed
@@ -430,16 +430,20 @@ with their current declared status, until the appendix is regenerated.
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Serve a published package and its detached signature |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Serve a byte range of a published repository database |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Publish a package beyond the in-memory body limit within a declared capacity limit |`@partial`
+|`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Qualify a 1200 MiB package on the streamed hosted route |`@partial`
+|`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Publish a package as a complete server-managed signed release by default |`@not-implemented`
+|`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Publish an unsigned server-managed release only when explicitly configured |`@not-implemented`
+|`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Keep the current release when the default signing authority is unavailable |`@not-implemented`
 |`REQ-HF-001` |link:../../features/huggingface-hosted.feature[huggingface-hosted.feature] |Resolve the default revision and serve a published model file |`@partial`
 |`REQ-HF-001` |link:../../features/huggingface-hosted.feature[huggingface-hosted.feature] |Resume a published model file download by byte range |`@partial`
 |===
 
 `REQ-PAC-001` was the first requirement added after the reconciliation, and `REQ-HF-001` is the
-next one. Their feature files declare functional `@partial` scenarios, and the bounded native
-evidence for the validated facets is
-recorded in link:appendix-compatibility.adoc[appendix-compatibility.adoc] sections B.2.2 and
-B.2.3. The
-scenarios stay `@partial` until documentation and independent review are complete.
+next one. Their validated facets remain `@partial`, and their bounded native evidence is recorded
+in link:appendix-compatibility.adoc[appendix-compatibility.adoc] sections B.2.2 and B.2.3. The
+three server-managed Pacman publication scenarios record accepted ADR 013 intent and remain
+`@not-implemented`; an accepted decision is not implementation evidence. The other scenarios stay
+`@partial` until documentation and independent review are complete.
 
 Five newer scenarios are not A.8 additions because they extend requirements that predate the
 reconciliation: `Resume a hosted artifact download by byte range` in

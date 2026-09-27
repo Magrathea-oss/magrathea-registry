@@ -22,6 +22,13 @@ image::../architecture/c4/deployment.puml[Deployment: Single-Node MVP,align=cent
     staging for uploads not yet durably committed; bounded by the declared upload capacity,
     reclaimed when abandoned, and emptied on restart
     (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]).
+* **Planned Pacman signing authority** — ADR 013 requires package and metadata signing by
+  default, with an explicit unsigned Repository opt-out. Private keys must stay behind a signing
+  agent, KMS or HSM adapter; their deployment topology, authentication and rotation are not yet
+  implemented or selected.
+* **Planned Pacman release state** — immutable release-set documents and the conditional
+  current-release pointer may share the durable storage deployment, but remain logically distinct
+  persistence patterns and are not implemented.
 
 == 7.2 Packaging
 

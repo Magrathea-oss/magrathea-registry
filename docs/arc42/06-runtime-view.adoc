@@ -78,7 +78,26 @@ follow-up requirements. Existing hosted/proxy mounting, abstract-profile compila
 and Maven release acceptance behavior is required to be preserved by this correction;
 no new verification of those behaviors is claimed here.
 
-== 6.5 Status notes
+== 6.5 Planned server-managed Pacman publication
+
+ADR 013 accepts the following runtime, but none of it is implemented yet:
+
+. The HTTP adapter accepts one streamed package body and delegates a publication command; it does
+  not accept generated database, file-listing or signature paths from the publisher.
+. The application service stages and hashes the package, asks a Pacman adapter to inspect its
+  metadata, and selects the concrete Repository's signing policy.
+. Omitted policy means `SERVER`: package and generated metadata signatures are obtained through
+  signing ports. Explicit `DISABLED` omits those assets. A signer error in `SERVER` mode aborts;
+  it never falls back to unsigned publication.
+. The service generates a complete immutable release-set candidate from the observed current
+  generation plus the package, then validates every content and signature reference.
+. One expected-revision compare-and-set changes the current-release pointer. Failure before that
+  operation leaves the old generation visible; a competing change returns a typed conflict.
+
+Real Pacman refresh, install, signature, crash and cross-generation request behavior must pass
+before this planned runtime can replace the current direct-publication setup.
+
+== 6.6 Status notes
 
 The three earlier runtime views (6.1, 6.2, 6.3) are **planned**: they are
 scenario-driven from Gherkin scenarios that are all still `@not-implemented`, and

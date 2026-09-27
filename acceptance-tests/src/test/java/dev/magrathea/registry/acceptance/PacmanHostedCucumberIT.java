@@ -7,7 +7,7 @@ import org.junit.platform.suite.api.Suite;
 
 /**
  * Story BDD (Cucumber on JUnit Platform) runner for the hosted Pacman repository
- * distribution requirement (REQ-PAC-001, {@code features/pacman-hosted.feature}).
+ * publication and distribution requirement (REQ-PAC-001, {@code features/pacman-hosted.feature}).
  *
  * <p>Selects the pacman-hosted feature classpath resource and configures the glue
  * package {@code dev.magrathea.registry.acceptance}. This runner is execution
@@ -16,6 +16,8 @@ import org.junit.platform.suite.api.Suite;
 @Suite
 @SelectClasspathResource("pacman-hosted.feature")
 @ConfigurationParameter(key = Constants.GLUE_PROPERTY_NAME, value = "dev.magrathea.registry.acceptance")
-@ConfigurationParameter(key = Constants.FILTER_TAGS_PROPERTY_NAME, value = "not @large-qualification")
+@ConfigurationParameter(
+    key = Constants.FILTER_TAGS_PROPERTY_NAME,
+    value = "not @large-qualification and not @not-implemented")
 public class PacmanHostedCucumberIT {
 }

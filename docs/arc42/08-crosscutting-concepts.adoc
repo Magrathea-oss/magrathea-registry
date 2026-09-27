@@ -12,6 +12,11 @@ This chapter captures concepts that cut across the bounded contexts.
   canonically from stored state, never from mutable client-supplied fields. (ADR 003)
 * **Authentication/authorization** — deferred in v0.1 (`AUTH-*` excluded); profiles are
   *signed* YAML, but signing enforcement is out of scope for the MVP.
+* **Pacman release signing (accepted, not implemented)** — package and generated metadata
+  signing is enabled when a Repository omits the policy; only an explicit Repository-level
+  `DISABLED` policy permits unsigned publication. Signer failure is fail-closed and never changes
+  policy implicitly. Application and domain types carry key identifiers, while private key
+  material stays behind signing-agent, KMS or HSM ports (ADR 013).
 
 == 8.2 Audit / single-writer model
 
@@ -39,6 +44,10 @@ atomicity semantics:
   (`registry.upload.session-idle-timeout`). A rejected upload publishes nothing and
   discards its session
   (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]).
+
+ADR 013 adds a planned Pacman-specific consistency boundary without changing the implemented
+store inventory: an immutable release-set document plus one conditional current-release pointer.
+It remains `@not-implemented`; direct Native Path publication is still the current behavior.
 
 No event sourcing in v0.1: no domain aggregate event history is justified and no ADR
 exists for it.

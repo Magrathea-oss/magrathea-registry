@@ -199,10 +199,11 @@ Validated application and HTTP behavior:
   revision are fixed in the route rather than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` passes: **10 JavaSpec + 91 Cucumber**, with two
-group-mount scenarios skipped. Passing test totals are distinct from the feature status
-inventory: ten requirements, 74 scenarios, 14 `@implemented-and-validated`, 45 `@partial`,
-and 15 `@not-implemented`.
+Full Java 21 offline `mvn -q -B -o verify` exits `0`: **10 JavaSpec + 99 Cucumber**, with eight
+filtered or deferred scenarios skipped. It nevertheless emits the four dropped pooled-buffer
+release errors recorded under the Manifest evidence and R14. Passing test totals are distinct from the feature status
+inventory: ten requirements, 82 scenarios, 14 `@implemented-and-validated`, 50 `@partial`,
+and 18 `@not-implemented`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
 
@@ -325,9 +326,12 @@ already published at registry Native Path 'os/x86_64/pacman-releases.db'`), whil
 re-publication returns `201`; this was re-verified against executable JAR build
 `3b1e8d8866312b34…`, where the earlier publication remained the stored content (`200` with
 `Content-Length: 21`, and `Range: bytes=5-` answered `206` with `Content-Range: bytes 5-20/21`)
-and `Range: bytes=100-` answered `416` with `Content-Range: bytes */21`. The Registry therefore
-cannot update a rolling repository database at the same address, and no repository-wide
-transaction or pointer switch publishes a multi-file set atomically (chapter 11, R11).
+and `Range: bytes=100-` answered `416` with `Content-Range: bytes */21`. The current Registry
+therefore cannot update a rolling repository database at the same address, and no repository-wide
+transaction or pointer switch publishes a multi-file set atomically. ADR 013 now selects the
+replacement model: package-only submission, server-generated immutable release sets, default
+package and metadata signing with an explicit Repository-level opt-out, and one conditional
+current-pointer switch. Its implementation remains absent (chapter 11, R11).
 
 The tested executable SHA-256 is
 `4c78cb2a3efec1f888cf34ac2275d612a570c162108015b4d88db2ba9e18b7ba`; the executable JAR is rebuilt
@@ -510,6 +514,13 @@ numbers. No probe script is claimed for this behavior: the assertion lives in th
 specification, and the recorded measurement is a pre-fix contrast rather than a validation
 mode.
 
+The HTTP assertions pass, but the current full verification records a separate cancellation-
+ownership defect in both over-bound scenarios: Reactor reports `Operator called default
+onErrorDropped`, followed by two `IllegalReferenceCountException: refCnt: 0, decrement: 1`
+entries per scenario while `FluxReceive` drains the cancelled inbound body. The four dropped
+errors do not change the observed `413` response or publication result, but they prevent a claim
+that pooled-buffer cancellation is clean. Chapter 11 R14 records the required isolated fix.
+
 == B.3 Repository compatibility at the generic blob-storage level
 
 === B.3.1 What the registry already implements
@@ -617,7 +628,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
-| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; registry-side signing is deferred | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; default server-side signing is accepted by ADR 013 but not implemented | yes (arbitrary Blob) |
 | **Hugging Face** | `huggingface_hub.hf_hub_download` | published model file `config.json` | **PASS** (exit 0) for the default-revision resolve download: the client sent exactly one `HEAD` then one `GET` on `/…/resolve/main/config.json`, both `200`, and the downloaded bytes were byte-identical; metadata, tree listing, commit and LFS write path are deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the
@@ -650,8 +661,9 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
   database and package signature verification under `SigLevel = Required` pass (B.2.2). The route
   serves the stored bytes as a chunked stream and answers a `Range` request with `206 Partial
   Content`, so a byte-range resume works and a 96 MiB file is served by a 64 MB heap (B.2.2).
-  Registry-side signing, `XferCommand`, mirrors and delta packages are
-  `@absent` or unvalidated.
+  Default server-side package and metadata signing with an explicit Repository-level opt-out is
+  accepted by ADR 013 but remains `@not-implemented`; `XferCommand`, mirrors and delta packages
+  are `@absent` or unvalidated.
 * **Hugging Face**: `@partial` — Blob storage works and the revision resolve layout serves a
   published model file for the default revision with the Registry-computed digest as the `ETag`,
   the stored content length and the resolved revision as `X-Repo-Commit`; a real
@@ -764,9 +776,11 @@ Slices:
    attempted address. A native capacity probe published 120 MiB under a `-Xmx64m` heap and
    rejected a 2 MiB publication against a 1 MiB capacity (evidence in B.2.2, decision recorded in
    link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]).
-5. Deferred in this technology: registry-side signing (the publisher signs, the registry serves
-   `.sig` bytes unchanged), `XferCommand`, mirrors, delta packages and an atomic publication set
-   for a repository update.
+5. Accepted but not implemented: ADR 013 replaces external construction of a Pacman set with a
+   package-only server command. The Registry signs the package and generated metadata by default,
+   permits unsigned publication only through an explicit Repository policy, fails closed when a
+   configured signer is unavailable, and publishes the immutable release set by one conditional
+   current-pointer switch. `XferCommand`, mirrors and delta packages remain deferred.
 
 ==== B.4.2.3 Hugging Face (`REQ-HF-001`, first slice delivered)
 
@@ -873,9 +887,10 @@ Slices:
 ==== B.4.2.6 What this roadmap does not claim
 
 None of the four technologies is validated as a whole. `REQ-PAC-001` now exists in a feature file
-(`features/pacman-hosted.feature`) with two `@partial` scenarios and the bounded native evidence in
-B.2.2 — its database and file-listing refresh and its package download and install facets, not
-registry-side signing. `REQ-HF-001` now exists in a feature file
+(`features/pacman-hosted.feature`) with five `@partial` scenarios and three `@not-implemented`
+server-managed publication scenarios. The bounded native evidence in B.2.2 covers database and
+file-listing refresh, package download and install, streaming, range and 1200 MiB qualification;
+it does not cover server-generated metadata, server signing or an atomic release-set switch. `REQ-HF-001` now exists in a feature file
 (`features/huggingface-hosted.feature`) with one `@partial` scenario and the bounded native
 evidence in B.2.3 — its default-revision resolve download facet, not the metadata document, the
 tree listing, revision resolution beyond the default revision, or the commit and LFS write path.
@@ -1041,7 +1056,8 @@ how the compatibility question was first framed and which part of it was wrong.
   `main` in the adapter the same way, so any hosted Repository that publishes a file under those
   layouts is served there: they exercise this gap instead of closing it. Pacman package serving
   and detached-signature verification are validated natively (B.2.2); the Hugging Face
-  default-revision resolve download is validated natively (B.2.3). Registry-side signing,
+  default-revision resolve download is validated natively (B.2.3). Default server-side Pacman
+  package and metadata signing is accepted with an explicit opt-out but remains `@not-implemented`;
   `XferCommand`, mirrors and delta packages are `@absent` or unvalidated, and the Hugging Face
   metadata document, tree listing, revision resolution beyond the default
   revision, commit and LFS write path are `@absent` or unvalidated. Byte-range resume is now
@@ -1070,13 +1086,13 @@ how the compatibility question was first framed and which part of it was wrong.
   mismatch is recorded here rather than claimed as satisfied, and the durability matrices above
   remain a separate open gap.
 
-* `blocked`: Pacman go-live claims. A published reference cannot be replaced at the same Native
-  Path, so a rolling repository database cannot be republished at its own URL: a second
+* `blocked`: Pacman go-live claims. A published reference cannot yet be replaced at the same
+  Native Path, so a rolling repository database cannot be republished at its own URL: a second
   publication of different bytes is rejected with `409 REFERENCE_EXISTS` and an identical
-  re-publication returns `201` (B.2.2). No repository-wide transaction or pointer switch exists
-  to publish a database, file listing, packages and signatures as one atomic set. The publication
-  model for mutable index documents must be decided first — immutable release sets plus an atomic
-  pointer switch, or an explicit in-place update rule — and is tracked as chapter 11 R11.
+  re-publication returns `201` (B.2.2). ADR 013 resolves the design choice in favor of a
+  package-only server command, generated immutable release sets, default package and metadata
+  signing with an explicit Repository-level opt-out, fail-closed signer errors and one conditional
+  current-pointer switch. None of those behaviors is implemented; chapter 11 R11 tracks delivery.
 * `blocked`: operational deployment readiness. No Registry process or listener exists on this
   host, the packaged link:../../Dockerfile[Dockerfile] declares no volume and no health check, the
   default `registry.data-dir` is the relative path `registry-data` inside the image, and no
@@ -1087,20 +1103,23 @@ how the compatibility question was first framed and which part of it was wrong.
   route is anonymous, no security dependency or `SecurityFilterChain` exists and the packaged
   image terminates no TLS, so the publication, removal and mount operations recorded as validated
   in B.2 are unauthenticated. Authentication stays outside the v0.1 scope (B.4.2.1); an
-  operational deployment needs it first, together with an authorized external publication pipeline
-  for the Pacman set (B.4.2.2).
-* `actionable`: qualification tests at package sizes that matter. The local package cache holds
-  `python-pytorch-opt-rocm` at 1.1 GiB in two versions and `rocm-llvm` between 1.1 GiB and
+  operational deployment needs it first, together with authorized access to the server-managed
+  Pacman publication command and its package and metadata signing authorities (B.4.2.2).
+* `actionable`: qualification beyond the completed 1200 MiB bracket. The local package cache
+  holds `python-pytorch-opt-rocm` at 1.1 GiB in two versions and `rocm-llvm` between 1.1 GiB and
   1.4 GiB, and an external review reported debug-symbol packages near 7.3 GiB that were not
-  verified on this host. A 120 MiB publication now streams and serves under a `-Xmx64m` heap
-  (B.2.2), so the mechanism is proven at that size, but no publication of a 1.1 GiB or larger
-  package has been performed, so qualification at the sizes that matter is still open.
+  verified on this host. A 1258291200-byte (1200 MiB) publication, whole read and deep range now
+  pass before and after restart under a `-Xmx64m` maximum heap (B.2.2), closing the stated
+  1.1 GiB-or-larger qualification at that size. Qualification beyond 1200 MiB, including the
+  7.3 GiB report, is not claimed.
 
 This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
 Pacman the database and file-listing refresh, the package download and install facets and the
-byte-range resume facet are validated by native probes; registry-side signing, `XferCommand`,
-mirrors and delta packages are absent or unvalidated, and the served facets are scoped to a single
-publication per Native Path (R11). For Hugging Face the default-revision resolve download facet is
+byte-range resume facet are validated by native probes. Default server-side package and metadata
+signing, its explicit opt-out, generated metadata and the atomic release-set switch are accepted by
+ADR 013 but remain unimplemented; `XferCommand`, mirrors and delta packages are absent or
+unvalidated, and the current served facets remain scoped to a single publication per Native Path
+(R11). For Hugging Face the default-revision resolve download facet is
 validated; the metadata document, the tree listing, revision resolution beyond the default
 revision, the commit and LFS write path and byte-range resume are absent or unvalidated. The
 historical tables and protocol groupings in B.3 and B.5

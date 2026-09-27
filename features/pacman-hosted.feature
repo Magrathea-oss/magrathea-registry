@@ -1,10 +1,10 @@
 @magrathea-registry @pacman-hosted
-Feature: Hosted Pacman repository distribution serving
+Feature: Hosted Pacman repository publication and distribution
 
   Business Need:
-  As a Pacman client
-  I want the Registry to serve a hosted Repository at the distribution mirror layout
-  So that pacman -Sy refreshes the repository database from the Registry without any Registry-side transformation
+  As a package publisher and Pacman client
+  I want the Registry to derive and publish a complete hosted Pacman release from a submitted package
+  So that clients refresh and install from one server-managed repository generation
 
   Rules:
   - A hosted Repository serves a published file at the distribution mirror layout {repository}/os/{arch}/{file}.
@@ -12,6 +12,10 @@ Feature: Hosted Pacman repository distribution serving
   - A byte range of a published file is served with 206 partial content and the exact requested bytes, so a client can resume a partially transferred file.
   - A hosted artifact is published from a streamed request body, so content larger than the in-memory request body limit is accepted without materializing it.
   - A publication that exceeds the declared upload capacity is rejected with 413 and publishes nothing.
+  - The final Pacman publication workflow accepts only package content from the publisher; generated databases, file listings and signature paths are Registry-owned.
+  - Server signing of the package and generated metadata is the default Repository policy; an unsigned Repository requires an explicit configuration opt-out.
+  - A configured signer failure never falls back to an unsigned publication.
+  - A generated release set is immutable and becomes current through one conditional atomic pointer switch only after its content has been validated.
   - A file that is not published returns 404.
   - A Repository that is not mounted returns 404 instead of a server error.
 
@@ -69,3 +73,29 @@ Feature: Hosted Pacman repository distribution serving
     When the Registry restarts over the qualification data directory
     Then the Registry still serves the qualification package range from byte 1073741824 unchanged
     And the qualification leaves no staged upload files
+
+  @functional-requirement @not-implemented @REQ-PAC-001
+  Scenario: Publish a package as a complete server-managed signed release by default
+    Given Repository "pacman-releases" omits a signing-policy override and has a current release
+    When a publisher submits only package "magrathea-server-managed-1.0.0-1-x86_64.pkg.tar.zst"
+    Then the Registry creates the package detached signature with the Repository package-signing authority
+    And the Registry generates and signs the database and file listing for a new immutable release set
+    And the Registry atomically makes the complete generated release current
+    And the previously current release remains visible until that switch succeeds
+
+  @functional-requirement @not-implemented @REQ-PAC-001
+  Scenario: Publish an unsigned server-managed release only when explicitly configured
+    Given Repository "pacman-unsigned" explicitly disables server signing and has a current release
+    When a publisher submits only package "magrathea-unsigned-1.0.0-1-x86_64.pkg.tar.zst"
+    Then the Registry generates the database and file listing for a new immutable release set
+    And the generated release contains no package, database or file-listing signature
+    And the Registry atomically makes the complete unsigned release current
+
+  @non-functional-requirement @security @not-implemented @REQ-PAC-001
+  Scenario: Keep the current release when the default signing authority is unavailable
+    Given Repository "pacman-releases" uses default server signing and has a current release
+    And its package-signing authority is unavailable
+    When a publisher submits only package "magrathea-signing-failure-1.0.0-1-x86_64.pkg.tar.zst"
+    Then the Registry rejects the publication with a typed signing-unavailable error
+    And the previously current release remains current
+    And no unsigned package or generated metadata from the rejected publication is visible

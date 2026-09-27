@@ -79,7 +79,8 @@ body arrives, and the document stays materialized below that bound.
   this classpath) is rejected as `MANIFEST_INVALID` after the whole body has been read. That
   rejection is a parser limit, it arrives as `400` rather than `413`, and nothing relies on it
   as a size control.
-- Request-path materialization stops being an open gap. Risk R10 keeps only the qualification
-  at 1.1 GiB and above, and the mutable-index publication model (R11) as open items; the
-  Manifest document is bounded, and both its rejection and its enforcement point are asserted
-  by `@partial` scenarios in the Registry V2 feature.
+- Request-path materialization stops being an open gap. The later 1200 MiB qualification closes
+  R10's stated 1.1 GiB-or-larger bracket, and ADR 013 resolves R11's publication-model choice
+  while its server-managed Pacman implementation remains absent. The Manifest document is
+  bounded, and both its rejection and its enforcement point are asserted by `@partial` scenarios
+  in the Registry V2 feature.
