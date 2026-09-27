@@ -11,6 +11,7 @@ Feature: Compile profiles into repositories without mounting abstract behavior
   - An Abstract Profile is validated but never mounted as a Repository.
   - A Concrete Profile instantiates a Repository by selecting bundled behavior and declaring a Native Path.
   - In the MVP, a Concrete Profile cannot add or replace protocol rules; it can only select and parameterize bundled behavior.
+  - A Concrete Repository uses server signing when its signing policy is omitted and disables signing only through an explicit policy.
   - Profile inheritance must be acyclic; a cycle is rejected at compilation.
 
   @functional-requirement @implemented-and-validated @REQ-PRO-001
@@ -45,3 +46,14 @@ Feature: Compile profiles into repositories without mounting abstract behavior
     When the Registry compiles the requested profile set
     Then the Registry rejects the request with an invalid-request error naming "no-such-profile" as the unknown profile id
     And no Repository is instantiated and no Abstract Profile is validated from the unknown identifier
+
+  @functional-requirement @config-only @REQ-PRO-001
+  Scenario Outline: Compile the Repository signing policy
+    Given a Concrete hosted Profile "pacman-policy" has signing policy "<declaration>"
+    When the Registry compiles the requested profile set
+    Then the compiled Repository uses signing mode "<effective-mode>"
+
+    Examples:
+      | declaration | effective-mode |
+      | omitted     | server         |
+      | disabled    | disabled       |

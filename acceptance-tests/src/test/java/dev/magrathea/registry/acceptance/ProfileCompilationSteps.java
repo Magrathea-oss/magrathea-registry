@@ -55,6 +55,7 @@ public class ProfileCompilationSteps {
     private CompileRequest request;
     private ResponseEntity<Object> response;
     private Object responseBody;
+    private String signingProfileId;
 
     @Before
     public void setup() {
@@ -66,6 +67,54 @@ public class ProfileCompilationSteps {
         request = null;
         response = null;
         responseBody = null;
+        signingProfileId = null;
+    }
+
+    @Given("a Concrete hosted Profile {string} has signing policy {string}")
+    public void concreteProfileHasSigningPolicy(String profileId, String declaration) {
+        String abstractId = profileId + "-behavior";
+        String signing = switch (declaration) {
+            case "omitted" -> "";
+            case "disabled" -> "signing:\n  mode: disabled\n";
+            default -> throw new AssertionError("unsupported signing policy declaration '"
+                + declaration + "'");
+        };
+        String behavior = """
+            id: %s
+            kind: abstract
+            repository-kind: hosted
+            protocol:
+              checksum-sidecar-suffix: .sha256
+              metadata-suffix: .metadata
+            """.formatted(abstractId);
+        String concrete = """
+            id: %s
+            kind: concrete
+            repository-kind: hosted
+            native-path: %s
+            inherits:
+              - %s
+            %s""".formatted(profileId, profileId, abstractId, signing);
+        signingProfileId = profileId;
+        request = new CompileRequest(List.of(concrete, behavior));
+    }
+
+    @Then("the compiled Repository uses signing mode {string}")
+    public void compiledRepositoryUsesSigningMode(String expectedMode) {
+        if (response == null || response.getStatusCode().value() != 200) {
+            throw new AssertionError("signing-policy compilation was not accepted with HTTP 200");
+        }
+        CompiledProfile profile = compiled(signingProfileId);
+        if (profile.repository() == null) {
+            throw new AssertionError("compiled profile '" + signingProfileId
+                + "' carries no Repository view");
+        }
+        String actualMode = new com.fasterxml.jackson.databind.ObjectMapper()
+            .valueToTree(profile.repository()).path("signingMode").asText();
+        if (!expectedMode.equals(actualMode)) {
+            throw new AssertionError("compiled Repository signing mode: expected '" + expectedMode
+                + "', got '" + (actualMode.isEmpty() ? "<absent>" : actualMode) + "'");
+        }
     }
 
     @Given("the Registry is asked to compile the profile id {string}")

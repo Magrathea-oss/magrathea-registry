@@ -9,6 +9,7 @@ import dev.magrathea.registry.domain.Upstream;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ProtocolBehavior;
+import dev.magrathea.registry.repositoryapplication.RepositorySigningPolicy;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.error.YAMLException;
 import reactor.core.publisher.Mono;
@@ -61,12 +62,13 @@ public final class SnakeYamlProfileParser implements ProfileYamlParser {
         String nativePath = optionalString(fields, "native-path");
         List<String> inherits = parseInherits(fields.get("inherits"));
         ProtocolBehavior protocol = parseProtocol(fields.get("protocol"));
+        RepositorySigningPolicy signingPolicy = parseSigningPolicy(fields.get("signing"));
 
         NativePath path = nativePath == null ? null : new NativePath(splitPath(nativePath));
         Upstream upstream = parseUpstream(fields.get("upstream"));
         Cache cache = parseCache(fields.get("cache"));
         Profile profile = new Profile(id, kind, repositoryKind, path);
-        return new ProfileDocument(profile, inherits, protocol, upstream, cache);
+        return new ProfileDocument(profile, inherits, protocol, signingPolicy, upstream, cache);
     }
 
     private String requiredString(Map<?, ?> fields, String key) {
@@ -137,6 +139,22 @@ public final class SnakeYamlProfileParser implements ProfileYamlParser {
         String sidecarSuffix = requiredString(protocol, "checksum-sidecar-suffix");
         String metadataSuffix = requiredString(protocol, "metadata-suffix");
         return new ProtocolBehavior(sidecarSuffix, metadataSuffix);
+    }
+
+    private RepositorySigningPolicy parseSigningPolicy(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof Map<?, ?> signing)) {
+            throw new IllegalArgumentException("profile YAML field 'signing' must be a mapping");
+        }
+        String mode = requiredString(signing, "mode");
+        return switch (mode) {
+            case "server" -> RepositorySigningPolicy.SERVER;
+            case "disabled" -> RepositorySigningPolicy.DISABLED;
+            default -> throw new IllegalArgumentException(
+                "unknown Repository signing mode '" + mode + "'");
+        };
     }
 
     private List<String> parseInherits(Object value) {

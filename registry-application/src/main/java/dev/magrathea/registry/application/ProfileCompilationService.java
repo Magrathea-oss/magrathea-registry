@@ -4,6 +4,7 @@ import dev.magrathea.registry.domain.Profile;
 import dev.magrathea.registry.domain.ProfileKind;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProtocolBehavior;
+import dev.magrathea.registry.repositoryapplication.RepositorySigningPolicy;
 import reactor.core.publisher.Flux;
 
 import java.util.HashMap;
@@ -24,7 +25,9 @@ import java.util.Set;
  *   <li>profile inheritance must be acyclic — a cycle is rejected with a typed
  *       {@link ProfileInheritanceCycleException} and no Repository is instantiated;</li>
  *   <li>a Concrete Profile selects the {@link ProtocolBehavior} carried by its
- *       bundled abstract profile; it cannot add or replace protocol rules.</li>
+ *       bundled abstract profile; it cannot add or replace protocol rules;</li>
+ *   <li>a Concrete Profile carries an explicit {@link RepositorySigningPolicy}, or
+ *       compilation resolves omission to {@link RepositorySigningPolicy#SERVER}.</li>
  * </ul>
  *
  * <p>This service contains no domain rules (it delegates to the registry-domain
@@ -59,10 +62,12 @@ public final class ProfileCompilationService {
                     throw new IllegalArgumentException(
                         "concrete profile '" + profile.id() + "' selects no bundled protocol behavior");
                 }
+                RepositorySigningPolicy signingPolicy = document.signingPolicy() == null
+                    ? RepositorySigningPolicy.SERVER : document.signingPolicy();
                 yield new ProfileCompilationResult.InstantiatedRepository(
                     profile,
                     new Repository(profile.id(), profile.repositoryKind(), profile.nativePath(), protocol,
-                        document.upstream(), document.cache()));
+                        signingPolicy, document.upstream(), document.cache()));
             }
         };
     }

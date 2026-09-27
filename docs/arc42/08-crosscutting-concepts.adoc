@@ -12,11 +12,12 @@ This chapter captures concepts that cut across the bounded contexts.
   canonically from stored state, never from mutable client-supplied fields. (ADR 003)
 * **Authentication/authorization** — deferred in v0.1 (`AUTH-*` excluded); profiles are
   *signed* YAML, but signing enforcement is out of scope for the MVP.
-* **Pacman release signing (accepted, not implemented)** — package and generated metadata
-  signing is enabled when a Repository omits the policy; only an explicit Repository-level
-  `DISABLED` policy permits unsigned publication. Signer failure is fail-closed and never changes
-  policy implicitly. Application and domain types carry key identifiers, while private key
-  material stays behind signing-agent, KMS or HSM ports (ADR 013).
+* **Pacman release signing (policy compiled; signing not implemented)** — a concrete Repository
+  now carries effective mode `SERVER` when the profile omits `signing`, or `DISABLED` only when
+  `signing.mode: disabled` is explicit. This configuration-only slice executes no signature.
+  Future signing failures remain fail-closed and must never change policy implicitly; future
+  application types carry key identifiers while private key material stays behind signing-agent,
+  KMS or HSM ports (ADR 013).
 
 == 8.2 Audit / single-writer model
 

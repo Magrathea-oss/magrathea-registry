@@ -2,8 +2,10 @@
 
 ## Status
 
-Accepted on 2026-09-27 by explicit user decision. The decision is not implemented. Its
-Gherkin scenarios remain `@not-implemented`, and no Pacman go-live claim follows from this
+Accepted on 2026-09-27 by explicit user decision. A configuration-only slice is implemented:
+profile compilation carries effective `SERVER` when `signing` is omitted and explicit `DISABLED`
+from `signing.mode: disabled`. Package inspection, signing, generated metadata, release sets and
+the current-pointer switch remain unimplemented, and no Pacman go-live claim follows from this
 ADR.
 
 ## Context
@@ -71,7 +73,10 @@ The Repository signing policy has two initial modes:
   deliberately permit that unsigned Repository.
 
 The policy is part of the concrete Repository configuration, not a per-request publisher option.
-A publisher therefore cannot bypass signing.
+A publisher therefore cannot bypass signing. The implemented compiler represents it with the typed
+`RepositorySigningPolicy`, resolves omission while instantiating a Repository and exposes the
+stable lower-case effective mode in the compiled Repository view. This is configuration evidence
+only; no signer consumes the value yet.
 
 `SERVER` is fail-closed. A missing, expired, rejected or unavailable signing key aborts the
 publication with a typed signing failure. The server never converts that failure into an unsigned
@@ -165,8 +170,11 @@ Rejected. It turns an operational signing failure into an undetected security do
 
 ## Executable Requirements and Current Evidence
 
-`features/pacman-hosted.feature` records three `@not-implemented` scenarios: default signed
-server-managed publication, explicit unsigned publication, and fail-closed behavior when the
-default signing authority is unavailable. The existing scenarios and native probes only establish
-serving, real-client verification of publisher-created signatures, streaming, range and restart
-behavior. They do not implement this ADR.
+`features/profile-compilation.feature` records one `@config-only` Scenario Outline:
+its two examples prove that an omitted policy compiles to `server` and explicit
+`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records three
+`@not-implemented` publication scenarios: default signed server-managed publication, explicit
+unsigned publication, and fail-closed behavior when the default signing authority is unavailable.
+The existing native probes establish serving, real-client verification of publisher-created
+signatures, streaming, range and restart behavior. None of that evidence implements signing or
+server-managed publication.

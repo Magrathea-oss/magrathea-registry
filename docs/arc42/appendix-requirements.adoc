@@ -3,8 +3,9 @@
 *Status: STALE INVENTORY — declared as debt R9 in
 link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
 generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
-hold 10 files and 82 scenarios, with the status split 14 `@implemented-and-validated`, 50
-`@partial`, and 18 `@not-implemented`. Sections A.1 to A.5, the declarations in A.6, and the
+hold 10 files and 83 scenarios, with the status split 14 `@implemented-and-validated`, 50
+`@partial`, 18 `@not-implemented`, and 1 `@config-only`. Sections A.1 to A.5, the declarations
+in A.6, and the
 totals in A.7 still describe that earlier 36-scenario state, except the current additions
 recorded in A.8; they are historical evidence and
 must not be read as the current inventory or the current declared statuses. Current observed
@@ -453,7 +454,10 @@ within a declared capacity`, `Reclaim staging left by an abandoned Upload Sessio
 `Append a chunk beyond the in-memory body limit within a declared capacity` in
 link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] belong to
 `REQ-OCI-001`. They are counted in the banner totals above and appear in the stale scenario
-listing only when the appendix is regenerated (R9).
+listing only when the appendix is regenerated (R9). The later Scenario Outline `Compile the
+Repository signing policy` likewise extends the pre-reconciliation `REQ-PRO-001`; its two examples
+validate only the compiled effective `server` default and explicit `disabled` mode. It is counted
+as one `@config-only` scenario in the banner and is not signing or publication evidence.
 
 ARC42 maintains this catalogue from Gherkin and records observed validation separately.
 Documentation reconciliation alone neither completes a requirement nor promotes a
