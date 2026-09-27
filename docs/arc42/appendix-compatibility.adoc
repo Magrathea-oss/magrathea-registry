@@ -32,8 +32,10 @@ qualification.
 
 The living requirements are in link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] (`REQ-OCI-001`). All six
 original scenario identities execute, together with isolation, retry, cancellation, range,
-concurrency, representation, restart and conditional-update examples: **69 expanded V2 cases
-pass**. Their status remains `@partial`; independent reviews are deferred until the end.
+concurrency, representation, restart and conditional-update examples: **69 ordinary expanded
+V2 cases pass**. Two explicit resource-intensive 1200 MiB qualifications pass in their dedicated
+runner, for **71 expanded V2 cases** in all. Their status remains `@partial`; independent reviews
+are deferred until the end.
 
 Validated application and HTTP behavior:
 
@@ -47,6 +49,12 @@ Validated application and HTTP behavior:
   than by the codec limit
   (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010] and
   link:../adr/adr-011-streamed-upload-session-chunk-append.md[ADR 011], B.2.6).
+* The HTTP adapter copies every pooled request `DataBuffer` into an independent heap
+  `ByteBuffer` before it crosses the application port, then releases the pooled source. The
+  1200 MiB qualification found the V2 route still using a deprecated pooled view: a monolithic
+  PUT reset with direct-memory exhaustion, and a chunked upload accepted 700 MiB before the
+  500 MiB continuation hit the same limit. Aligning V2 with the already-green hosted adapter
+  makes both write modes pass at 1200 MiB under a 64 MiB maximum heap (B.2.6).
 * Invalid PATCH and final PUT ranges return `416` with the accepted range, the upload UUID and
   the continuation `Location`. Malformed or empty encodings and numeric overflow are rejected
   without accepting bytes or consuming the session, and a valid retry publishes the exact
@@ -298,6 +306,19 @@ readable, so an over-capacity publication publishes nothing and breaks nothing. 
 are under `acceptance-tests/target/native-pacman-upload-8h8lthgb/` and the probe is
 link:../../acceptance-tests/target/native-pacman-upload.py[native-pacman-upload.py].
 
+The fifth Pacman slice raises the HTTP-path qualification into the ROCm package-size bracket.
+The explicit `PacmanLargeQualificationCucumber` runner started the real in-process WebFlux server
+on `pop-os` (`192.168.5.161`, JDK 21.0.11) with a `-Xmx64m` maximum heap; the step asserted
+`Runtime.maxMemory() = 67108864`. It generated and streamed `1258291200` bytes (1200 MiB),
+received `201` in 3021 ms with Registry-computed Digest
+`sha256:357769c40dfdb44523764d33dd873f42a11e31fb0395c4d17bd765327aa48f44`, and served the
+whole body with `200`, the same Digest and exact length. `Range: bytes=1073741824-` returned
+`206` with `184549376` bytes and Digest
+`sha256:4af1d1dbd94922a61df3b4bf72ed716199a05021ad22fd3dc954d9c878e9e587` both before and
+after restart, and no staged file remained. This is streaming/capacity evidence for package-sized
+content, not evidence that a real pacman client installed this deterministic qualification body;
+the real-client evidence above remains scoped to the small signed fixture package.
+
 The scope of this evidence is a single publication per Native Path. Publishing different bytes at
 an already published Native Path is rejected with `409 REFERENCE_EXISTS` (`a different revision is
 already published at registry Native Path 'os/x86_64/pacman-releases.db'`), while an identical
@@ -453,6 +474,22 @@ digests are recorded in its transcript.
 probe is link:../../acceptance-tests/target/native-upload-staging.py[native-upload-staging.py].
 Those target artifacts are build-disposable, not workflow receipts, training episodes, or a
 permanent native Cucumber validation mode.
+
+The explicit 1200 MiB Registry V2 qualification initially failed both write shapes under the
+same 64 MiB maximum heap. The monolithic final PUT reset its connection, while the chunked case
+accepted a 700 MiB first PATCH (`202`) and reset the 500 MiB continuation. Reactor Netty reported
+`OutOfMemoryError` while reserving a 4194304-byte direct buffer, with 65200136 or 65241096 bytes
+allocated against the 67108864-byte direct-memory limit. The V2 adapter still obtained a
+deprecated `DataBuffer.asByteBuffer()` pooled view where the already-green hosted adapter used
+an independent `toByteBuffer()` representation. After the V2 adapter adopted the same copy-and-
+release ownership rule, `RegistryV2LargeQualificationCucumber` passed both cases on `pop-os`
+(`192.168.5.161`, JDK 21.0.11): a 1258291200-byte monolithic final PUT committed with `201` in
+5571 ms; the chunked upload accepted 700 MiB and 500 MiB with `202` and committed their exact
+concatenation with `201`; both served whole with Digest
+`sha256:357769c40dfdb44523764d33dd873f42a11e31fb0395c4d17bd765327aa48f44`, survived a
+restart, served the 184549376-byte deep range with the exact range Digest, and left zero staged
+files. The dedicated runner executed two qualification cases and filtered 69 ordinary cases; the
+ordinary runner does the inverse, so the disk-intensive scenarios never enter the normal build.
 
 The Manifest request document is bounded by the declared `registry.manifest.max-size` (default
 4 MiB) at the point its body arrives, asserted by two `@partial` scenarios of the Registry V2
@@ -660,18 +697,21 @@ at the HTTP level are necessary but never sufficient.
   upload capacity `registry.upload.max-size` (default 4 GiB) instead of by request memory (B.2.2,
   B.2.6, link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009],
   link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010] and
-  link:../adr/adr-011-streamed-upload-session-chunk-append.md[ADR 011]). A 96 MiB chunk is
-  accepted by one `PATCH` under a `-Xmx64m` heap, so the chunk route shares the declared
-  capacity instead of the codec limit. The Registry V2 `PUT` Manifest document is the one
+  link:../adr/adr-011-streamed-upload-session-chunk-append.md[ADR 011]). Explicit Cucumber
+  qualification on `pop-os` publishes and serves 1200 MiB through the hosted route, commits and
+  serves a 1200 MiB monolithic V2 final body, and appends 700 MiB plus 500 MiB before committing
+  and serving their exact concatenation, all under a `-Xmx64m` maximum heap (B.2.2, B.2.6).
+  The Registry V2 `PUT` Manifest document is the one
   request body the Registry still materializes, which it must do to digest and validate the
   document as a whole, and it is bounded by the declared `registry.manifest.max-size` (default
   4 MiB) while the body arrives
   (link:../adr/adr-012-bounded-manifest-request-document.md[ADR 012]). Every read route of the hosted artifact
   capability and both protocol read routes — the distribution mirror layout, the hosted artifact
   address, the revision resolve layout and the V2 Blob address — stream the stored content in
-  bounded chunks and answer `Range` (B.2.4, B.2.5). Qualification at ROCm package size
-  (B.7) stays open; upload-session expiry and staging retention are now reconciled with
-  ADR 005 through ADR 010.
+  bounded chunks and answer `Range` (B.2.4, B.2.5). The 1200 MiB run closes the stated
+  1.1 GiB-or-larger qualification gap for these hosted and V2 routes; qualification beyond 1200 MiB and
+  at multi-gigabyte model sizes is not claimed. Upload-session expiry and staging retention are
+  reconciled with ADR 005 through ADR 010.
 * **Authentication** stays outside v0.1: the probes use anonymous access, and every technology
   keeps the hosted-kind check only. No publisher authentication or authorization, no TLS
   termination and no read/write separation exists, which an operational deployment needs (B.7,
@@ -941,15 +981,16 @@ how the compatibility question was first framed and which part of it was wrong.
 
 == B.7 Qualification and documentation gaps
 
-* `actionable`: streaming on the remaining routes, plus explicit expiry and retention limits.
-  Both Upload Session write bodies and every read route that serves stored content are now
-  streamed; what is left of this gap is the Registry V2 `PUT` Manifest document, the idle
-  sweep being amortized on session start rather than scheduled, and qualification at package
-  sizes beyond the measured 96 MiB (B.4.2.1). The
+* `actionable`: qualification beyond 1200 MiB and scheduled expiry. Both Upload Session write
+  bodies and every read route that serves stored content are streamed; the Registry V2 `PUT`
+  Manifest remains a deliberately materialized but explicitly bounded document, not Blob
+  content. The stated 1.1 GiB-or-larger package-size gap is closed at 1200 MiB; multi-gigabyte model
+  sizes remain unqualified, and the idle sweep remains amortized on session start rather than
+  scheduled (B.4.2.1). The
   hosted publication route now streams the request body into an on-disk staging entry keyed by the
   streamed Digest and publishes it by atomic move, so accepted content is bounded by the declared
   upload capacity (`registry.upload.max-size`, default 4 GiB) rather than by request memory: a
-  120 MiB publication completes under a `-Xmx64m` heap, and a 2 MiB publication against a 1 MiB
+  1200 MiB publication completes under a `-Xmx64m` heap, and a 2 MiB publication against a 1 MiB
   capacity is rejected with `413 PAYLOAD_TOO_LARGE` without publishing anything (B.2.2,
   link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]). The distribution
   mirror read path streams the stored Blob in bounded chunks and answers `Range` requests (B.2.2).
@@ -958,8 +999,8 @@ how the compatibility question was first framed and which part of it was wrong.
   bounds the staged total by the same declared capacity and reclaims staged bytes left by an
   abandoned session after `registry.upload.session-idle-timeout` (B.2.6,
   link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]). The
-  `PATCH` chunk body is streamed into that staged file behind a session claim, so a 96 MiB
-  chunk is accepted under a `-Xmx64m` heap, a mismatched declared range rolls the staged
+  `PATCH` chunk body is streamed into that staged file behind a session claim, so 700 MiB and
+  500 MiB chunks accumulate and commit under a `-Xmx64m` heap, a mismatched declared range rolls the staged
   resource back without consuming the session, and a chunk that crosses the declared capacity
   discards the session and publishes nothing (B.2.6,
   link:../adr/adr-011-streamed-upload-session-chunk-append.md[ADR 011]). No Blob-content
@@ -969,9 +1010,10 @@ how the compatibility question was first framed and which part of it was wrong.
   made that the 100 MB codec limit bounded that route: the limit never applied to it, because
   the handler joins the body buffers itself (B.2.6,
   link:../adr/adr-012-bounded-manifest-request-document.md[ADR 012]). Every read route
-  now streams and answers `Range` under a `-Xmx64m` maximum heap: a 96 MiB hosted artifact, a 96
-  MiB model file on the revision resolve layout and a 96 MiB Blob on the V2 Blob address are each
-  served whole and in byte ranges, while the checksum sidecar and the A-level metadata stay whole
+  now streams and answers `Range` under a `-Xmx64m` maximum heap: the 1200 MiB hosted artifact
+  and V2 Blob are served whole and from byte 1073741824 after restart, and a 96 MiB model file on
+  the revision resolve layout is served whole and in byte ranges, while the checksum sidecar and
+  the A-level metadata stay whole
   documents (B.2.4, B.2.5). HEAD metadata and bounded tag pages do not solve these separate
   resource limits. Upload-session expiry and staging retention are reconciled with ADR 005 by
   ADR 010; the sweep is amortized on session start, so a process that receives no new session

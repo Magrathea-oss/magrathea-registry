@@ -76,9 +76,9 @@ its declared range is verified against the bytes that arrived.
 - Capacity accounting is cumulative across requests, which is what the declared number
   means: it bounds the content, not the request.
 - The `PATCH` route no longer needs a codec limit at all, so `spring.codec.max-in-memory-size`
-  stops being a protocol constraint for Blob content. It still bounds request bodies that
-  are genuinely materialized - the Registry V2 `PUT` Manifest document (B.4.2.1) - and that
-  is now the remaining request path that materializes content.
+  stops being a protocol constraint for Blob content. The later ADR 012 corrects this decision's
+  historical Manifest note: the Manifest handler joins its own body and therefore never used the
+  codec limit; it is deliberately materialized under `registry.manifest.max-size` instead.
 
 ## Alternatives Considered
 
@@ -124,6 +124,14 @@ its declared range is verified against the bytes that arrived.
   `PAYLOAD_TOO_LARGE` naming a staged total of `1053696` bytes against a `1048576` byte
   capacity, with nothing published, the session discarded and no staged file left behind
   (`24` checks).
+- Explicit scenario `Qualify a 1200 MiB chunked Registry V2 Blob upload`, run only through
+  `RegistryV2LargeQualificationCucumber`, fixes the test JVM at a 64 MiB maximum heap. Its RED
+  accepted a 700 MiB first PATCH with `202` before the 500 MiB continuation exhausted the
+  67108864-byte direct-memory limit through the adapter's deprecated pooled
+  `asByteBuffer()` view. After the adapter copied through `toByteBuffer()` and released the
+  pooled source, both chunks returned `202`, their exact 1258291200-byte concatenation committed
+  with `201`, served whole and in a deep range after restart, and left zero staged files
+  (compatibility appendix B.2.6).
 - Supersedes the buffered `PATCH` clause of ADR 010, which stays the authority for disk
   staging, capacity and idle reclaim; ADR 009 records the same streaming discipline for
   the hosted publication route, and ADR 002 stays the authority for the immutable

@@ -8,14 +8,16 @@ Reactive + Java 21 with a database-free MVP. The code never names a package mana
 
 **MVP implementation started.** MVP scope: hosted Maven release and scheduled Maven
 SNAPSHOT behavior; hosted OCI is partially validated (`@partial`); proxy and group
-repositories are deferred. Gherkin status: ten requirements and 76 scenarios — 14
-`@implemented-and-validated`, 47 `@partial`, 15 `@not-implemented` (see the requirements
+repositories are deferred. Gherkin status: ten requirements and 79 scenarios — 14
+`@implemented-and-validated`, 50 `@partial`, 15 `@not-implemented` (see the requirements
 appendix for the declared/observed reconciliation and the compatibility appendix for
 repository-type qualification). The approved protocol roadmap after Docker is Pacman, Hugging
 Face, Git LFS and Maven (compatibility appendix §B.4.2); the Pacman database and file-listing
 refresh and the package download and install facets are validated so far, the Hugging Face
 default-revision resolve download facet is validated so far, and the remaining Hugging Face,
-Git LFS and Maven protocol work remains unvalidated.
+Git LFS and Maven protocol work remains unvalidated. Explicit resource-intensive Cucumber
+qualifications publish, commit, read and resume 1200 MiB content under a 64 MiB maximum heap on
+the hosted and Registry V2 paths; they are excluded from the ordinary build.
 The requirements appendix inventory itself predates the Docker V2 slices and is tracked as debt
 in chapter 11 (R9); requirements created after the reconciliation are recorded in its A.8
 additions.
@@ -40,13 +42,25 @@ The ARC42 architecture documentation is the central integrated narrative:
 - [Repository compatibility appendix](docs/arc42/appendix-compatibility.adoc) — repository-type
   compatibility survey, protocol macro-groups, real-client results, the approved protocol
   roadmap (§B.4.2) and qualification gaps.
-- Feature files: `features/*.feature` (10 files, 76 scenarios).
+- Feature files: `features/*.feature` (10 files, 79 scenarios).
 
 ## Build and run
 
 ```sh
 ./mvnw test-compile
 ./mvnw test
+```
+
+The 1200 MiB qualifications are explicit because they need several GiB of temporary disk and
+are not part of the ordinary build. Reserve at least 8 GiB and run them with the declared heap:
+
+```sh
+mvn -B -o -pl acceptance-tests -am test \
+  -Dtest=PacmanLargeQualificationCucumber \
+  -Dsurefire.failIfNoSpecifiedTests=false -DargLine=-Xmx64m
+mvn -B -o -pl acceptance-tests -am test \
+  -Dtest=RegistryV2LargeQualificationCucumber \
+  -Dsurefire.failIfNoSpecifiedTests=false -DargLine=-Xmx64m
 ```
 
 ## Repository policy

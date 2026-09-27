@@ -125,6 +125,14 @@ capacity, and reclaimed when abandoned.
   read back after a restart, `413` with `PAYLOAD_TOO_LARGE` for a 2 MiB commit against a
   1 MiB capacity with nothing published and the session discarded, and staged bytes of an
   abandoned session reclaimed by a later session start (`23` checks).
+- Explicit scenario `Qualify a 1200 MiB monolithic Registry V2 Blob commit`, run only through
+  `RegistryV2LargeQualificationCucumber`, fixes the test JVM at a 64 MiB maximum heap and sends a
+  file-backed 1258291200-byte final PUT. Its first run reset the connection because the HTTP
+  adapter retained a deprecated pooled `asByteBuffer()` view until Reactor Netty exhausted the
+  67108864-byte direct-memory limit; that was an adapter-boundary defect, not disk staging or
+  capacity behavior. After the adapter copied through `toByteBuffer()` and released the pooled
+  source, the PUT returned `201`, the Blob served whole with the exact client Digest, the deep
+  range survived restart and no staged file remained (compatibility appendix B.2.6).
 - Supersedes the in-memory staging clause of ADR 005 for this route; ADR 009 records the
   same staging discipline for the hosted publication route, and ADR 002 stays the
   authority for the immutable content-addressed store this decision publishes into.

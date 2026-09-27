@@ -43,20 +43,26 @@ publication that leaves a pending Reference invisible. Neither forbids staging o
   a stream with no declared length is rejected at the emission that crosses the capacity. Either
   rejection publishes nothing — no Blob is committed and no Reference is created — and surfaces
   `413` with the typed `PAYLOAD_TOO_LARGE` error document.
-* The in-memory codec limit no longer bounds this route. It stays for the routes that still
-  buffer a request body, namely the Registry V2 upload sessions.
+* The in-memory codec limit no longer bounds this route. At this decision's acceptance the
+  Registry V2 Upload Session still buffered request bodies; ADR 010 and ADR 011 later superseded
+  that condition, and ADR 012 gave the deliberately materialized Manifest document its own
+  declared bound.
 
 ## Consequences
 
 * Publications are bounded by declared capacity and by disk, not by request memory. Measured: a
   120 MiB publication completes and is served back whole and in byte ranges by a Registry running
-  with a `-Xmx64m` maximum heap (compatibility appendix B.2.2).
+  with a `-Xmx64m` maximum heap. The later explicit Cucumber qualification raises that evidence to
+  1258291200 bytes (1200 MiB): publication returns `201`, whole read and a deep range are
+  byte-identical before and after restart, and no staged file remains under the same maximum heap
+  (compatibility appendix B.2.2).
 * ADR 005's classification of transient upload staging as *in-memory* is superseded for this
   route: staging is now on-disk, still transient and never referenced, and still lost by design on
   restart. The database-free decision itself is unchanged.
-* The Registry V2 upload session store still accumulates byte arrays and stays governed by the
-  100 MB codec limit; streaming it is a separate slice, as is streaming the remaining read routes
-  (`GET /repository/{repo}/{*path}`, the revision resolve route and the V2 Blob GET).
+* At this decision's acceptance the Registry V2 upload session store still accumulated byte
+  arrays and the remaining read routes still buffered content. ADR 010, ADR 011 and the later
+  read slices supersede that historical limitation; it is retained here only as the boundary of
+  the decision, not as a current-system claim.
 * The streamed write inherits the existing durability gap rather than fixing it silently: neither
   the buffered nor the streamed write performs `fsync` or a parent-directory `fsync`, so the full
   atomic-publication wording of ADR 002 is not implemented today. This is recorded as a

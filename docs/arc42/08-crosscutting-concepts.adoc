@@ -47,6 +47,13 @@ exists for it.
 
 * Domain operates on typed value objects; wire-format parsing/serialization lives in
   adapters behind application ports (serialization gate).
+* **Reactive request-buffer ownership** — a pooled Spring `DataBuffer` never crosses an
+  application port. The HTTP adapter obtains an independent representation with
+  `toByteBuffer()`, copies it into the technology-neutral heap `ByteBuffer` carried by the port,
+  and immediately releases the pooled source. A deprecated `asByteBuffer()` view on the V2 write
+  path exhausted the 64 MiB direct-memory limit at 1200 MiB even though the bytes were staged on
+  disk; the explicit large-content qualification caught that retention and the adapter now uses
+  the same ownership rule as hosted publication (compatibility appendix B.2.6).
 * Conditional-update failures are surfaced as `409 Conflict`; immutability violations as
   immutability errors; profile compilation rejects inheritance cycles; mounting rejects
   duplicate names and missing/cyclic wiring.
