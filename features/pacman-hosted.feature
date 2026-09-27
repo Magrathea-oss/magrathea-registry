@@ -58,3 +58,14 @@ Feature: Hosted Pacman repository distribution serving
     And the Registry rejects the oversized publication with 413 and a typed capacity error
     And no publication exists at the oversized package address
     And the Registry still serves the published package bytes unchanged
+
+  @non-functional-requirement @operational @large-qualification @partial @REQ-PAC-001
+  Scenario: Qualify a 1200 MiB package on the streamed hosted route
+    Given Repository "pacman-releases" accepts a 1200 MiB qualification package for architecture "x86_64" under a 64 MiB maximum heap
+    When a publisher streams the qualification package "magrathea-rocm-scale-1200mib.pkg.tar.zst" through the hosted artifact route
+    Then the Registry publishes the qualification package with its Registry-computed digest
+    And the Registry serves the 1200 MiB qualification package bytes unchanged
+    And the Registry serves the qualification package from byte 1073741824 to the end with 206 and unchanged bytes
+    When the Registry restarts over the qualification data directory
+    Then the Registry still serves the qualification package range from byte 1073741824 unchanged
+    And the qualification leaves no staged upload files

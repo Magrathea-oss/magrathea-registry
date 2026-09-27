@@ -325,11 +325,12 @@ public final class RegistryV2Controller {
      * content is staged on disk.
      */
     private static ByteBuffer copyOf(DataBuffer buffer) {
-        ByteBuffer view = buffer.asByteBuffer();
-        byte[] copy = new byte[view.remaining()];
-        view.get(copy);
+        ByteBuffer view = buffer.toByteBuffer();
+        ByteBuffer copy = ByteBuffer.allocate(view.remaining());
+        copy.put(view);
+        copy.flip();
         DataBufferUtils.release(buffer);
-        return ByteBuffer.wrap(copy);
+        return copy;
     }
 
     /**

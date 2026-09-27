@@ -9,7 +9,8 @@ import org.junit.platform.suite.api.Suite;
 @Suite
 @SelectClasspathResource("docker-registry-v2.feature")
 @ConfigurationParameter(key = Constants.GLUE_PROPERTY_NAME, value = "dev.magrathea.registry.acceptance")
-@ConfigurationParameter(key = Constants.FILTER_TAGS_PROPERTY_NAME, value = "not @not-implemented")
+@ConfigurationParameter(key = Constants.FILTER_TAGS_PROPERTY_NAME,
+    value = "not @not-implemented and not @large-qualification")
 @ConfigurationParameter(key = "cucumber.junit-platform.naming-strategy", value = "long")
 public class RegistryV2CucumberIT {
 }

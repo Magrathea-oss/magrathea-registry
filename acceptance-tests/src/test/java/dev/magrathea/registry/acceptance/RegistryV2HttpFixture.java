@@ -102,6 +102,61 @@ final class RegistryV2HttpFixture implements AutoCloseable {
         return request(method, path, new byte[0]);
     }
 
+    /**
+     * Sends a file-backed request body without reading it into the test JVM heap. This is
+     * execution infrastructure for explicit large-content Cucumber qualifications; ordinary
+     * scenarios keep the byte-array overload above because their documents are intentionally
+     * small.
+     */
+    HttpResponse<byte[]> request(String method, String path, Duration timeout,
+            String... headers) throws Exception {
+        URI uri = endpoint.resolve(path);
+        if (!endpoint.getAuthority().equals(uri.getAuthority())
+                || !endpoint.getScheme().equals(uri.getScheme())) {
+            throw new AssertionError("Request would leave the local Registry: " + uri);
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(timeout)
+            .method(method, HttpRequest.BodyPublishers.noBody());
+        if (headers.length != 0) {
+            builder.headers(headers);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    HttpResponse<byte[]> request(String method, String path, Path body, Duration timeout,
+            String... headers) throws Exception {
+        URI uri = endpoint.resolve(path);
+        if (!endpoint.getAuthority().equals(uri.getAuthority())
+                || !endpoint.getScheme().equals(uri.getScheme())) {
+            throw new AssertionError("Request would leave the local Registry: " + uri);
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(timeout)
+            .method(method, HttpRequest.BodyPublishers.ofFile(body));
+        if (headers.length != 0) {
+            builder.headers(headers);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    /**
+     * Streams a response into a scenario-owned file, so a qualification can verify content
+     * much larger than its configured heap without turning the test harness into a buffer.
+     */
+    HttpResponse<Path> download(String path, Path destination, Duration timeout,
+            String... headers) throws Exception {
+        URI uri = endpoint.resolve(path);
+        if (!endpoint.getAuthority().equals(uri.getAuthority())
+                || !endpoint.getScheme().equals(uri.getScheme())) {
+            throw new AssertionError("Request would leave the local Registry: " + uri);
+        }
+        Files.deleteIfExists(destination);
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(timeout).GET();
+        if (headers.length != 0) {
+            builder.headers(headers);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofFile(destination));
+    }
+
     String publishBlob(String name, byte[] bytes) throws Exception {
         HttpResponse<byte[]> start = request("POST", "/v2/" + name + "/blobs/uploads/");
         status(start, 202);

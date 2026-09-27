@@ -64,6 +64,26 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     And the Registry rejects a chunk of 9 MiB at the acknowledged offset against the declared capacity with a typed error
     And the rejected chunk publishes nothing and discards its Upload Session
 
+  @non-functional-requirement @operational @large-qualification @partial @REQ-OCI-001
+  Scenario: Qualify a 1200 MiB monolithic Registry V2 Blob commit
+    Given Registry V2 image "docker-releases/real-image" accepts a 1200 MiB monolithic qualification Blob under a 64 MiB maximum heap
+    When a client commits the qualification Blob in one final PUT
+    Then the Registry commits the qualification Blob with its client-computed Digest
+    And Registry V2 serves the 1200 MiB qualification Blob bytes unchanged
+    When the Registry restarts over the qualification data directory
+    Then Registry V2 still serves the qualification Blob from byte 1073741824 unchanged
+    And the qualification leaves no staged upload files
+
+  @non-functional-requirement @operational @large-qualification @partial @REQ-OCI-001
+  Scenario: Qualify a 1200 MiB chunked Registry V2 Blob upload
+    Given Registry V2 image "docker-releases/real-image" accepts a 1200 MiB chunked qualification Blob under a 64 MiB maximum heap
+    When a client appends the qualification Blob in chunks of 700 MiB and 500 MiB and commits it
+    Then the Registry acknowledges both qualification chunks and commits their client-computed Digest
+    And Registry V2 serves the 1200 MiB qualification Blob bytes unchanged
+    When the Registry restarts over the qualification data directory
+    Then Registry V2 still serves the qualification Blob from byte 1073741824 unchanged
+    And the qualification leaves no staged upload files
+
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Reject a Manifest document beyond the declared document bound
     Given a Manifest document bound of 4 MiB for image "docker-releases/real-image"

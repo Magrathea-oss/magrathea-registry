@@ -16,5 +16,6 @@ import org.junit.platform.suite.api.Suite;
 @Suite
 @SelectClasspathResource("pacman-hosted.feature")
 @ConfigurationParameter(key = Constants.GLUE_PROPERTY_NAME, value = "dev.magrathea.registry.acceptance")
+@ConfigurationParameter(key = Constants.FILTER_TAGS_PROPERTY_NAME, value = "not @large-qualification")
 public class PacmanHostedCucumberIT {
 }
