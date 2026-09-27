@@ -62,7 +62,10 @@ exists for it.
   and immediately releases the pooled source. A deprecated `asByteBuffer()` view on the V2 write
   path exhausted the 64 MiB direct-memory limit at 1200 MiB even though the bytes were staged on
   disk; the explicit large-content qualification caught that retention and the adapter now uses
-  the same ownership rule as hosted publication (compatibility appendix B.2.6).
+  the same ownership rule as hosted publication. For the intentionally materialized Manifest
+  document, Spring's bounded `DataBufferUtils.join` owns the collected, crossing and discarded
+  pooled buffers; the controller maps its limit error but never releases the crossing buffer a
+  second time (compatibility appendix B.2.6).
 * Conditional-update failures are surfaced as `409 Conflict`; immutability violations as
   immutability errors; profile compilation rejects inheritance cycles; mounting rejects
   duplicate names and missing/cyclic wiring.

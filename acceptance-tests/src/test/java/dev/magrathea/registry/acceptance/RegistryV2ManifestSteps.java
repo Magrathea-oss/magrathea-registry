@@ -5,11 +5,13 @@ import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import reactor.core.publisher.Hooks;
 
 import java.net.http.HttpResponse;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -46,6 +48,8 @@ public class RegistryV2ManifestSteps {
     private String staleDigest;
     private final List<HttpResponse<byte[]>> concurrentUpdates = new ArrayList<>();
     private final List<byte[]> candidates = new ArrayList<>();
+    private final List<Throwable> droppedErrors = new CopyOnWriteArrayList<>();
+    private boolean observingDroppedErrors;
 
     @Given("an OCI Manifest with a stored config Blob for image {string}")
     public void manifestWithConfig(String image) throws Exception {
@@ -76,6 +80,9 @@ public class RegistryV2ManifestSteps {
 
     @Given("a Manifest document bound of {int} MiB for image {string}")
     public void manifestDocumentBound(int mebib, String image) throws Exception {
+        droppedErrors.clear();
+        Hooks.onErrorDropped(droppedErrors::add);
+        observingDroppedErrors = true;
         registry.withProperty("registry.manifest.max-size", String.valueOf(mebib * 1048576L));
         registry.start();
         name = image;
@@ -165,6 +172,17 @@ public class RegistryV2ManifestSteps {
     public void rejectedDocumentPublishesNothing() throws Exception {
         status(registry.request("GET", manifestPath(ref), new byte[0], "Accept", OCI_MANIFEST), 404);
         status(registry.request("GET", "/v2/" + name + "/blobs/" + manifestDigest), 404);
+    }
+
+    @Then("cancelling the rejected Manifest request does not double-release a pooled body buffer")
+    public void rejectedDocumentDoesNotDoubleReleasePooledBuffers() throws Exception {
+        TimeUnit.MILLISECONDS.sleep(100);
+        if (!droppedErrors.isEmpty()) {
+            throw new AssertionError("Manifest request cancellation dropped reactive errors: "
+                + droppedErrors.stream()
+                    .map(error -> error.getClass().getSimpleName() + ": " + error.getMessage())
+                    .toList());
+        }
     }
 
     @Then("the Registry publishes the Manifest document and serves it")
@@ -628,6 +646,13 @@ public class RegistryV2ManifestSteps {
 
     @After
     public void cleanup() throws Exception {
-        registry.close();
+        try {
+            registry.close();
+        } finally {
+            if (observingDroppedErrors) {
+                Hooks.resetOnErrorDropped();
+                observingDroppedErrors = false;
+            }
+        }
     }
 }

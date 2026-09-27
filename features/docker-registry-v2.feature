@@ -93,13 +93,14 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     When a client publishes a valid padded Manifest document of 1 MiB
     Then the Registry publishes the Manifest document and serves it
 
-  @functional-requirement @partial @REQ-OCI-001
+  @functional-requirement @resilience @partial @REQ-OCI-001
   Scenario: Reject a Manifest document while its body is still arriving
     Given a Manifest document bound of 1 MiB for image "docker-releases/real-image"
     When a client publishes a valid padded Manifest document of 12 MiB
     Then the Registry rejects the Manifest document with a typed bound error
     And the rejection reports the crossing byte count at the declared bound rather than the whole body
     And the rejected Manifest publishes no reference and stores no content
+    And cancelling the rejected Manifest request does not double-release a pooled body buffer
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Mount a Blob published by another hosted Repository without uploading it

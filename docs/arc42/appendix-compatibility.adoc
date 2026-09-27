@@ -200,9 +200,8 @@ Validated application and HTTP behavior:
   profile-carried protocol selection is still unimplemented (B.7).
 
 Full Java 21 offline `mvn -q -B -o verify` exits `0`: **10 JavaSpec + 99 Cucumber**, with eight
-filtered or deferred scenarios skipped. It nevertheless emits the four dropped pooled-buffer
-release errors recorded under the Manifest evidence and R14. Passing test totals are distinct from the feature status
-inventory: ten requirements, 82 scenarios, 14 `@implemented-and-validated`, 50 `@partial`,
+filtered or deferred scenarios skipped and zero dropped reactive or reference-count errors after
+the R14 fix. Passing test totals are distinct from the feature status inventory: ten requirements, 82 scenarios, 14 `@implemented-and-validated`, 50 `@partial`,
 and 18 `@not-implemented`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
@@ -514,12 +513,16 @@ numbers. No probe script is claimed for this behavior: the assertion lives in th
 specification, and the recorded measurement is a pre-fix contrast rather than a validation
 mode.
 
-The HTTP assertions pass, but the current full verification records a separate cancellation-
-ownership defect in both over-bound scenarios: Reactor reports `Operator called default
-onErrorDropped`, followed by two `IllegalReferenceCountException: refCnt: 0, decrement: 1`
-entries per scenario while `FluxReceive` drains the cancelled inbound body. The four dropped
-errors do not change the observed `413` response or publication result, but they prevent a claim
-that pooled-buffer cancellation is clean. Chapter 11 R14 records the required isolated fix.
+A later buffer-ownership slice made cancellation cleanliness observable instead of relying on the
+`413` alone. Its honest RED captured two dropped
+`IllegalReferenceCountException: refCnt: 0, decrement: 1` errors from the still-arriving scenario:
+the controller manually released the crossing buffer and Reactor Netty released the same inbound
+content while draining cancellation. The fix delegates the bounded aggregation, crossing buffer
+and discarded-buffer ownership to Spring's `DataBufferUtils.join(..., maxByteCount)` and maps its
+`DataBufferLimitException` back to the existing typed `DocumentTooLarge` outcome while retaining
+the measured arrival count. Both bounded-document scenarios and all 69 ordinary V2 cases pass,
+and the V2 run contains zero dropped reference-count errors. Chapter 11 R14 records the resolved
+defect.
 
 == B.3 Repository compatibility at the generic blob-storage level
 

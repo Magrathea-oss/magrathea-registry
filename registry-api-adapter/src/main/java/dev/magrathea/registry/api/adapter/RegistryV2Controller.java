@@ -12,6 +12,7 @@ import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadBus
 import dev.magrathea.registry.application.RegistryV2UploadSessionStore.UploadRangeException;
 import dev.magrathea.registry.application.RegistryV2UploadSessionStore.ChunkRange;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
@@ -292,7 +293,7 @@ public final class RegistryV2Controller {
                         breach -> Mono.just(payloadTooLarge(breach)));
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
-                return aggregate(boundedDocument(body == null ? Flux.empty() : body, maxManifestSize))
+                return boundedDocument(body == null ? Flux.empty() : body, maxManifestSize)
                     .flatMap(manifestBytes -> {
                     ManifestReferences references = manifestReferences(manifestBytes);
                     return service.putManifest(parsed.repositoryId(), parsed.imagePath(), tail.get(1),
@@ -334,41 +335,34 @@ public final class RegistryV2Controller {
     }
 
     /**
-     * Joins the request body into one byte array. A Manifest document is a protocol
-     * document this handler validates as a whole, so it is aggregated after the
-     * declared document bound has been enforced, while the Blob body of the same route
-     * stays a stream.
+     * Materializes the bounded Manifest document this protocol validates as a whole.
+     * Spring's bounded join owns every pooled request buffer, including the emission
+     * that crosses the limit and the queued buffers discarded on cancellation, so the
+     * adapter must not release that crossing emission separately. Blob bodies on the
+     * same route remain streamed.
      */
-    private static Mono<byte[]> aggregate(Flux<DataBuffer> body) {
-        return DataBufferUtils.join(body)
-            .map(buffer -> {
-                byte[] bytes = new byte[buffer.readableByteCount()];
-                buffer.read(bytes);
-                DataBufferUtils.release(buffer);
-                return bytes;
-            })
-            .defaultIfEmpty(new byte[0]);
-    }
-
-    /**
-     * Bounds the Manifest request document by the declared document bound while its
-     * buffers arrive, so the Registry never holds more of a document than the configured
-     * bound. The emission that crosses the bound releases that buffer and cancels the
-     * rest of the request body, which is what keeps the materialization the document
-     * needs inside a declared number instead of inside whatever the client decides to
-     * send.
-     */
-    private static Flux<DataBuffer> boundedDocument(Flux<DataBuffer> body, long bound) {
-        return Flux.defer(() -> {
+    private static Mono<byte[]> boundedDocument(Flux<DataBuffer> body, long bound) {
+        if (bound < 0 || bound > Integer.MAX_VALUE) {
+            return Mono.error(new IllegalArgumentException(
+                "manifest document bound must be between 0 and " + Integer.MAX_VALUE + " bytes"));
+        }
+        return Mono.defer(() -> {
             AtomicLong arrived = new AtomicLong();
-            return body.concatMap(buffer -> {
-                long total = arrived.addAndGet(buffer.readableByteCount());
-                if (total > bound) {
-                    DataBufferUtils.release(buffer);
-                    return Mono.error(new DocumentTooLarge(total, bound));
-                }
-                return Mono.just(buffer);
-            });
+            return DataBufferUtils.join(
+                    body.doOnNext(buffer -> arrived.addAndGet(buffer.readableByteCount())),
+                    (int) bound)
+                .map(buffer -> {
+                    try {
+                        byte[] bytes = new byte[buffer.readableByteCount()];
+                        buffer.read(bytes);
+                        return bytes;
+                    } finally {
+                        DataBufferUtils.release(buffer);
+                    }
+                })
+                .defaultIfEmpty(new byte[0])
+                .onErrorMap(DataBufferLimitException.class,
+                    ignored -> new DocumentTooLarge(arrived.get(), bound));
         });
     }
 

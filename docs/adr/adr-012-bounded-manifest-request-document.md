@@ -19,7 +19,7 @@ intentional. What was missing was a bound on it.
 
 The documentation claimed `spring.codec.max-in-memory-size` (shipped default 100 MB) bounded
 that document. It did not, and it could not: the route takes its body as a
-`Flux<DataBuffer>` and joins the buffers itself in `RegistryV2Controller.aggregate(...)`, so
+`Flux<DataBuffer>` and joins the buffers itself in `RegistryV2Controller.boundedDocument(...)`, so
 the request never passes through the codec that limit governs. The measurement: executable
 JAR build `7a8a8194fe72f586…` started with a `-Xmx512m` maximum heap and the shipped 100 MB
 codec limit received a 157286400 byte request body at a Manifest address and answered `400`
@@ -39,10 +39,13 @@ body arrives, and the document stays materialized below that bound.
   write routes stay under `registry.upload.max-size` from ADR 009 and ADR 010, and the
   Manifest bound does not apply to them.
 - `RegistryV2Controller.boundedDocument(...)` counts `readableByteCount()` per arriving
-  `DataBuffer` against the bound. The emission that crosses it releases that buffer and
-  cancels the rest of the request body, so the bytes that arrive after the crossing are not
-  held. The rejection renders as the Registry's own `413 PAYLOAD_TOO_LARGE` error document
-  with the code `PAYLOAD_TOO_LARGE`, not as a framework error document.
+  `DataBuffer` against the bound. Spring's bounded `DataBufferUtils.join` owns and releases the
+  collected, crossing and cancellation-discarded pooled buffers; the controller does not release
+  the crossing emission separately. When the join raises `DataBufferLimitException`, the adapter
+  preserves the observed crossing count in its typed error and cancels the rest of the request
+  body, so later bytes are not held. The rejection renders as the Registry's own
+  `413 PAYLOAD_TOO_LARGE` error document with the code `PAYLOAD_TOO_LARGE`, not as a framework
+  error document.
 - Enforcing the bound during arrival rather than after aggregation is the property that was
   decided, not merely the rejection status code. Its observable consequence is the reported
   crossing byte count: the executable specification asserts that a 12 MiB Manifest document
@@ -83,4 +86,6 @@ body arrives, and the document stays materialized below that bound.
   R10's stated 1.1 GiB-or-larger bracket, and ADR 013 resolves R11's publication-model choice
   while its server-managed Pacman implementation remains absent. The Manifest document is
   bounded, and both its rejection and its enforcement point are asserted by `@partial` scenarios
-  in the Registry V2 feature.
+  in the Registry V2 feature. A later ownership slice additionally asserts that cancellation
+  drops no pooled-buffer release error; this closed R14 after an honest RED captured the former
+  double release.
