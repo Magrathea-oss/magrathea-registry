@@ -23,8 +23,8 @@ import java.util.stream.Stream;
  *
  * <p>Each transient upload owns one staged file under {@code uploads/} beside the stored
  * Blobs, named after its opaque id. OCI Upload Session chunks are appended and may roll
- * back to an accepted prefix; a Pacman package-only request is replayed to its signing
- * collaborator and then discarded on the fail-closed outcome. Content is streamed back
+ * back to an accepted prefix; a Pacman package-only request is replayed to its inspection
+ * and signing collaborators and then discarded on the fail-closed outcome. Content is streamed back
  * in bounded buffers through the same mechanics the Blob store uses, so no request body
  * is materialized as a byte array and no accepted content accumulates in JVM memory.</p>
  *

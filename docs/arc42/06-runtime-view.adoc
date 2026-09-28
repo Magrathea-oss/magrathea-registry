@@ -86,17 +86,22 @@ The delivered fail-closed precursor to ADR 013 runs as follows:
   Native Path and delegates it as independent `ByteBuffer` chunks.
 . The application verifies a hosted Repository, consumes its compiled `SERVER` policy, applies
   `registry.upload.max-size`, and stages the package under an opaque id in `uploads/`.
-. The staged cold stream is offered to `PacmanPackageSigner`. The default deployment wires
-  `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.
-. Asynchronous cleanup removes the staged file before the adapter answers
-  `503 SIGNING_UNAVAILABLE`; existing published references remain unchanged and no unsigned
-  package or signature becomes visible.
+. `FilesystemPacmanPackageInspector` makes a temporary copy under `inspections/`, reads the
+  Zstandard tar archive through maintained libraries, bounds `.PKGINFO` at 1 MiB, and returns
+  package name, version, architecture and `os/{arch}/{canonical-filename}`. The HTTP
+  `Content-Disposition` filename is not an input.
+. The original staged cold stream is then offered to `PacmanPackageSigner`. The default deployment
+  wires `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.
+. Asynchronous cleanup removes both transient files before the adapter answers
+  `503 SIGNING_UNAVAILABLE` with the inspected public identity; existing published references
+  remain unchanged and no unsigned package or signature becomes visible.
 
 A configured signer is not yet supplied. If a future signer returns a signature before the
 remaining workflow exists, the service deliberately returns `501 PUBLICATION_NOT_IMPLEMENTED`
 rather than a false publication success. The remaining accepted runtime is:
 
-. inspect the staged package and derive its canonical identity and Native Path;
+. compute and persist the package Digest without another unbounded copy, and define how metadata
+  architecture `any` maps to a concrete Repository architecture;
 . create package and generated-metadata signatures for `SERVER`, or omit them for explicit
   `DISABLED`;
 . generate and validate a complete immutable release-set candidate from the observed current
@@ -115,5 +120,6 @@ they will be updated as implementation evidence appears. This status note applie
 those three views only. The 6.4 startup duplicate-rejection scenario already exists in
 link:../../features/repository-mounting.feature[repository-mounting.feature] with declared `@partial` status; its actual
 execution evidence is pending and must not be conflated with the three planned views
-above. Section 6.5 is implementation-informed only for policy compilation and the default
-unconfigured-authority failure path; its complete release runtime remains planned.
+above. Section 6.5 is implementation-informed for policy compilation, `x86_64` package identity
+inspection and the default unconfigured-authority failure path; its complete release runtime
+remains planned.

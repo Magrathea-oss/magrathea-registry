@@ -13,6 +13,7 @@ Feature: Hosted Pacman repository publication and distribution
   - A hosted artifact is published from a streamed request body, so content larger than the in-memory request body limit is accepted without materializing it.
   - A publication that exceeds the declared upload capacity is rejected with 413 and publishes nothing.
   - The final Pacman publication workflow accepts only package content from the publisher; generated databases, file listings and signature paths are Registry-owned.
+  - Package name, version, architecture and canonical Native Path are derived from the submitted package metadata, never from an HTTP filename.
   - Server signing of the package and generated metadata is the default Repository policy; an unsigned Repository requires an explicit configuration opt-out.
   - A configured signer failure never falls back to an unsigned publication.
   - A generated release set is immutable and becomes current through one conditional atomic pointer switch only after its content has been validated.
@@ -63,11 +64,21 @@ Feature: Hosted Pacman repository publication and distribution
     And no publication exists at the oversized package address
     And the Registry still serves the published package bytes unchanged
 
+  @functional-requirement @partial @REQ-PAC-001
+  Scenario: Derive canonical package identity from submitted content
+    Given Repository "pacman-releases" uses its default server signing policy
+    When a publisher submits the real Pacman fixture with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the rejected response identifies package "magrathea-pacman-fixture" version "1.0.0-1" for architecture "x86_64"
+    And the rejected response reports canonical Native Path "os/x86_64/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst"
+    And neither the publisher-selected nor canonical package path is visible
+    And the rejected package-only publication leaves no staged content
+
   @non-functional-requirement @security @partial @REQ-PAC-001
   Scenario: Reject package-only publication when no server signing authority is configured
     Given Repository "pacman-releases" uses its default server signing policy
     And Repository "pacman-releases" publishes the repository database "pacman-releases.db" for architecture "x86_64"
-    When a publisher submits only package "magrathea-signing-unavailable-1.0.0-1-x86_64.pkg.tar.zst" through the server-managed publication route
+    When a publisher submits only package "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst" through the server-managed publication route
     Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
     And the previously published repository database remains unchanged
     And no unsigned package or detached signature from the rejected submission is visible

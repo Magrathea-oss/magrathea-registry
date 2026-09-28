@@ -18,10 +18,11 @@ image::../architecture/c4/deployment.puml[Deployment: Single-Node MVP,align=cent
     Blob Store.
   * **Reference Store Volume** (local durable filesystem) — hosts the Durable Reference
     Store.
-  * **Transient Upload Staging** (staged files in the data directory under `uploads/`) —
-    content not yet durably committed, bounded by the declared upload capacity and emptied on
-    restart. OCI sessions reclaim abandoned prefixes; the partial Pacman route removes its staged
-    package before returning a signing failure
+  * **Transient Upload and Pacman Inspection Staging** — bounded request content is staged under
+    `uploads/`; the Pacman archive adapter makes a second compressed copy under `inspections/` for
+    blocking maintained readers. Both directories are inside the data volume and emptied on
+    restart. OCI sessions reclaim abandoned prefixes; the partial Pacman route removes its upload
+    and inspection files before returning a signing failure
     (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]).
 * **Pacman signing authority boundary** — ADR 013 requires package and metadata signing by
   default, with an explicit unsigned Repository opt-out. The executable currently wires only

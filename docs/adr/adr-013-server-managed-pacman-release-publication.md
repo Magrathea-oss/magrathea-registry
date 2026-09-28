@@ -2,13 +2,14 @@
 
 ## Status
 
-Accepted on 2026-09-27 by explicit user decision. Two bounded precursors are implemented:
+Accepted on 2026-09-27 by explicit user decision. Three bounded precursors are implemented:
 profile compilation carries effective `SERVER` when `signing` is omitted and explicit `DISABLED`
-from `signing.mode: disabled`; a package-only HTTP request is bounded, staged on disk and offered
-to a signing port, whose default unconfigured adapter fails closed with typed
-`503 SIGNING_UNAVAILABLE` and triggers staging cleanup. No cryptographic signer, package
-inspection, generated metadata, release set or current-pointer switch is implemented, and no
-Pacman go-live claim follows from this ADR.
+from `signing.mode: disabled`; a package-only request is bounded and staged on disk; and a Pacman
+archive inspector reads `.PKGINFO` to derive name, version, architecture and canonical Native Path
+without using the HTTP filename. The default unconfigured signing adapter then fails closed with
+typed `503 SIGNING_UNAVAILABLE`, and both staging resources are removed. No cryptographic signer,
+generated metadata, release set or current-pointer switch is implemented, and no Pacman go-live
+claim follows from this ADR.
 
 ## Context
 
@@ -64,6 +65,13 @@ server:
 The response reports success only after the pointer switch. Generated metadata and signature
 paths are Registry-owned and reject direct client publication.
 
+The implemented inspection precursor uses the technology-neutral `PacmanPackageInspector` port.
+`FilesystemPacmanPackageInspector` spools the bounded stream beneath `registry.data-dir`, reads the
+Zstandard tar archive with Apache Commons Compress and zstd-jni, bounds the deliberately whole
+`.PKGINFO` document at 1 MiB, and removes its copy before returning. `PacmanPackageIdentity`
+derives `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`; only the `x86_64` mapping is qualified.
+Mapping metadata architecture `any` to a concrete Repository architecture remains unresolved.
+
 ### Signing is enabled by default and explicitly optional
 
 The Repository signing policy has two initial modes:
@@ -78,7 +86,8 @@ The policy is part of the concrete Repository configuration, not a per-request p
 A publisher therefore cannot bypass signing. The implemented compiler represents it with the typed
 `RepositorySigningPolicy`, resolves omission while instantiating a Repository and exposes the
 stable lower-case effective mode in the compiled Repository view. The partial publication service
-consumes `SERVER`, stages the bounded package request and delegates to `PacmanPackageSigner`.
+consumes `SERVER`, stages and inspects the bounded package request, then delegates the replayable
+content to `PacmanPackageSigner`.
 The default `UnavailablePacmanPackageSigner` returns only the typed unavailable failure: it creates
 no signature and never weakens the request to unsigned publication.
 
@@ -129,7 +138,8 @@ snapshot guarantee is claimed until that case is exercised with a real Pacman cl
 The HTTP adapter performs `extract -> delegate -> response`. An application service orchestrates
 staging, inspection, signing, generation and the conditional pointer switch. Pacman archive
 parsing, repository database encoding and signature-provider integration remain behind dedicated
-ports and adapters. None of those concerns enters the pure domain model or the generic Blob store.
+ports and adapters. `PacmanPackageIdentity` is an immutable application protocol document, not a
+domain aggregate. None of those concerns enters the pure domain model or the generic Blob store.
 
 ## Consequences
 
@@ -146,8 +156,12 @@ ports and adapters. None of those concerns enters the pure domain model or the g
   streaming primitives. They are transitional setup behavior, not evidence that this decision is
   implemented. The replacement gate prohibits removing them until the server-managed workflow
   passes the same native refresh, install, signature, range, restart and large-content matrix.
-- Orphan release candidates, retention, rollback, key rotation, crash recovery and cross-request
-  generation changes require explicit behavior slices before go-live.
+- The current inspector temporarily holds a second compressed package copy under `inspections/`
+  so its blocking maintained archive readers can consume a file without violating the reactive
+  port. The copy is removed before the response, but storage amplification and package sizes beyond
+  the 15,077-byte fixture are not yet qualified.
+- Orphan release candidates, retention, rollback, key rotation, crash recovery, `any` architecture
+  mapping and cross-request generation changes require explicit behavior slices before go-live.
 
 ## Alternatives Considered
 
@@ -176,11 +190,14 @@ Rejected. It turns an operational signing failure into an undetected security do
 
 `features/profile-compilation.feature` records one `@config-only` Scenario Outline:
 its two examples prove that an omitted policy compiles to `server` and explicit
-`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records one
-`@partial` fail-closed precursor: with the default unconfigured signer, a package-only request gets
-`503 SIGNING_UNAVAILABLE`, existing published bytes remain unchanged, no unsigned output becomes
-visible, and staging is empty after the response. Three complete-publication scenarios remain
-`@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
+`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records two
+`@partial` precursors. A real 15,077-byte `makepkg 7.1.0` fixture with SHA-256
+`fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857` proves that an unrelated
+HTTP filename is ignored and `.PKGINFO` yields package `magrathea-pacman-fixture`, version
+`1.0.0-1`, architecture `x86_64` and its canonical Native Path. With the default unconfigured
+signer, a package-only request gets `503 SIGNING_UNAVAILABLE`, existing published bytes remain
+unchanged, no unsigned output becomes visible, and upload plus inspection staging is empty after
+the response. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
 a real current-release pointer when a configured authority becomes unavailable. Existing native
 probes establish serving, real-client verification of publisher-created signatures, streaming,
 range and restart behavior. None of this evidence implements cryptographic signing, generated

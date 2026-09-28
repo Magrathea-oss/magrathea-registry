@@ -6,6 +6,7 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
+import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -21,11 +22,19 @@ import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
  * through the scenario-owned fixture: the bundled concrete profiles are mounted by
  * the real startup composer, the transitional publisher stores the repository database,
  * signature and file listing through the hosted route, and the client reads them through
- * the distribution layout. The package-only failure scenario drives the new production
- * route, filesystem staging and default unavailable signing adapter; no test double or
- * in-memory production state replaces them. Every assertion checks observed behavior.</p>
+ * the distribution layout. The package-only scenarios submit a digest-pinned real
+ * {@code makepkg} fixture and drive the production route, filesystem staging, archive inspector
+ * and default unavailable signing adapter; no test double or in-memory production state
+ * replaces them. Every assertion checks observed behavior.</p>
  */
 public class PacmanHostedSteps {
+
+    private static final String PACMAN_FIXTURE =
+        "pacman/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst";
+    private static final String PACMAN_FIXTURE_NAME =
+        "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst";
+    private static final String PACMAN_FIXTURE_DIGEST =
+        "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857";
 
     private final RegistryV2HttpFixture registry = new RegistryV2HttpFixture();
     private boolean started;
@@ -52,6 +61,7 @@ public class PacmanHostedSteps {
     private String oversizedName;
     private HttpResponse<byte[]> packageOnlyPublish;
     private String packageOnlyName;
+    private String publisherSelectedName;
 
     @Given("Repository {string} uses its default server signing policy")
     public void repositoryUsesDefaultServerSigningPolicy(String repository) throws Exception {
@@ -64,9 +74,19 @@ public class PacmanHostedSteps {
     public void submitPackageOnlyThroughServerManagedRoute(String file) throws Exception {
         packageOnlyName = file;
         packageOnlyPublish = registry.request("POST",
-            "/repository/" + repositoryId + "/packages",
-            bytes("magrathea-server-managed-package-candidate"),
+            "/repository/" + repositoryId + "/packages", pacmanFixture(),
             "Content-Type", "application/octet-stream");
+    }
+
+    @When("a publisher submits the real Pacman fixture with HTTP filename {string}")
+    public void submitRealPacmanFixtureWithHttpFilename(String file) throws Exception {
+        architecture = "x86_64";
+        packageOnlyName = PACMAN_FIXTURE_NAME;
+        publisherSelectedName = file;
+        packageOnlyPublish = registry.request("POST",
+            "/repository/" + repositoryId + "/packages", pacmanFixture(),
+            "Content-Type", "application/octet-stream",
+            "Content-Disposition", "attachment; filename=\"" + file + "\"");
     }
 
     @Then("the Registry rejects the package-only publication with 503 and a typed signing-unavailable error")
@@ -75,6 +95,29 @@ public class PacmanHostedSteps {
         String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
         equal("SIGNING_UNAVAILABLE", jsonField(body, "error"),
             "package-only publication error code");
+    }
+
+    @And("the rejected response identifies package {string} version {string} for architecture {string}")
+    public void rejectedResponseIdentifiesPackage(String name, String version, String arch) {
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal(name, jsonField(body, "packageName"), "inspected package name");
+        equal(version, jsonField(body, "packageVersion"), "inspected package version");
+        equal(arch, jsonField(body, "architecture"), "inspected package architecture");
+    }
+
+    @And("the rejected response reports canonical Native Path {string}")
+    public void rejectedResponseReportsCanonicalNativePath(String nativePath) {
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal(nativePath, jsonField(body, "nativePath"), "canonical Pacman Native Path");
+    }
+
+    @And("neither the publisher-selected nor canonical package path is visible")
+    public void neitherPublisherSelectedNorCanonicalPathIsVisible() throws Exception {
+        for (String file : new String[] {publisherSelectedName, packageOnlyName}) {
+            status(registry.request("GET", distributionUrl(file)), 404);
+            status(registry.request("GET", "/repository/" + repositoryId + "/"
+                + nativePath(file)), 404);
+        }
     }
 
     @And("the previously published repository database remains unchanged")
@@ -95,16 +138,16 @@ public class PacmanHostedSteps {
 
     @And("the rejected package-only publication leaves no staged content")
     public void rejectedPackageOnlyPublicationLeavesNoStagedContent() throws Exception {
-        Path uploads = registry.dataDirectory().resolve("uploads");
-        long staged;
-        if (!Files.isDirectory(uploads)) {
-            staged = 0L;
-        } else {
-            try (var paths = Files.list(uploads)) {
-                staged = paths.filter(Files::isRegularFile).count();
+        long staged = 0L;
+        for (String directory : new String[] {"uploads", "inspections"}) {
+            Path staging = registry.dataDirectory().resolve(directory);
+            if (Files.isDirectory(staging)) {
+                try (var paths = Files.list(staging)) {
+                    staged += paths.filter(Files::isRegularFile).count();
+                }
             }
         }
-        equal(0L, staged, "staged package files after rejected publication");
+        equal(0L, staged, "staged or inspected package files after rejected publication");
     }
 
     @When("a Pacman client resumes the repository database download for architecture {string} from byte {int}")
@@ -229,6 +272,18 @@ public class PacmanHostedSteps {
     @And("the Registry still serves the published package bytes unchanged")
     public void stillServesPublishedPackageBytesUnchanged() throws Exception {
         assertUnchanged(fetch(streamedName), streamedBytes, "streamed package after a rejected publication");
+    }
+
+    private byte[] pacmanFixture() throws Exception {
+        try (InputStream input = PacmanHostedSteps.class.getClassLoader()
+                .getResourceAsStream(PACMAN_FIXTURE)) {
+            if (input == null) {
+                throw new AssertionError("Pacman fixture resource is absent: " + PACMAN_FIXTURE);
+            }
+            byte[] content = input.readAllBytes();
+            equal(PACMAN_FIXTURE_DIGEST, digest(content), "Pacman fixture digest");
+            return content;
+        }
     }
 
     private byte[] contentOfMiB(int mib) {

@@ -3,9 +3,10 @@ package dev.magrathea.registry.api.adapter;
 import dev.magrathea.registry.application.ArtifactTooLargeException;
 import dev.magrathea.registry.application.PacmanPublicationNotImplementedException;
 import dev.magrathea.registry.application.PacmanPublicationService;
+import dev.magrathea.registry.application.PacmanPublicationSigningUnavailableException;
 import dev.magrathea.registry.application.RepositoryNotFoundException;
 import dev.magrathea.registry.application.UnsupportedRepositoryKindException;
-import dev.magrathea.registry.repositoryapplication.PacmanSigningUnavailableException;
+import dev.magrathea.registry.repositoryapplication.PacmanPackageInvalidException;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
@@ -41,8 +42,9 @@ public final class PacmanPublicationController {
 
     /**
      * Accepts package content without a client-selected Native Path. The current slice
-     * reports a typed fail-closed error when no server signing authority is configured;
-     * it cannot return success until the complete release-set workflow exists.
+     * derives canonical package identity from the archive and reports it with the typed
+     * fail-closed error when no server signing authority is configured. It cannot return
+     * success until the complete release-set workflow exists.
      */
     @PostMapping("/repository/{repo}/packages")
     public Mono<ResponseEntity<Object>> publishPackage(
@@ -52,8 +54,11 @@ public final class PacmanPublicationController {
         Flux<ByteBuffer> content = body.map(PacmanPublicationController::copyOf);
         return service.publishPackageOnly(repo, content, declaredLength(contentLength))
             .then(Mono.fromSupplier(() -> ResponseEntity.status(HttpStatus.CREATED).build()))
-            .onErrorResume(PacmanSigningUnavailableException.class,
-                failure -> error(HttpStatus.SERVICE_UNAVAILABLE, "SIGNING_UNAVAILABLE",
+            .onErrorResume(PacmanPublicationSigningUnavailableException.class,
+                failure -> Mono.just(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body((Object) PacmanPublicationError.signingUnavailable(failure))))
+            .onErrorResume(PacmanPackageInvalidException.class,
+                failure -> error(HttpStatus.UNPROCESSABLE_ENTITY, "PACKAGE_INVALID",
                     failure.getMessage()))
             .onErrorResume(ArtifactTooLargeException.class,
                 failure -> error(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE",

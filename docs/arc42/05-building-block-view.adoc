@@ -28,7 +28,7 @@ Data containers (database-free MVP stores):
 |---|---|---|
 | CAS Blob Store | Immutable SHA-256 content-addressed store; dedup; never overwrite; layout `blobs/sha256/<hex-prefix>/<full-hex>` | Filesystem, SHA-256 |
 | Durable Reference Store | Small durable current-state store: Native Path -> Digest; single-writer conditional updates | Filesystem |
-| Transient Upload Staging | Staged content not yet durably committed: one file per opaque upload id under `uploads/`, bounded by `registry.upload.max-size` and lost on restart. OCI sessions retain an accepted prefix and reclaim it when idle; the Pacman signing-failure path removes its one-request staging before responding | Filesystem |
+| Transient Upload and Inspection Staging | Staged content not yet durably committed: one file per opaque upload id under `uploads/`, plus a temporary Pacman archive-inspection copy under `inspections/`; both are lost on restart. OCI sessions retain an accepted prefix and reclaim it when idle; the Pacman failure path removes both files before responding | Filesystem |
 
 == 5.2 C3 — Component view (registry-domain)
 
@@ -62,14 +62,15 @@ C3 as components are implemented.
 Key container-level flows: `registry-api-adapter` -> `registry-application` ->
 `registry-repository-application` -> `registry-domain`; `registry-application` ->
 `registry-infrastructure`; `registry-infrastructure` -> CAS Blob Store / Durable Reference
-Store / Transient Upload Staging.
+Store / Transient Upload and Inspection Staging.
 
 The implementation-informed Pacman failure path crosses these concrete building blocks:
-`PacmanPublicationController` -> `PacmanPublicationService` -> `UploadStaging` and
-`PacmanPackageSigner`. `FilesystemUploadStaging` provides bounded replayable content;
-`UnavailablePacmanPackageSigner` is the fail-closed default adapter. No package inspector,
-cryptographic signer, metadata generator, immutable release-set store or current-pointer store
-exists yet.
+`PacmanPublicationController` -> `PacmanPublicationService` -> `UploadStaging`,
+`PacmanPackageInspector` and `PacmanPackageSigner`. `FilesystemUploadStaging` provides bounded
+replayable content; `FilesystemPacmanPackageInspector` reads `.PKGINFO` through Apache Commons
+Compress and zstd-jni and returns the immutable protocol document `PacmanPackageIdentity`;
+`UnavailablePacmanPackageSigner` is the fail-closed default adapter. No cryptographic signer,
+metadata generator, immutable release-set store or current-pointer store exists yet.
 
 == 5.4 Status notes
 
