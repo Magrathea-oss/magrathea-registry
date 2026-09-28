@@ -5,7 +5,7 @@ import dev.magrathea.registry.repositoryapplication.PacmanPackageIdentity;
 
 /** Public, non-secret package identity accompanying a fail-closed signing outcome. */
 public record PacmanPublicationError(String error, String message, String packageName,
-        String packageVersion, String architecture, String nativePath) {
+        String packageVersion, String architecture, String nativePath, String packageDigest) {
 
     static PacmanPublicationError signingUnavailable(
             PacmanPublicationSigningUnavailableException failure) {
@@ -16,6 +16,7 @@ public record PacmanPublicationError(String error, String message, String packag
             identity.name(),
             identity.version(),
             identity.architecture(),
-            identity.nativePath().toString());
+            identity.nativePath().toString(),
+            "sha256:" + failure.packageDigest().hex());
     }
 }

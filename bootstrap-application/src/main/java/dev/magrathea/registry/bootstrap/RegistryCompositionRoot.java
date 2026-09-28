@@ -157,9 +157,10 @@ public class RegistryCompositionRoot {
     @Bean
     PacmanPublicationService pacmanPublicationService(
             RepositoryRegistry registry, UploadStaging staging, PacmanPackageInspector inspector,
-            PacmanPackageSigner signer,
+            DigestCalculator digestCalculator, PacmanPackageSigner signer,
             @Value("${registry.upload.max-size:4294967296}") long maxUploadSize) {
-        return new PacmanPublicationService(registry, staging, inspector, signer, maxUploadSize);
+        return new PacmanPublicationService(registry, staging, inspector, digestCalculator,
+            signer, maxUploadSize);
     }
 
     @Bean

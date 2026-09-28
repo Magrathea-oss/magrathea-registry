@@ -1,6 +1,8 @@
 package dev.magrathea.registry.application;
 
+import dev.magrathea.registry.domain.Digest;
 import dev.magrathea.registry.domain.RepositoryKind;
+import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageIdentity;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageInspector;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
@@ -19,9 +21,10 @@ import java.util.UUID;
  * Application boundary for incremental server-managed Pacman publication (REQ-PAC-001).
  *
  * <p>A package-only request for a server-signing Repository is bounded, staged outside
- * the heap, inspected through {@link PacmanPackageInspector}, and offered to the configured
- * {@link PacmanPackageSigner}. Identity and Native Path come only from archive metadata.
- * A signing failure retains that public identity, and every transient resource is removed.
+ * the heap, reduced to a Registry-computed Digest, inspected through {@link PacmanPackageInspector},
+ * and offered to the configured {@link PacmanPackageSigner}. Identity, Digest and Native Path
+ * come from the staged bytes; the HTTP filename does not participate.
+ * A signing failure retains those public values, and every transient resource is removed.
  * No package, signature, generated metadata or release reference is published.</p>
  *
  * <p>A successful signature still cannot report publication success: database/file-list
@@ -35,15 +38,17 @@ public final class PacmanPublicationService {
     private final RepositoryRegistry registry;
     private final UploadStaging staging;
     private final PacmanPackageInspector packageInspector;
+    private final DigestCalculator digestCalculator;
     private final PacmanPackageSigner packageSigner;
     private final long maxUploadSize;
 
     public PacmanPublicationService(RepositoryRegistry registry, UploadStaging staging,
-            PacmanPackageInspector packageInspector, PacmanPackageSigner packageSigner,
-            long maxUploadSize) {
+            PacmanPackageInspector packageInspector, DigestCalculator digestCalculator,
+            PacmanPackageSigner packageSigner, long maxUploadSize) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.staging = Objects.requireNonNull(staging, "staging");
         this.packageInspector = Objects.requireNonNull(packageInspector, "packageInspector");
+        this.digestCalculator = Objects.requireNonNull(digestCalculator, "digestCalculator");
         this.packageSigner = Objects.requireNonNull(packageSigner, "packageSigner");
         if (maxUploadSize < 0L) {
             throw new IllegalArgumentException("maxUploadSize must not be negative");
@@ -85,15 +90,18 @@ public final class PacmanPublicationService {
             Flux<ByteBuffer> content) {
         Flux<ByteBuffer> bounded = UploadCapacity.limit(content, maxUploadSize, maxUploadSize);
         return staging.appendStream(stagingId, bounded)
-            .then(packageInspector.inspect(staging.content(stagingId)))
-            .flatMap(identity -> signInspectedPackage(repositoryId, stagingId, identity));
+            .then(digestCalculator.computeStreamed(staging.content(stagingId)))
+            .flatMap(digest -> packageInspector.inspect(staging.content(stagingId))
+                .flatMap(identity -> signInspectedPackage(
+                    repositoryId, stagingId, identity, digest)));
     }
 
     private Mono<Void> signInspectedPackage(String repositoryId, String stagingId,
-            PacmanPackageIdentity identity) {
+            PacmanPackageIdentity identity, Digest packageDigest) {
         return packageSigner.signPackage(repositoryId, staging.content(stagingId))
             .onErrorMap(PacmanSigningUnavailableException.class,
-                failure -> new PacmanPublicationSigningUnavailableException(identity, failure))
+                failure -> new PacmanPublicationSigningUnavailableException(
+                    identity, packageDigest, failure))
             .flatMap(ignored -> Mono.error(new PacmanPublicationNotImplementedException(
                 "Pacman release generation and atomic publication are not implemented")));
     }

@@ -21,12 +21,15 @@ the hosted and Registry V2 paths; they are excluded from the ordinary build. ADR
 server-managed Pacman publication workflow: package-only submission, generated immutable release
 sets, default server signing with an explicit per-Repository opt-out, and an atomic current-pointer
 switch. Profile compilation carries the effective `server` default or explicit `disabled` mode.
-The package-only route stages bounded content, reads `.PKGINFO` from real `.pkg.tar.zst`
+The package-only route stages bounded content, computes the Registry SHA-256 package Digest from
+the staged bytes, reads `.PKGINFO` from real `.pkg.tar.zst`
 fixtures, and derives package identity and canonical Native Path for both `x86_64` and `any`
 without using the HTTP filename. It then
 fails closed with typed `503 SIGNING_UNAVAILABLE` because the default deployment has no signing
-authority, preserving existing references and removing staging and inspection files. It still
-creates no signature, metadata, release set or pointer; the three complete-publication scenarios
+authority, reporting the inspected identity and computed Digest while preserving existing
+references and removing staging and inspection files. It still
+creates no persisted Digest, signature, metadata, release set or pointer; the three
+complete-publication scenarios
 remain `@not-implemented`.
 The requirements appendix inventory itself predates the Docker V2 slices and is tracked as debt
 in chapter 11 (R9); requirements created after the reconciliation are recorded in its A.8

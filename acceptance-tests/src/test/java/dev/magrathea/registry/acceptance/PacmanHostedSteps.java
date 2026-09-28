@@ -111,6 +111,12 @@ public class PacmanHostedSteps {
         equal(nativePath, jsonField(body, "nativePath"), "canonical Pacman Native Path");
     }
 
+    @And("the rejected response reports the package digest {string}")
+    public void rejectedResponseReportsPackageDigest(String expectedDigest) {
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal(expectedDigest, jsonField(body, "packageDigest"), "Registry-computed package digest");
+    }
+
     @And("neither the publisher-selected nor canonical package path is visible")
     public void neitherPublisherSelectedNorCanonicalPathIsVisible() throws Exception {
         for (String file : new String[] {publisherSelectedName, packageOnlyName}) {

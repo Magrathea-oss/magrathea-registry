@@ -4,11 +4,14 @@
 
 Accepted on 2026-09-27 by explicit user decision. Bounded precursors are implemented:
 profile compilation carries effective `SERVER` when `signing` is omitted and explicit `DISABLED`
-from `signing.mode: disabled`; a package-only request is bounded and staged on disk; and a Pacman
+from `signing.mode: disabled`; a package-only request is bounded and staged on disk; the staged
+bytes are streamed through `DigestCalculator` to compute the SHA-256 package Digest before any
+signing attempt; and a Pacman
 archive inspector reads `.PKGINFO` to derive name, version, architecture and canonical Native Path
 without using the HTTP filename. Real `makepkg 7.1.0` fixtures qualify both `x86_64` and `any`
-metadata as `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`. The default unconfigured signing adapter then fails closed with
-typed `503 SIGNING_UNAVAILABLE`, and both staging resources are removed. No cryptographic signer,
+metadata as `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`, and the default unconfigured signing
+adapter reports the computed Digest with typed `503 SIGNING_UNAVAILABLE` while both staging
+resources are removed. No cryptographic signer, persisted Digest,
 generated metadata, release set or current-pointer switch is implemented, and no Pacman go-live
 claim follows from this ADR.
 
@@ -66,11 +69,13 @@ server:
 The response reports success only after the pointer switch. Generated metadata and signature
 paths are Registry-owned and reject direct client publication.
 
-The implemented inspection precursor uses the technology-neutral `PacmanPackageInspector` port.
+The implemented precursor first uses the technology-neutral `DigestCalculator` port to reduce the
+staged cold stream to its SHA-256 package Digest, then uses the `PacmanPackageInspector` port.
 `FilesystemPacmanPackageInspector` spools the bounded stream beneath `registry.data-dir`, reads the
 Zstandard tar archive with Apache Commons Compress and zstd-jni, bounds the deliberately whole
 `.PKGINFO` document at 1 MiB, and removes its copy before returning. `PacmanPackageIdentity`
-derives `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`. Real `makepkg 7.1.0` fixtures qualify
+derives `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`. The public `503` outcome carries the
+computed Digest. Real `makepkg 7.1.0` fixtures qualify
 the `x86_64` and `any` mappings; other architecture strings remain unqualified.
 
 ### Signing is enabled by default and explicitly optional
@@ -198,10 +203,11 @@ its two examples prove that an omitted policy compiles to `server` and explicit
 fixture with SHA-256 `d12c75dc4a90f646926961e09d2d50f9fcc6cdc4cade60cb53202dd507fcaa64`
 prove that an unrelated HTTP filename is ignored and `.PKGINFO` yields package
 `magrathea-pacman-fixture`, version `1.0.0-1` and canonical Native Paths for `x86_64` and `any`.
-With the default unconfigured
+The same scenarios assert the Registry-computed `packageDigest` returned with the fail-closed
+outcome. With the default unconfigured
 signer, a package-only request gets `503 SIGNING_UNAVAILABLE`, existing published bytes remain
 unchanged, no unsigned output becomes visible, and upload plus inspection staging is empty after
-the response. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
+the response. The digest is reported but not yet persisted with a release candidate. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
 a real current-release pointer when a configured authority becomes unavailable. Existing native
 probes establish serving, real-client verification of publisher-created signatures, streaming,
 range and restart behavior. None of this evidence implements cryptographic signing, generated
