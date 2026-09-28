@@ -67,10 +67,20 @@ Feature: Hosted Pacman repository publication and distribution
   @functional-requirement @partial @REQ-PAC-001
   Scenario: Derive canonical package identity from submitted content
     Given Repository "pacman-releases" uses its default server signing policy
-    When a publisher submits the real Pacman fixture with HTTP filename "publisher-choice.pkg.tar.zst"
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
     Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
     And the rejected response identifies package "magrathea-pacman-fixture" version "1.0.0-1" for architecture "x86_64"
     And the rejected response reports canonical Native Path "os/x86_64/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst"
+    And neither the publisher-selected nor canonical package path is visible
+    And the rejected package-only publication leaves no staged content
+
+  @functional-requirement @partial @REQ-PAC-001
+  Scenario: Derive canonical Native Path for an architecture any package
+    Given Repository "pacman-releases" uses its default server signing policy
+    When a publisher submits the real Pacman fixture for architecture "any" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the rejected response identifies package "magrathea-pacman-fixture" version "1.0.0-1" for architecture "any"
+    And the rejected response reports canonical Native Path "os/any/magrathea-pacman-fixture-1.0.0-1-any.pkg.tar.zst"
     And neither the publisher-selected nor canonical package path is visible
     And the rejected package-only publication leaves no staged content
 

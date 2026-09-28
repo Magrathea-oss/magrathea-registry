@@ -1,0 +1,13 @@
+pkgname=magrathea-pacman-fixture
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Magrathea Registry architecture any Pacman probe fixture'
+arch=('any')
+license=('MIT')
+options=('!debug' '!strip' '!buildflags')
+build() {
+  printf 'magrathea registry architecture any probe\n' > probe-marker.txt
+}
+package() {
+  install -Dm644 probe-marker.txt "$pkgdir/usr/share/magrathea/registry-probe-marker.txt"
+}

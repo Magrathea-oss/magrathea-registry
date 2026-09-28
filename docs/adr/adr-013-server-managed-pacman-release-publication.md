@@ -2,11 +2,12 @@
 
 ## Status
 
-Accepted on 2026-09-27 by explicit user decision. Three bounded precursors are implemented:
+Accepted on 2026-09-27 by explicit user decision. Bounded precursors are implemented:
 profile compilation carries effective `SERVER` when `signing` is omitted and explicit `DISABLED`
 from `signing.mode: disabled`; a package-only request is bounded and staged on disk; and a Pacman
 archive inspector reads `.PKGINFO` to derive name, version, architecture and canonical Native Path
-without using the HTTP filename. The default unconfigured signing adapter then fails closed with
+without using the HTTP filename. Real `makepkg 7.1.0` fixtures qualify both `x86_64` and `any`
+metadata as `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`. The default unconfigured signing adapter then fails closed with
 typed `503 SIGNING_UNAVAILABLE`, and both staging resources are removed. No cryptographic signer,
 generated metadata, release set or current-pointer switch is implemented, and no Pacman go-live
 claim follows from this ADR.
@@ -69,8 +70,8 @@ The implemented inspection precursor uses the technology-neutral `PacmanPackageI
 `FilesystemPacmanPackageInspector` spools the bounded stream beneath `registry.data-dir`, reads the
 Zstandard tar archive with Apache Commons Compress and zstd-jni, bounds the deliberately whole
 `.PKGINFO` document at 1 MiB, and removes its copy before returning. `PacmanPackageIdentity`
-derives `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`; only the `x86_64` mapping is qualified.
-Mapping metadata architecture `any` to a concrete Repository architecture remains unresolved.
+derives `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`. Real `makepkg 7.1.0` fixtures qualify
+the `x86_64` and `any` mappings; other architecture strings remain unqualified.
 
 ### Signing is enabled by default and explicitly optional
 
@@ -159,9 +160,10 @@ domain aggregate. None of those concerns enters the pure domain model or the gen
 - The current inspector temporarily holds a second compressed package copy under `inspections/`
   so its blocking maintained archive readers can consume a file without violating the reactive
   port. The copy is removed before the response, but storage amplification and package sizes beyond
-  the 15,077-byte fixture are not yet qualified.
-- Orphan release candidates, retention, rollback, key rotation, crash recovery, `any` architecture
-  mapping and cross-request generation changes require explicit behavior slices before go-live.
+  the 15,077-byte `x86_64` and 15,037-byte `any` fixtures are not yet qualified.
+- Orphan release candidates, retention, rollback, key rotation, crash recovery, architecture
+  strings beyond the qualified fixtures and cross-request generation changes require explicit
+  behavior slices before go-live.
 
 ## Alternatives Considered
 
@@ -190,11 +192,13 @@ Rejected. It turns an operational signing failure into an undetected security do
 
 `features/profile-compilation.feature` records one `@config-only` Scenario Outline:
 its two examples prove that an omitted policy compiles to `server` and explicit
-`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records two
-`@partial` precursors. A real 15,077-byte `makepkg 7.1.0` fixture with SHA-256
-`fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857` proves that an unrelated
-HTTP filename is ignored and `.PKGINFO` yields package `magrathea-pacman-fixture`, version
-`1.0.0-1`, architecture `x86_64` and its canonical Native Path. With the default unconfigured
+`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records three `@partial` precursors. A real
+15,077-byte `makepkg 7.1.0` `x86_64` fixture with SHA-256
+`fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857` and a 15,037-byte `any`
+fixture with SHA-256 `d12c75dc4a90f646926961e09d2d50f9fcc6cdc4cade60cb53202dd507fcaa64`
+prove that an unrelated HTTP filename is ignored and `.PKGINFO` yields package
+`magrathea-pacman-fixture`, version `1.0.0-1` and canonical Native Paths for `x86_64` and `any`.
+With the default unconfigured
 signer, a package-only request gets `503 SIGNING_UNAVAILABLE`, existing published bytes remain
 unchanged, no unsigned output becomes visible, and upload plus inspection staging is empty after
 the response. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of

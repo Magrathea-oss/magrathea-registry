@@ -22,19 +22,19 @@ import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
  * through the scenario-owned fixture: the bundled concrete profiles are mounted by
  * the real startup composer, the transitional publisher stores the repository database,
  * signature and file listing through the hosted route, and the client reads them through
- * the distribution layout. The package-only scenarios submit a digest-pinned real
- * {@code makepkg} fixture and drive the production route, filesystem staging, archive inspector
+ * the distribution layout. The package-only scenarios submit digest-pinned real
+ * {@code makepkg} fixtures and drive the production route, filesystem staging, archive inspector
  * and default unavailable signing adapter; no test double or in-memory production state
  * replaces them. Every assertion checks observed behavior.</p>
  */
 public class PacmanHostedSteps {
 
     private static final String PACMAN_FIXTURE =
-        "pacman/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst";
-    private static final String PACMAN_FIXTURE_NAME =
-        "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst";
-    private static final String PACMAN_FIXTURE_DIGEST =
+        "pacman/magrathea-pacman-fixture-1.0.0-1-%s.pkg.tar.zst";
+    private static final String PACMAN_FIXTURE_X86_64_DIGEST =
         "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857";
+    private static final String PACMAN_FIXTURE_ANY_DIGEST =
+        "sha256:d12c75dc4a90f646926961e09d2d50f9fcc6cdc4cade60cb53202dd507fcaa64";
 
     private final RegistryV2HttpFixture registry = new RegistryV2HttpFixture();
     private boolean started;
@@ -74,17 +74,17 @@ public class PacmanHostedSteps {
     public void submitPackageOnlyThroughServerManagedRoute(String file) throws Exception {
         packageOnlyName = file;
         packageOnlyPublish = registry.request("POST",
-            "/repository/" + repositoryId + "/packages", pacmanFixture(),
+            "/repository/" + repositoryId + "/packages", pacmanFixture("x86_64"),
             "Content-Type", "application/octet-stream");
     }
 
-    @When("a publisher submits the real Pacman fixture with HTTP filename {string}")
-    public void submitRealPacmanFixtureWithHttpFilename(String file) throws Exception {
-        architecture = "x86_64";
-        packageOnlyName = PACMAN_FIXTURE_NAME;
+    @When("a publisher submits the real Pacman fixture for architecture {string} with HTTP filename {string}")
+    public void submitRealPacmanFixtureForArchitecture(String arch, String file) throws Exception {
+        architecture = arch;
+        packageOnlyName = pacmanFixtureName(arch);
         publisherSelectedName = file;
         packageOnlyPublish = registry.request("POST",
-            "/repository/" + repositoryId + "/packages", pacmanFixture(),
+            "/repository/" + repositoryId + "/packages", pacmanFixture(arch),
             "Content-Type", "application/octet-stream",
             "Content-Disposition", "attachment; filename=\"" + file + "\"");
     }
@@ -274,16 +274,33 @@ public class PacmanHostedSteps {
         assertUnchanged(fetch(streamedName), streamedBytes, "streamed package after a rejected publication");
     }
 
-    private byte[] pacmanFixture() throws Exception {
-        try (InputStream input = PacmanHostedSteps.class.getClassLoader()
-                .getResourceAsStream(PACMAN_FIXTURE)) {
+    private byte[] pacmanFixture(String arch) throws Exception {
+        String resource = pacmanFixtureResource(arch);
+        String expectedDigest = pacmanFixtureDigest(arch);
+        try (InputStream input = PacmanHostedSteps.class.getClassLoader().getResourceAsStream(resource)) {
             if (input == null) {
-                throw new AssertionError("Pacman fixture resource is absent: " + PACMAN_FIXTURE);
+                throw new AssertionError("Pacman fixture resource is absent: " + resource);
             }
             byte[] content = input.readAllBytes();
-            equal(PACMAN_FIXTURE_DIGEST, digest(content), "Pacman fixture digest");
+            equal(expectedDigest, digest(content), "Pacman fixture digest");
             return content;
         }
+    }
+
+    private String pacmanFixtureResource(String arch) {
+        return String.format(PACMAN_FIXTURE, arch);
+    }
+
+    private String pacmanFixtureName(String arch) {
+        return "magrathea-pacman-fixture-1.0.0-1-" + arch + ".pkg.tar.zst";
+    }
+
+    private String pacmanFixtureDigest(String arch) {
+        return switch (arch) {
+            case "x86_64" -> PACMAN_FIXTURE_X86_64_DIGEST;
+            case "any" -> PACMAN_FIXTURE_ANY_DIGEST;
+            default -> throw new AssertionError("unsupported Pacman fixture architecture: " + arch);
+        };
     }
 
     private byte[] contentOfMiB(int mib) {

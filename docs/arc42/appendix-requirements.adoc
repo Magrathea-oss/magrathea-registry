@@ -3,7 +3,7 @@
 *Status: STALE INVENTORY — declared as debt R9 in
 link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
 generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
-hold 10 files and 85 scenarios, with the status split 14 `@implemented-and-validated`, 52
+hold 10 files and 86 scenarios, with the status split 14 `@implemented-and-validated`, 53
 `@partial`, 18 `@not-implemented`, and 1 `@config-only`. Sections A.1 to A.5, the declarations
 in A.6, and the
 totals in A.7 still describe that earlier 36-scenario state, except the current additions

@@ -100,8 +100,8 @@ A configured signer is not yet supplied. If a future signer returns a signature 
 remaining workflow exists, the service deliberately returns `501 PUBLICATION_NOT_IMPLEMENTED`
 rather than a false publication success. The remaining accepted runtime is:
 
-. compute and persist the package Digest without another unbounded copy, and define how metadata
-  architecture `any` maps to a concrete Repository architecture;
+. compute and persist the package Digest without another unbounded copy, and qualify metadata
+  architecture strings beyond the `x86_64` and `any` fixtures;
 . create package and generated-metadata signatures for `SERVER`, or omit them for explicit
   `DISABLED`;
 . generate and validate a complete immutable release-set candidate from the observed current
