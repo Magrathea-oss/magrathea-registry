@@ -63,6 +63,16 @@ Feature: Hosted Pacman repository publication and distribution
     And no publication exists at the oversized package address
     And the Registry still serves the published package bytes unchanged
 
+  @non-functional-requirement @security @partial @REQ-PAC-001
+  Scenario: Reject package-only publication when no server signing authority is configured
+    Given Repository "pacman-releases" uses its default server signing policy
+    And Repository "pacman-releases" publishes the repository database "pacman-releases.db" for architecture "x86_64"
+    When a publisher submits only package "magrathea-signing-unavailable-1.0.0-1-x86_64.pkg.tar.zst" through the server-managed publication route
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the previously published repository database remains unchanged
+    And no unsigned package or detached signature from the rejected submission is visible
+    And the rejected package-only publication leaves no staged content
+
   @non-functional-requirement @operational @large-qualification @partial @REQ-PAC-001
   Scenario: Qualify a 1200 MiB package on the streamed hosted route
     Given Repository "pacman-releases" accepts a 1200 MiB qualification package for architecture "x86_64" under a 64 MiB maximum heap

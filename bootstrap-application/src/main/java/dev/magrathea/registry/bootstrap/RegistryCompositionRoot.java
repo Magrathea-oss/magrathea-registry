@@ -3,10 +3,12 @@ package dev.magrathea.registry.bootstrap;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.magrathea.registry.api.adapter.DistributionMirrorController;
 import dev.magrathea.registry.api.adapter.HostedArtifactController;
+import dev.magrathea.registry.api.adapter.PacmanPublicationController;
 import dev.magrathea.registry.api.adapter.ProfileCompilationController;
 import dev.magrathea.registry.api.adapter.RegistryV2Controller;
 import dev.magrathea.registry.api.adapter.RevisionResolveController;
 import dev.magrathea.registry.application.HostedArtifactService;
+import dev.magrathea.registry.application.PacmanPublicationService;
 import dev.magrathea.registry.application.ProfileCompilationService;
 import dev.magrathea.registry.application.RegistryV2Service;
 import dev.magrathea.registry.application.RegistryV2UploadSessionStore;
@@ -18,10 +20,12 @@ import dev.magrathea.registry.infrastructure.JacksonAlevelMetadataGenerator;
 import dev.magrathea.registry.infrastructure.Sha256ChecksumSidecarGenerator;
 import dev.magrathea.registry.infrastructure.Sha256Digest;
 import dev.magrathea.registry.infrastructure.SnakeYamlProfileParser;
+import dev.magrathea.registry.infrastructure.UnavailablePacmanPackageSigner;
 import dev.magrathea.registry.repositoryapplication.AlevelMetadataGenerator;
 import dev.magrathea.registry.repositoryapplication.BlobStore;
 import dev.magrathea.registry.repositoryapplication.ChecksumSidecarGenerator;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
+import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
 import dev.magrathea.registry.repositoryapplication.UploadStaging;
@@ -39,9 +43,10 @@ import java.time.Duration;
  * SHA-256 {@link DigestCalculator}, the digest-addressed {@link BlobStore}, the
  * durable {@link ReferenceStore}, and the wire-format sidecar/metadata generators),
  * the application use cases ({@link ProfileCompilationService},
- * {@link RepositoryRegistry}, and {@link HostedArtifactService}), and the inbound
- * HTTP adapters ({@link ProfileCompilationController} and
- * {@link HostedArtifactController}). Controllers depend on application ports,
+ * {@link RepositoryRegistry}, {@link HostedArtifactService}, and
+ * {@link PacmanPublicationService}), and the inbound HTTP adapters
+ * ({@link ProfileCompilationController}, {@link HostedArtifactController}, and
+ * {@link PacmanPublicationController}). Controllers depend on application ports,
  * never on concrete infrastructure, so the infrastructure choice stays at the
  * composition root. No domain logic here.</p>
  */
@@ -133,6 +138,23 @@ public class RegistryCompositionRoot {
     @Bean
     RevisionResolveController revisionResolveController(HostedArtifactService service, ObjectMapper json) {
         return new RevisionResolveController(service, json);
+    }
+
+    @Bean
+    PacmanPackageSigner pacmanPackageSigner() {
+        return new UnavailablePacmanPackageSigner();
+    }
+
+    @Bean
+    PacmanPublicationService pacmanPublicationService(
+            RepositoryRegistry registry, UploadStaging staging, PacmanPackageSigner signer,
+            @Value("${registry.upload.max-size:4294967296}") long maxUploadSize) {
+        return new PacmanPublicationService(registry, staging, signer, maxUploadSize);
+    }
+
+    @Bean
+    PacmanPublicationController pacmanPublicationController(PacmanPublicationService service) {
+        return new PacmanPublicationController(service);
     }
 
     @Bean

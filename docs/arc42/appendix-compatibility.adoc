@@ -199,10 +199,10 @@ Validated application and HTTP behavior:
   revision are fixed in the route rather than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` exits `0`: **10 JavaSpec + 101 Cucumber**, with eight
+Full Java 21 offline `mvn -q -B -o verify` exits `0`: **10 JavaSpec + 102 Cucumber**, with eight
 filtered or deferred scenarios skipped and zero dropped reactive or reference-count errors after
 the R14 fix. Passing test totals are distinct from the feature status inventory: ten requirements,
-83 scenarios, 14 `@implemented-and-validated`, 50 `@partial`, 18 `@not-implemented`, and
+84 scenarios, 14 `@implemented-and-validated`, 51 `@partial`, 18 `@not-implemented`, and
 1 `@config-only`.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
@@ -331,10 +331,13 @@ therefore cannot update a rolling repository database at the same address, and n
 transaction or pointer switch publishes a multi-file set atomically. ADR 013 now selects the
 replacement model: package-only submission, server-generated immutable release sets, default
 package and metadata signing with an explicit Repository-level opt-out, and one conditional
-current-pointer switch. The first configuration-only slice now parses `signing.mode`, defaults an
-omitted concrete policy to `server`, carries explicit `disabled`, and exposes the effective mode on
-the compiled Repository; it does not inspect or sign a package. The publication implementation
-remains absent (chapter 11, R11).
+current-pointer switch. Profile compilation parses `signing.mode`, defaults an omitted concrete
+policy to `server`, carries explicit `disabled`, and exposes the effective mode. A second in-process
+Cucumber slice sends package content to the new package-only route under that default policy: the
+body is bounded and staged, the unconfigured signing adapter returns `503 SIGNING_UNAVAILABLE`,
+the earlier database remains byte-identical, no package or signature path is visible, and the
+staging directory is empty after the response. It does not create a cryptographic signature,
+inspect a package, generate metadata or publish a release (chapter 11, R11).
 
 The tested executable SHA-256 is
 `4c78cb2a3efec1f888cf34ac2275d612a570c162108015b4d88db2ba9e18b7ba`; the executable JAR is rebuilt
@@ -538,7 +541,8 @@ defect.
 | Profile `id` / `kind` (abstract or concrete) / `repository-kind` / `native-path` | `Profile` (domain) | implemented |
 | `inherits` (concrete profile inherits abstract) | `ProfileDocument` | implemented |
 | Generic protocol: `checksum-sidecar-suffix` plus `metadata-suffix` | `ProtocolBehavior` (carried by the profile) | implemented |
-| Concrete Repository signing policy: omitted -> `server`; `signing.mode: disabled` -> `disabled` | `RepositorySigningPolicy` carried by the compiled `Repository` | configuration-only; no signer |
+| Concrete Repository signing policy: omitted -> `server`; `signing.mode: disabled` -> `disabled` | `RepositorySigningPolicy` carried by the compiled `Repository` | configuration-only |
+| Package-only fail-closed signing boundary | `PacmanPublicationController`, `PacmanPublicationService`, `PacmanPackageSigner`, `UnavailablePacmanPackageSigner` | partial: typed unavailable outcome, no cryptographic signer or release |
 | Compilation: abstract to `VALIDATED_ABSTRACT`, concrete to `INSTANTIATED_REPOSITORY` | `ProfileCompilationService` | implemented |
 | Immutable artifact storage (content-addressed Blob) under a Native Path | `HostedArtifactService`, `FilesystemBlobStore`, `FilesystemReferenceStore` | implemented |
 | Checksum sidecar and metadata generation (port adapter) | `ChecksumSidecarGenerator`, `AlevelMetadataGenerator` | implemented |
@@ -636,7 +640,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
-| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; the effective signing policy now compiles, but server-side signing is not implemented | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; the policy and default-unavailable signing boundary execute, but cryptographic server-side signing is not implemented | yes (arbitrary Blob) |
 | **Hugging Face** | `huggingface_hub.hf_hub_download` | published model file `config.json` | **PASS** (exit 0) for the default-revision resolve download: the client sent exactly one `HEAD` then one `GET` on `/…/resolve/main/config.json`, both `200`, and the downloaded bytes were byte-identical; metadata, tree listing, commit and LFS write path are deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the
@@ -669,8 +673,9 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
   database and package signature verification under `SigLevel = Required` pass (B.2.2). The route
   serves the stored bytes as a chunked stream and answers a `Range` request with `206 Partial
   Content`, so a byte-range resume works and a 96 MiB file is served by a 64 MB heap (B.2.2).
-  The effective default `server` or explicit `disabled` policy now compiles as a `@config-only`
-  slice; package and metadata signing remains `@not-implemented`. `XferCommand`, mirrors and delta
+  The effective default `server` or explicit `disabled` policy compiles, and the package-only route
+  fails closed through the unconfigured signing port; package and metadata signing remains
+  `@not-implemented`. `XferCommand`, mirrors and delta
   packages are `@absent` or unvalidated.
 * **Hugging Face**: `@partial` — Blob storage works and the revision resolve layout serves a
   published model file for the default revision with the Registry-computed digest as the `ETag`,
@@ -784,12 +789,11 @@ Slices:
    attempted address. A native capacity probe published 120 MiB under a `-Xmx64m` heap and
    rejected a 2 MiB publication against a 1 MiB capacity (evidence in B.2.2, decision recorded in
    link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]).
-5. Accepted but not implemented: ADR 013 replaces external construction of a Pacman set with a
-   package-only server command. The Registry signs the package and generated metadata by default,
-   permits unsigned publication only through an explicit Repository policy, fails closed when a
-   configured signer is unavailable, and publishes the immutable release set by one conditional
-   current-pointer switch. Only policy compilation is delivered; no signer or publication service
-   exists. `XferCommand`, mirrors and delta packages remain deferred.
+5. Partially delivered precursor: ADR 013 replaces external construction of a Pacman set with a
+   package-only server command. Policy compilation, the package-only streamed boundary, bounded
+   staging, the signing port and its default fail-closed unavailable adapter now execute. No
+   cryptographic signer, package inspection, generated database/file list, immutable release set or
+   current-pointer switch exists. `XferCommand`, mirrors and delta packages remain deferred.
 
 ==== B.4.2.3 Hugging Face (`REQ-HF-001`, first slice delivered)
 
@@ -1065,9 +1069,9 @@ how the compatibility question was first framed and which part of it was wrong.
   `main` in the adapter the same way, so any hosted Repository that publishes a file under those
   layouts is served there: they exercise this gap instead of closing it. Pacman package serving
   and detached-signature verification are validated natively (B.2.2); the Hugging Face
-  default-revision resolve download is validated natively (B.2.3). The Pacman signing policy is
-  compiled with its default and explicit opt-out, but package and metadata signing remains
-  `@not-implemented`;
+  default-revision resolve download is validated natively (B.2.3). The Pacman signing policy and
+  default-unavailable port boundary execute, but package and metadata signing remains
+  `@not-implemented`; current released content is still publisher-created;
   `XferCommand`, mirrors and delta packages are `@absent` or unvalidated, and the Hugging Face
   metadata document, tree listing, revision resolution beyond the default
   revision, commit and LFS write path are `@absent` or unvalidated. Byte-range resume is now
@@ -1102,7 +1106,9 @@ how the compatibility question was first framed and which part of it was wrong.
   re-publication returns `201` (B.2.2). ADR 013 resolves the design choice in favor of a
   package-only server command, generated immutable release sets, default package and metadata
   signing with an explicit Repository-level opt-out, fail-closed signer errors and one conditional
-  current-pointer switch. None of those behaviors is implemented; chapter 11 R11 tracks delivery.
+  current-pointer switch. The package-only boundary and its default-unconfigured fail-closed error
+  are implemented; inspection, cryptographic signing, generated release content and the pointer
+  remain absent. Chapter 11 R11 tracks delivery.
 * `blocked`: operational deployment readiness. No Registry process or listener exists on this
   host, the packaged link:../../Dockerfile[Dockerfile] declares no volume and no health check, the
   default `registry.data-dir` is the relative path `registry-data` inside the image, and no
@@ -1125,9 +1131,9 @@ how the compatibility question was first framed and which part of it was wrong.
 
 This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
 Pacman the database and file-listing refresh, the package download and install facets and the
-byte-range resume facet are validated by native probes. The default server-side policy and its
-explicit opt-out compile, but package and metadata signing, generated metadata and the atomic
-release-set switch remain unimplemented; `XferCommand`, mirrors and delta packages are absent or
+byte-range resume facet are validated by native probes. The default server-side policy, explicit
+opt-out and fail-closed unconfigured port boundary execute, but cryptographic package and metadata
+signing, generated metadata and the atomic release-set switch remain unimplemented; `XferCommand`, mirrors and delta packages are absent or
 unvalidated, and the current served facets remain scoped to a single publication per Native Path
 (R11). For Hugging Face the default-revision resolve download facet is
 validated; the metadata document, the tree listing, revision resolution beyond the default

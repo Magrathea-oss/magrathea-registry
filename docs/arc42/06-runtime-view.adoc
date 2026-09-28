@@ -78,27 +78,34 @@ follow-up requirements. Existing hosted/proxy mounting, abstract-profile compila
 and Maven release acceptance behavior is required to be preserved by this correction;
 no new verification of those behaviors is claimed here.
 
-== 6.5 Planned server-managed Pacman publication
+== 6.5 Incremental server-managed Pacman publication
 
-ADR 013 accepts the following runtime. Only compilation of the effective signing policy is
-implemented; package publication remains absent:
+The delivered fail-closed precursor to ADR 013 runs as follows:
 
-. The HTTP adapter accepts one streamed package body and delegates a publication command; it does
-  not accept generated database, file-listing or signature paths from the publisher.
-. The application service stages and hashes the package, asks a Pacman adapter to inspect its
-  metadata, and consumes the concrete Repository's compiled signing policy. Profile compilation
-  already resolves omitted policy to `SERVER` and carries explicit `DISABLED`; no signer consumes
-  it yet.
-. Omitted policy means `SERVER`: package and generated metadata signatures are obtained through
-  signing ports. Explicit `DISABLED` omits those assets. A signer error in `SERVER` mode aborts;
-  it never falls back to unsigned publication.
-. The service generates a complete immutable release-set candidate from the observed current
-  generation plus the package, then validates every content and signature reference.
-. One expected-revision compare-and-set changes the current-release pointer. Failure before that
-  operation leaves the old generation visible; a competing change returns a typed conflict.
+. `POST /repository/{repo}/packages` accepts one streamed package body without a publisher-chosen
+  Native Path and delegates it as independent `ByteBuffer` chunks.
+. The application verifies a hosted Repository, consumes its compiled `SERVER` policy, applies
+  `registry.upload.max-size`, and stages the package under an opaque id in `uploads/`.
+. The staged cold stream is offered to `PacmanPackageSigner`. The default deployment wires
+  `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.
+. Asynchronous cleanup removes the staged file before the adapter answers
+  `503 SIGNING_UNAVAILABLE`; existing published references remain unchanged and no unsigned
+  package or signature becomes visible.
+
+A configured signer is not yet supplied. If a future signer returns a signature before the
+remaining workflow exists, the service deliberately returns `501 PUBLICATION_NOT_IMPLEMENTED`
+rather than a false publication success. The remaining accepted runtime is:
+
+. inspect the staged package and derive its canonical identity and Native Path;
+. create package and generated-metadata signatures for `SERVER`, or omit them for explicit
+  `DISABLED`;
+. generate and validate a complete immutable release-set candidate from the observed current
+  generation; and
+. change the current-release pointer by one expected-revision compare-and-set, preserving the old
+  generation on every earlier failure and returning a typed conflict for a competing switch.
 
 Real Pacman refresh, install, signature, crash and cross-generation request behavior must pass
-before this planned runtime can replace the current direct-publication setup.
+before this partial runtime can replace the current direct-publication setup.
 
 == 6.6 Status notes
 
@@ -108,4 +115,5 @@ they will be updated as implementation evidence appears. This status note applie
 those three views only. The 6.4 startup duplicate-rejection scenario already exists in
 link:../../features/repository-mounting.feature[repository-mounting.feature] with declared `@partial` status; its actual
 execution evidence is pending and must not be conflated with the three planned views
-above. Section 6.5 is also planned except for its configuration-only signing-policy compilation.
+above. Section 6.5 is implementation-informed only for policy compilation and the default
+unconfigured-authority failure path; its complete release runtime remains planned.

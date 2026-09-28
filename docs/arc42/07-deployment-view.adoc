@@ -18,14 +18,16 @@ image::../architecture/c4/deployment.puml[Deployment: Single-Node MVP,align=cent
     Blob Store.
   * **Reference Store Volume** (local durable filesystem) — hosts the Durable Reference
     Store.
-  * **Transient Upload Sessions** (staged files in the data directory under `uploads/`) —
-    staging for uploads not yet durably committed; bounded by the declared upload capacity,
-    reclaimed when abandoned, and emptied on restart
+  * **Transient Upload Staging** (staged files in the data directory under `uploads/`) —
+    content not yet durably committed, bounded by the declared upload capacity and emptied on
+    restart. OCI sessions reclaim abandoned prefixes; the partial Pacman route removes its staged
+    package before returning a signing failure
     (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]).
-* **Planned Pacman signing authority** — ADR 013 requires package and metadata signing by
-  default, with an explicit unsigned Repository opt-out. Private keys must stay behind a signing
-  agent, KMS or HSM adapter; their deployment topology, authentication and rotation are not yet
-  implemented or selected.
+* **Pacman signing authority boundary** — ADR 013 requires package and metadata signing by
+  default, with an explicit unsigned Repository opt-out. The executable currently wires only
+  `UnavailablePacmanPackageSigner`, which fails closed and holds no key. A real signing agent,
+  KMS or HSM deployment, including its authentication and rotation, is not implemented or
+  selected; private keys must remain behind that future adapter.
 * **Planned Pacman release state** — immutable release-set documents and the conditional
   current-release pointer may share the durable storage deployment, but remain logically distinct
   persistence patterns and are not implemented.

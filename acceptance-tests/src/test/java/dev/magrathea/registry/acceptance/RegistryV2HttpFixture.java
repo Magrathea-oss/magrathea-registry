@@ -61,6 +61,13 @@ final class RegistryV2HttpFixture implements AutoCloseable {
             .orElseThrow(() -> new AssertionError("Repository was not mounted: " + repositoryId));
     }
 
+    void requireSigningMode(String repositoryId, String expectedMode) {
+        String actualMode = context.getBean(RepositoryRegistry.class).find(repositoryId)
+            .orElseThrow(() -> new AssertionError("Repository was not mounted: " + repositoryId))
+            .signingPolicy().mode();
+        equal(expectedMode, actualMode, "Repository signing mode");
+    }
+
     void restart() {
         closeRuntime();
         startApplication();

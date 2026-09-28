@@ -8,6 +8,8 @@ import io.cucumber.java.en.When;
 
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 
 import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
@@ -17,10 +19,11 @@ import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
  *
  * <p>Story BDD validation drives the real application composition over real HTTP
  * through the scenario-owned fixture: the bundled concrete profiles are mounted by
- * the real startup composer, the publisher stores the repository database, its
- * detached signature and its file listing through the hosted artifact route, and the
- * client reads them back through the distribution mirror layout. No fake or
- * in-memory production state is used; every assertion checks observed behavior.</p>
+ * the real startup composer, the transitional publisher stores the repository database,
+ * signature and file listing through the hosted route, and the client reads them through
+ * the distribution layout. The package-only failure scenario drives the new production
+ * route, filesystem staging and default unavailable signing adapter; no test double or
+ * in-memory production state replaces them. Every assertion checks observed behavior.</p>
  */
 public class PacmanHostedSteps {
 
@@ -47,6 +50,62 @@ public class PacmanHostedSteps {
     private HttpResponse<byte[]> streamedPublish;
     private HttpResponse<byte[]> oversizedPublish;
     private String oversizedName;
+    private HttpResponse<byte[]> packageOnlyPublish;
+    private String packageOnlyName;
+
+    @Given("Repository {string} uses its default server signing policy")
+    public void repositoryUsesDefaultServerSigningPolicy(String repository) throws Exception {
+        repositoryId = repository;
+        requireStarted();
+        registry.requireSigningMode(repository, "server");
+    }
+
+    @When("a publisher submits only package {string} through the server-managed publication route")
+    public void submitPackageOnlyThroughServerManagedRoute(String file) throws Exception {
+        packageOnlyName = file;
+        packageOnlyPublish = registry.request("POST",
+            "/repository/" + repositoryId + "/packages",
+            bytes("magrathea-server-managed-package-candidate"),
+            "Content-Type", "application/octet-stream");
+    }
+
+    @Then("the Registry rejects the package-only publication with 503 and a typed signing-unavailable error")
+    public void rejectsPackageOnlyPublicationWhenSignerUnavailable() {
+        status(packageOnlyPublish, 503);
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal("SIGNING_UNAVAILABLE", jsonField(body, "error"),
+            "package-only publication error code");
+    }
+
+    @And("the previously published repository database remains unchanged")
+    public void previouslyPublishedDatabaseRemainsUnchanged() throws Exception {
+        assertUnchanged(fetch(database), databaseBytes,
+            "repository database after unavailable signing authority");
+    }
+
+    @And("no unsigned package or detached signature from the rejected submission is visible")
+    public void noUnsignedPackageOrSignatureIsVisible() throws Exception {
+        status(registry.request("GET", distributionUrl(packageOnlyName)), 404);
+        status(registry.request("GET", distributionUrl(packageOnlyName + ".sig")), 404);
+        status(registry.request("GET", "/repository/" + repositoryId + "/"
+            + nativePath(packageOnlyName)), 404);
+        status(registry.request("GET", "/repository/" + repositoryId + "/"
+            + nativePath(packageOnlyName + ".sig")), 404);
+    }
+
+    @And("the rejected package-only publication leaves no staged content")
+    public void rejectedPackageOnlyPublicationLeavesNoStagedContent() throws Exception {
+        Path uploads = registry.dataDirectory().resolve("uploads");
+        long staged;
+        if (!Files.isDirectory(uploads)) {
+            staged = 0L;
+        } else {
+            try (var paths = Files.list(uploads)) {
+                staged = paths.filter(Files::isRegularFile).count();
+            }
+        }
+        equal(0L, staged, "staged package files after rejected publication");
+    }
 
     @When("a Pacman client resumes the repository database download for architecture {string} from byte {int}")
     public void clientResumesRepositoryDatabaseDownload(String arch, int from) throws Exception {

@@ -19,14 +19,14 @@ import java.time.Duration;
 import java.util.stream.Stream;
 
 /**
- * Filesystem adapter for {@link UploadStaging} (REQ-OCI-001).
+ * Filesystem adapter for {@link UploadStaging} (REQ-OCI-001, REQ-PAC-001).
  *
- * <p>Each Upload Session owns one staged file under {@code uploads/} beside the stored
- * Blobs, named after the opaque session id. Accepted chunks are appended, the committed
- * content is streamed back in bounded buffers through the same mechanics the Blob store
- * uses, and a rejected final chunk is rolled back by truncating the staged file to the
- * accepted prefix, so no request body is materialized as a byte array and no accepted
- * content accumulates in JVM memory.</p>
+ * <p>Each transient upload owns one staged file under {@code uploads/} beside the stored
+ * Blobs, named after its opaque id. OCI Upload Session chunks are appended and may roll
+ * back to an accepted prefix; a Pacman package-only request is replayed to its signing
+ * collaborator and then discarded on the fail-closed outcome. Content is streamed back
+ * in bounded buffers through the same mechanics the Blob store uses, so no request body
+ * is materialized as a byte array and no accepted content accumulates in JVM memory.</p>
  *
  * <p>Staged content is transient by contract: the constructor removes whatever the
  * previous process left in {@code uploads/}, because an Upload Session that survived no

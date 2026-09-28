@@ -7,16 +7,16 @@ import java.nio.ByteBuffer;
 import java.time.Duration;
 
 /**
- * Application port for staging the content an Upload Session has accepted
- * (REQ-OCI-001).
+ * Application port for transiently staging streamed upload content (REQ-OCI-001,
+ * REQ-PAC-001).
  *
- * <p>An Upload Session accumulates content across one or more requests before it is
- * committed, so the accepted bytes must live somewhere between them. This port keeps
- * them outside request memory: the caller hands over a stream and gets back the
- * accumulated size, and the committed content is read back as a cold stream in
- * bounded buffers. The port is technology-neutral: it names no file, no database and no
- * scheduler, and it holds no protocol rule — which session owns which staged resource,
- * and when a session is unknown, stale or consuming, stays with the application.</p>
+ * <p>An OCI Upload Session accumulates content across requests, while a server-managed
+ * Pacman publication must replay one bounded request to inspection, signing and storage
+ * collaborators. In both cases accepted bytes must live outside request memory. The
+ * caller hands over a stream, can observe its accumulated size, and reads it back as a
+ * cold stream in bounded buffers. The port is technology-neutral: it names no file, no
+ * database and no scheduler, and it holds no protocol rule. Session ownership and the
+ * lifecycle of each opaque staged resource stay with the application.</p>
  *
  * <p>Staged content is transient. It is not a published Blob, it is addressed by the
  * opaque session id rather than by content, and {@link #sweep(Duration)} reclaims the

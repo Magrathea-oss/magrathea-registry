@@ -2,11 +2,13 @@
 
 ## Status
 
-Accepted on 2026-09-27 by explicit user decision. A configuration-only slice is implemented:
+Accepted on 2026-09-27 by explicit user decision. Two bounded precursors are implemented:
 profile compilation carries effective `SERVER` when `signing` is omitted and explicit `DISABLED`
-from `signing.mode: disabled`. Package inspection, signing, generated metadata, release sets and
-the current-pointer switch remain unimplemented, and no Pacman go-live claim follows from this
-ADR.
+from `signing.mode: disabled`; a package-only HTTP request is bounded, staged on disk and offered
+to a signing port, whose default unconfigured adapter fails closed with typed
+`503 SIGNING_UNAVAILABLE` and triggers staging cleanup. No cryptographic signer, package
+inspection, generated metadata, release set or current-pointer switch is implemented, and no
+Pacman go-live claim follows from this ADR.
 
 ## Context
 
@@ -75,8 +77,10 @@ The Repository signing policy has two initial modes:
 The policy is part of the concrete Repository configuration, not a per-request publisher option.
 A publisher therefore cannot bypass signing. The implemented compiler represents it with the typed
 `RepositorySigningPolicy`, resolves omission while instantiating a Repository and exposes the
-stable lower-case effective mode in the compiled Repository view. This is configuration evidence
-only; no signer consumes the value yet.
+stable lower-case effective mode in the compiled Repository view. The partial publication service
+consumes `SERVER`, stages the bounded package request and delegates to `PacmanPackageSigner`.
+The default `UnavailablePacmanPackageSigner` returns only the typed unavailable failure: it creates
+no signature and never weakens the request to unsigned publication.
 
 `SERVER` is fail-closed. A missing, expired, rejected or unavailable signing key aborts the
 publication with a typed signing failure. The server never converts that failure into an unsigned
@@ -172,9 +176,12 @@ Rejected. It turns an operational signing failure into an undetected security do
 
 `features/profile-compilation.feature` records one `@config-only` Scenario Outline:
 its two examples prove that an omitted policy compiles to `server` and explicit
-`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records three
-`@not-implemented` publication scenarios: default signed server-managed publication, explicit
-unsigned publication, and fail-closed behavior when the default signing authority is unavailable.
-The existing native probes establish serving, real-client verification of publisher-created
-signatures, streaming, range and restart behavior. None of that evidence implements signing or
-server-managed publication.
+`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records one
+`@partial` fail-closed precursor: with the default unconfigured signer, a package-only request gets
+`503 SIGNING_UNAVAILABLE`, existing published bytes remain unchanged, no unsigned output becomes
+visible, and staging is empty after the response. Three complete-publication scenarios remain
+`@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
+a real current-release pointer when a configured authority becomes unavailable. Existing native
+probes establish serving, real-client verification of publisher-created signatures, streaming,
+range and restart behavior. None of this evidence implements cryptographic signing, generated
+metadata or atomic release publication.
