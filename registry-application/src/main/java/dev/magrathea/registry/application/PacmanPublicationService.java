@@ -5,6 +5,7 @@ import dev.magrathea.registry.domain.RepositoryKind;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageIdentity;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageInspector;
+import dev.magrathea.registry.repositoryapplication.PacmanPackageInvalidException;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
 import dev.magrathea.registry.repositoryapplication.PacmanSigningUnavailableException;
 import dev.magrathea.registry.repositoryapplication.RepositorySigningPolicy;
@@ -24,7 +25,8 @@ import java.util.UUID;
  * the heap, reduced to a Registry-computed Digest, inspected through {@link PacmanPackageInspector},
  * and offered to the configured {@link PacmanPackageSigner}. Identity, Digest and Native Path
  * come from the staged bytes; the HTTP filename does not participate.
- * A signing failure retains those public values, and every transient resource is removed.
+ * A malformed archive or signing failure retains the public identity and Digest, and every
+ * transient resource is removed.
  * No package, signature, generated metadata or release reference is published.</p>
  *
  * <p>A successful signature still cannot report publication success: database/file-list
@@ -92,6 +94,9 @@ public final class PacmanPublicationService {
         return staging.appendStream(stagingId, bounded)
             .then(digestCalculator.computeStreamed(staging.content(stagingId)))
             .flatMap(digest -> packageInspector.inspect(staging.content(stagingId))
+                .onErrorMap(PacmanPackageInvalidException.class,
+                    failure -> new PacmanPackageInvalidException(
+                        failure.getMessage(), digest, failure))
                 .flatMap(identity -> signInspectedPackage(
                     repositoryId, stagingId, identity, digest)));
     }

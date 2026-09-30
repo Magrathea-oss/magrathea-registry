@@ -42,8 +42,9 @@ public final class PacmanPublicationController {
 
     /**
      * Accepts package content without a client-selected Native Path. The current slice
-     * derives canonical package identity from the archive and reports it with the typed
-     * fail-closed error when no server signing authority is configured. It cannot return
+     * computes the package Digest, derives canonical identity from valid archive metadata and
+     * reports malformed content with typed `422` or unavailable signing with typed `503`, always
+     * including the public package Digest. It cannot return
      * success until the complete release-set workflow exists.
      */
     @PostMapping("/repository/{repo}/packages")
@@ -58,8 +59,8 @@ public final class PacmanPublicationController {
                 failure -> Mono.just(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body((Object) PacmanPublicationError.signingUnavailable(failure))))
             .onErrorResume(PacmanPackageInvalidException.class,
-                failure -> error(HttpStatus.UNPROCESSABLE_ENTITY, "PACKAGE_INVALID",
-                    failure.getMessage()))
+                failure -> Mono.just(ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
+                    .body((Object) PacmanPackageInvalidError.from(failure))))
             .onErrorResume(ArtifactTooLargeException.class,
                 failure -> error(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE",
                     failure.getMessage()))

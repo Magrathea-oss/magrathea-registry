@@ -9,7 +9,9 @@ bytes are streamed through `DigestCalculator` to compute the SHA-256 package Dig
 signing attempt; and a Pacman
 archive inspector reads `.PKGINFO` to derive name, version, architecture and canonical Native Path
 without using the HTTP filename. Real `makepkg 7.1.0` fixtures qualify both `x86_64` and `any`
-metadata as `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`, and the default unconfigured signing
+metadata as `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`, while a bounded Zstandard archive
+without `.PKGINFO` proves malformed content gets `422 PACKAGE_INVALID` with its computed Digest.
+The default unconfigured signing
 adapter reports the computed Digest with typed `503 SIGNING_UNAVAILABLE` while both staging
 resources are removed. No cryptographic signer, persisted Digest,
 generated metadata, release set or current-pointer switch is implemented, and no Pacman go-live
@@ -73,7 +75,9 @@ The implemented precursor first uses the technology-neutral `DigestCalculator` p
 staged cold stream to its SHA-256 package Digest, then uses the `PacmanPackageInspector` port.
 `FilesystemPacmanPackageInspector` spools the bounded stream beneath `registry.data-dir`, reads the
 Zstandard tar archive with Apache Commons Compress and zstd-jni, bounds the deliberately whole
-`.PKGINFO` document at 1 MiB, and removes its copy before returning. `PacmanPackageIdentity`
+`.PKGINFO` document at 1 MiB, and removes its copy before returning. A malformed archive is typed
+`PacmanPackageInvalidException`, mapped to `422 PACKAGE_INVALID`, and the service retains the
+already-computed Digest for the public outcome. `PacmanPackageIdentity`
 derives `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`. The public `503` outcome carries the
 computed Digest. Real `makepkg 7.1.0` fixtures qualify
 the `x86_64` and `any` mappings; other architecture strings remain unqualified.
@@ -197,14 +201,18 @@ Rejected. It turns an operational signing failure into an undetected security do
 
 `features/profile-compilation.feature` records one `@config-only` Scenario Outline:
 its two examples prove that an omitted policy compiles to `server` and explicit
-`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records three `@partial` precursors. A real
+`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records four
+`@partial` precursors. A real
 15,077-byte `makepkg 7.1.0` `x86_64` fixture with SHA-256
 `fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857` and a 15,037-byte `any`
 fixture with SHA-256 `d12c75dc4a90f646926961e09d2d50f9fcc6cdc4cade60cb53202dd507fcaa64`
 prove that an unrelated HTTP filename is ignored and `.PKGINFO` yields package
 `magrathea-pacman-fixture`, version `1.0.0-1` and canonical Native Paths for `x86_64` and `any`.
 The same scenarios assert the Registry-computed `packageDigest` returned with the fail-closed
-outcome. With the default unconfigured
+outcome. A 196-byte valid Zstandard archive without `.PKGINFO`, SHA-256
+`f0d585c2382ee2ce9cd76e2fa250c9d4d730877c298900b01eaf69a575de1f75`, proves that inspection
+failure gets `422 PACKAGE_INVALID` and reports the malformed submission's Digest, leaving no
+staged content. With the default unconfigured
 signer, a package-only request gets `503 SIGNING_UNAVAILABLE`, existing published bytes remain
 unchanged, no unsigned output becomes visible, and upload plus inspection staging is empty after
 the response. The digest is reported but not yet persisted with a release candidate. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of

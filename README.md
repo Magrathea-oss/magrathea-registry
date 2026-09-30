@@ -8,8 +8,8 @@ Reactive + Java 21 with a database-free MVP. The code never names a package mana
 
 **MVP implementation started.** MVP scope: hosted Maven release and scheduled Maven
 SNAPSHOT behavior; hosted OCI is partially validated (`@partial`); proxy and group
-repositories are deferred. Gherkin status: ten requirements and 86 scenarios — 14
-`@implemented-and-validated`, 53 `@partial`, 18 `@not-implemented`, and 1 `@config-only`
+repositories are deferred. Gherkin status: ten requirements and 87 scenarios — 14
+`@implemented-and-validated`, 54 `@partial`, 18 `@not-implemented`, and 1 `@config-only`
 (see the requirements appendix for the declared/observed reconciliation and the compatibility appendix for
 repository-type qualification). The approved protocol roadmap after Docker is Pacman, Hugging
 Face, Git LFS and Maven (compatibility appendix §B.4.2); the Pacman database and file-listing
@@ -24,7 +24,8 @@ switch. Profile compilation carries the effective `server` default or explicit `
 The package-only route stages bounded content, computes the Registry SHA-256 package Digest from
 the staged bytes, reads `.PKGINFO` from real `.pkg.tar.zst`
 fixtures, and derives package identity and canonical Native Path for both `x86_64` and `any`
-without using the HTTP filename. It then
+without using the HTTP filename. A malformed archive is rejected with typed `422 PACKAGE_INVALID`
+and its computed Digest. A valid package then
 fails closed with typed `503 SIGNING_UNAVAILABLE` because the default deployment has no signing
 authority, reporting the inspected identity and computed Digest while preserving existing
 references and removing staging and inspection files. It still
@@ -55,7 +56,7 @@ The ARC42 architecture documentation is the central integrated narrative:
 - [Repository compatibility appendix](docs/arc42/appendix-compatibility.adoc) — repository-type
   compatibility survey, protocol macro-groups, real-client results, the approved protocol
   roadmap (§B.4.2) and qualification gaps.
-- Feature files: `features/*.feature` (10 files, 86 scenarios).
+- Feature files: `features/*.feature` (10 files, 87 scenarios).
 
 ## Build and run
 

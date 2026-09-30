@@ -35,6 +35,10 @@ public class PacmanHostedSteps {
         "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857";
     private static final String PACMAN_FIXTURE_ANY_DIGEST =
         "sha256:d12c75dc4a90f646926961e09d2d50f9fcc6cdc4cade60cb53202dd507fcaa64";
+    private static final String PACMAN_INVALID_FIXTURE =
+        "pacman/magrathea-pacman-invalid-1.0.0-1-x86_64.pkg.tar.zst";
+    private static final String PACMAN_INVALID_FIXTURE_DIGEST =
+        "sha256:f0d585c2382ee2ce9cd76e2fa250c9d4d730877c298900b01eaf69a575de1f75";
 
     private final RegistryV2HttpFixture registry = new RegistryV2HttpFixture();
     private boolean started;
@@ -89,12 +93,29 @@ public class PacmanHostedSteps {
             "Content-Disposition", "attachment; filename=\"" + file + "\"");
     }
 
+    @When("a publisher submits the malformed Pacman fixture with HTTP filename {string}")
+    public void submitMalformedPacmanFixtureWithHttpFilename(String file) throws Exception {
+        publisherSelectedName = file;
+        packageOnlyName = "magrathea-pacman-invalid-1.0.0-1-x86_64.pkg.tar.zst";
+        packageOnlyPublish = registry.request("POST",
+            "/repository/" + repositoryId + "/packages", malformedPacmanFixture(),
+            "Content-Type", "application/octet-stream",
+            "Content-Disposition", "attachment; filename=\"" + file + "\"");
+    }
+
     @Then("the Registry rejects the package-only publication with 503 and a typed signing-unavailable error")
     public void rejectsPackageOnlyPublicationWhenSignerUnavailable() {
         status(packageOnlyPublish, 503);
         String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
         equal("SIGNING_UNAVAILABLE", jsonField(body, "error"),
             "package-only publication error code");
+    }
+
+    @Then("the Registry rejects the malformed package with 422 and a typed package-invalid error")
+    public void rejectsMalformedPacmanPackage() {
+        status(packageOnlyPublish, 422);
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal("PACKAGE_INVALID", jsonField(body, "error"), "malformed package error code");
     }
 
     @And("the rejected response identifies package {string} version {string} for architecture {string}")
@@ -289,6 +310,19 @@ public class PacmanHostedSteps {
             }
             byte[] content = input.readAllBytes();
             equal(expectedDigest, digest(content), "Pacman fixture digest");
+            return content;
+        }
+    }
+
+    private byte[] malformedPacmanFixture() throws Exception {
+        try (InputStream input = PacmanHostedSteps.class.getClassLoader()
+                .getResourceAsStream(PACMAN_INVALID_FIXTURE)) {
+            if (input == null) {
+                throw new AssertionError("malformed Pacman fixture resource is absent: "
+                    + PACMAN_INVALID_FIXTURE);
+            }
+            byte[] content = input.readAllBytes();
+            equal(PACMAN_INVALID_FIXTURE_DIGEST, digest(content), "malformed Pacman fixture digest");
             return content;
         }
     }
