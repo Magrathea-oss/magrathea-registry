@@ -15,6 +15,7 @@ import dev.magrathea.registry.application.RegistryV2UploadSessionStore;
 import dev.magrathea.registry.application.RepositoryRegistry;
 import dev.magrathea.registry.infrastructure.FilesystemBlobStore;
 import dev.magrathea.registry.infrastructure.FilesystemPacmanPackageInspector;
+import dev.magrathea.registry.infrastructure.FilesystemPacmanReleaseCandidateStore;
 import dev.magrathea.registry.infrastructure.FilesystemReferenceStore;
 import dev.magrathea.registry.infrastructure.FilesystemUploadStaging;
 import dev.magrathea.registry.infrastructure.JacksonAlevelMetadataGenerator;
@@ -28,6 +29,7 @@ import dev.magrathea.registry.repositoryapplication.ChecksumSidecarGenerator;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageInspector;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateStore;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
 import dev.magrathea.registry.repositoryapplication.UploadStaging;
@@ -43,8 +45,8 @@ import java.time.Duration;
  *
  * <p>Declares the infrastructure adapters (SnakeYaml {@link ProfileYamlParser},
  * SHA-256 {@link DigestCalculator}, the digest-addressed {@link BlobStore}, the
- * durable {@link ReferenceStore}, the Pacman package inspector, and the wire-format
- * sidecar/metadata generators),
+ * durable {@link ReferenceStore}, the Pacman package inspector, the immutable Pacman
+ * release candidate store, and the wire-format sidecar/metadata generators),
  * the application use cases ({@link ProfileCompilationService},
  * {@link RepositoryRegistry}, {@link HostedArtifactService}, and
  * {@link PacmanPublicationService}), and the inbound HTTP adapters
@@ -155,12 +157,19 @@ public class RegistryCompositionRoot {
     }
 
     @Bean
+    PacmanReleaseCandidateStore pacmanReleaseCandidateStore(
+            @Value("${registry.data-dir:registry-data}") String dataDir) {
+        return new FilesystemPacmanReleaseCandidateStore(Path.of(dataDir));
+    }
+
+    @Bean
     PacmanPublicationService pacmanPublicationService(
             RepositoryRegistry registry, UploadStaging staging, PacmanPackageInspector inspector,
-            DigestCalculator digestCalculator, PacmanPackageSigner signer,
+            DigestCalculator digestCalculator, BlobStore blobStore,
+            PacmanReleaseCandidateStore releaseCandidateStore, PacmanPackageSigner signer,
             @Value("${registry.upload.max-size:4294967296}") long maxUploadSize) {
         return new PacmanPublicationService(registry, staging, inspector, digestCalculator,
-            signer, maxUploadSize);
+            blobStore, releaseCandidateStore, signer, maxUploadSize);
     }
 
     @Bean

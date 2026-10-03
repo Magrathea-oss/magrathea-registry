@@ -62,15 +62,19 @@ C3 as components are implemented.
 Key container-level flows: `registry-api-adapter` -> `registry-application` ->
 `registry-repository-application` -> `registry-domain`; `registry-application` ->
 `registry-infrastructure`; `registry-infrastructure` -> CAS Blob Store / Durable Reference
-Store / Transient Upload and Inspection Staging.
+Store / Transient Upload and Inspection Staging / Immutable Package Release Candidate Store.
 
 The implementation-informed Pacman failure path crosses these concrete building blocks:
 `PacmanPublicationController` -> `PacmanPublicationService` -> `UploadStaging`,
-`PacmanPackageInspector` and `PacmanPackageSigner`. `FilesystemUploadStaging` provides bounded
+`PacmanPackageInspector`, `BlobStore`, `PacmanReleaseCandidateStore` and `PacmanPackageSigner`.
+`FilesystemUploadStaging` provides bounded
 replayable content; `FilesystemPacmanPackageInspector` reads `.PKGINFO` through Apache Commons
 Compress and zstd-jni and returns the immutable protocol document `PacmanPackageIdentity`;
-`UnavailablePacmanPackageSigner` is the fail-closed default adapter. No cryptographic signer,
-metadata generator, immutable release-set store or current-pointer store exists yet.
+`FilesystemBlobStore` stores an inspected package at its Digest address;
+`FilesystemPacmanReleaseCandidateStore` records the immutable package candidate;
+`UnavailablePacmanPackageSigner` is the fail-closed default adapter. Candidate retention is not
+release publication: no cryptographic signer, metadata generator, complete immutable release-set
+store or current-pointer store exists yet.
 
 == 5.4 Status notes
 

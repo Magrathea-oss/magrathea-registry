@@ -332,7 +332,7 @@ transaction or pointer switch publishes a multi-file set atomically. ADR 013 now
 replacement model: package-only submission, server-generated immutable release sets, default
 package and metadata signing with an explicit Repository-level opt-out, and one conditional
 current-pointer switch. Profile compilation parses `signing.mode`, defaults an omitted concrete
-policy to `server`, carries explicit `disabled`, and exposes the effective mode. Four in-process
+policy to `server`, carries explicit `disabled`, and exposes the effective mode. Five in-process
 Cucumber slices exercise the package-only precursor. The tracked 15,077-byte
 link:../../acceptance-tests/src/test/resources/pacman/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst[`x86_64` `makepkg 7.1.0` fixture]
 from the linked link:../../acceptance-tests/src/test/resources/pacman/PKGBUILD[PKGBUILD]
@@ -349,12 +349,15 @@ the responses report `magrathea-pacman-fixture`, `1.0.0-1`, canonical paths
 196-byte
 link:../../acceptance-tests/src/test/resources/pacman/magrathea-pacman-invalid-1.0.0-1-x86_64.pkg.tar.zst[malformed fixture]
 (SHA-256 `f0d585c2382ee2ce9cd76e2fa250c9d4d730877c298900b01eaf69a575de1f75`) is a valid Zstandard
-archive without `.PKGINFO` and gets `422 PACKAGE_INVALID` with the same digest-reporting boundary.
-The valid bodies are bounded and staged,
-the unconfigured signing adapter returns `503 SIGNING_UNAVAILABLE`, the earlier database remains
-byte-identical, no publisher-selected or canonical package/signature path is visible, and both
-upload and inspection directories contain no file after each response. It does not persist the
-Digest, create a cryptographic signature, generate metadata or publish a release (chapter 11, R11).
+archive without `.PKGINFO` and gets `422 PACKAGE_INVALID` with the same digest-reporting boundary;
+malformed content is not retained. Each valid body is bounded and staged, stored as an immutable
+Blob, recorded as an immutable release candidate, and then offered to the unconfigured signing
+adapter, which returns `503 SIGNING_UNAVAILABLE` and reports the candidate identifier. The earlier
+database remains byte-identical, no publisher-selected or canonical package/signature path is
+visible, and both upload and inspection directories contain no file after each response. A
+restart-and-retry slice proves the candidate document persists and the identical retry reuses the
+same candidate identifier. It does not create a cryptographic signature, generate metadata or
+publish a release (chapter 11, R11).
 
 The tested executable SHA-256 is
 `4c78cb2a3efec1f888cf34ac2275d612a570c162108015b4d88db2ba9e18b7ba`; the executable JAR is rebuilt
@@ -560,8 +563,9 @@ defect.
 | Generic protocol: `checksum-sidecar-suffix` plus `metadata-suffix` | `ProtocolBehavior` (carried by the profile) | implemented |
 | Concrete Repository signing policy: omitted -> `server`; `signing.mode: disabled` -> `disabled` | `RepositorySigningPolicy` carried by the compiled `Repository` | configuration-only |
 | Pacman package identity from `.PKGINFO` | `PacmanPackageInspector`, `FilesystemPacmanPackageInspector`, `PacmanPackageIdentity`; Apache Commons Compress plus zstd-jni | partial: `x86_64` and `any` fixtures qualified; large packages and full release publication unqualified |
-| Pacman package Digest from staged bytes | `DigestCalculator`, `Sha256Digest` consumed by `PacmanPublicationService` | partial: computed and reported before signing; not persisted with a release candidate |
-| Malformed Pacman package rejection | `FilesystemPacmanPackageInspector`, `PacmanPackageInvalidException`, `PacmanPackageInvalidError`, `PacmanPublicationController` | partial: bounded archive-without-`.PKGINFO` fixture returns typed `422` with the computed Digest; larger malformed matrix unqualified |
+| Pacman package Digest from staged bytes | `DigestCalculator`, `Sha256Digest` consumed by `PacmanPublicationService` | partial: computed from staged bytes, reported before signing, and persisted through `BlobStore` as immutable package content |
+| Pacman package release candidate retention | `BlobStore`, `PacmanReleaseCandidateStore`, `FilesystemPacmanReleaseCandidateStore` consumed by `PacmanPublicationService` | partial: inspected valid package is retained under `release-candidates/`, survives restart and reuses the same candidate; not a release set or current pointer |
+| Malformed Pacman package rejection | `FilesystemPacmanPackageInspector`, `PacmanPackageInvalidException`, `PacmanPackageInvalidError`, `PacmanPublicationController` | partial: bounded archive-without-`.PKGINFO` fixture returns typed `422` with the computed Digest and retains no candidate; larger malformed matrix unqualified |
 | Package-only fail-closed signing boundary | `PacmanPublicationController`, `PacmanPublicationService`, `PacmanPackageSigner`, `UnavailablePacmanPackageSigner` | partial: typed unavailable outcome, no cryptographic signer or release |
 | Compilation: abstract to `VALIDATED_ABSTRACT`, concrete to `INSTANTIATED_REPOSITORY` | `ProfileCompilationService` | implemented |
 | Immutable artifact storage (content-addressed Blob) under a Native Path | `HostedArtifactService`, `FilesystemBlobStore`, `FilesystemReferenceStore` | implemented |
@@ -660,7 +664,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
-| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed package rejection, package Digest computation and the default-unavailable signing boundary execute, but cryptographic server-side signing is not implemented | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed package rejection, package Digest computation, immutable release-candidate retention and the default-unavailable signing boundary execute, but cryptographic server-side signing and release-set publication are not implemented | yes (arbitrary Blob) |
 | **Hugging Face** | `huggingface_hub.hf_hub_download` | published model file `config.json` | **PASS** (exit 0) for the default-revision resolve download: the client sent exactly one `HEAD` then one `GET` on `/…/resolve/main/config.json`, both `200`, and the downloaded bytes were byte-identical; metadata, tree listing, commit and LFS write path are deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the
@@ -694,7 +698,8 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
   serves the stored bytes as a chunked stream and answers a `Range` request with `206 Partial
   Content`, so a byte-range resume works and a 96 MiB file is served by a 64 MB heap (B.2.2).
   The effective default `server` or explicit `disabled` policy compiles; the package-only route
-  derives `x86_64` identity from `.PKGINFO` and fails closed through the unconfigured signing port.
+  derives `x86_64` and `any` identity from `.PKGINFO`, persists an inspected valid package as an
+  immutable release candidate and fails closed through the unconfigured signing port.
   Package and metadata signing remains
   `@not-implemented`. `XferCommand`, mirrors and delta
   packages are `@absent` or unvalidated.
@@ -813,10 +818,10 @@ Slices:
 5. Partially delivered precursor: ADR 013 replaces external construction of a Pacman set with a
    package-only server command. Policy compilation, the package-only streamed boundary, bounded
    staging, `x86_64` and `any` `.PKGINFO` identity inspection, malformed-package rejection,
-   staged package Digest computation,
+   staged package Digest computation, immutable package release-candidate retention,
    the signing port and its default fail-closed
-   unavailable adapter now execute. No cryptographic signer, persisted package Digest, generated
-   database/file list, immutable release set or current-pointer switch exists. `XferCommand`, mirrors and delta
+   unavailable adapter now execute. No cryptographic signer, generated database/file list, immutable
+   complete release set or current-pointer switch exists. `XferCommand`, mirrors and delta
    packages remain deferred.
 
 ==== B.4.2.3 Hugging Face (`REQ-HF-001`, first slice delivered)
@@ -1134,10 +1139,9 @@ how the compatibility question was first framed and which part of it was wrong.
   signing with an explicit Repository-level opt-out, fail-closed signer errors and one conditional
   current-pointer switch. The package-only boundary, `x86_64` and `any` identity inspection,
   malformed package rejection,
-  staged package Digest computation and their
-  default-unconfigured fail-closed error are implemented; persisted Digest, cryptographic signing,
-  generated release
-  content and the pointer remain absent. Chapter 11 R11 tracks delivery.
+  staged package Digest computation, immutable release-candidate retention and their
+  default-unconfigured fail-closed error are implemented; cryptographic signing, complete generated release
+  content and the pointer remain absent. Candidate retention is not release publication. Chapter 11 R11 tracks delivery.
 * `blocked`: operational deployment readiness. No Registry process or listener exists on this
   host, the packaged link:../../Dockerfile[Dockerfile] declares no volume and no health check, the
   default `registry.data-dir` is the relative path `registry-data` inside the image, and no
@@ -1158,15 +1162,16 @@ how the compatibility question was first framed and which part of it was wrong.
   1.1 GiB-or-larger qualification at that size. Qualification beyond 1200 MiB, including the
   7.3 GiB report, is not claimed. The new package-only inspection path is qualified only with its
   15,077-byte `x86_64`, 15,037-byte `any` and 196-byte malformed fixtures and currently uses a
-  temporary second compressed copy; the 1200 MiB hosted evidence does not transfer to it.
+  temporary second compressed copy plus a retained immutable package copy; the 1200 MiB hosted
+  evidence does not transfer to it.
 
 This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
 Pacman the database and file-listing refresh, the package download and install facets and the
 byte-range resume facet are validated by native probes. The default server-side policy, explicit
 opt-out, `x86_64` and `any` identity inspection, malformed package rejection,
-staged package Digest computation and
+staged package Digest computation, immutable release-candidate retention and
 fail-closed unconfigured port boundary execute, but
-persisted Digest, cryptographic package and metadata signing, generated metadata and the atomic
+cryptographic package and metadata signing, generated metadata and the atomic
 release-set switch remain unimplemented; `XferCommand`, mirrors and delta packages are absent or
 unvalidated, and the current served facets remain scoped to a single publication per Native Path
 (R11). For Hugging Face the default-revision resolve download facet is

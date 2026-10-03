@@ -11,9 +11,11 @@ archive inspector reads `.PKGINFO` to derive name, version, architecture and can
 without using the HTTP filename. Real `makepkg 7.1.0` fixtures qualify both `x86_64` and `any`
 metadata as `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`, while a bounded Zstandard archive
 without `.PKGINFO` proves malformed content gets `422 PACKAGE_INVALID` with its computed Digest.
-The default unconfigured signing
-adapter reports the computed Digest with typed `503 SIGNING_UNAVAILABLE` while both staging
-resources are removed. No cryptographic signer, persisted Digest,
+A malformed archive is not retained. An inspected valid package is stored as an immutable Blob and
+recorded as an immutable package release candidate; the default unconfigured signing
+adapter then reports the candidate identifier with typed `503 SIGNING_UNAVAILABLE` while both
+transient staging resources are removed. Candidate retention survives Registry restart and an
+identical retry reuses the same candidate. No cryptographic signer,
 generated metadata, release set or current-pointer switch is implemented, and no Pacman go-live
 claim follows from this ADR.
 
@@ -79,7 +81,10 @@ Zstandard tar archive with Apache Commons Compress and zstd-jni, bounds the deli
 `PacmanPackageInvalidException`, mapped to `422 PACKAGE_INVALID`, and the service retains the
 already-computed Digest for the public outcome. `PacmanPackageIdentity`
 derives `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`. The public `503` outcome carries the
-computed Digest. Real `makepkg 7.1.0` fixtures qualify
+computed Digest and immutable candidate identifier. An inspected package is replayed from disk
+through `BlobStore.storeStreamed`, then recorded through `PacmanReleaseCandidateStore` under
+`release-candidates/{digest}.json`. Candidate retention is not Publication: it creates no
+Reference, signature, database, file list or current pointer. Real `makepkg 7.1.0` fixtures qualify
 the `x86_64` and `any` mappings; other architecture strings remain unqualified.
 
 ### Signing is enabled by default and explicitly optional
@@ -170,9 +175,10 @@ domain aggregate. None of those concerns enters the pure domain model or the gen
   so its blocking maintained archive readers can consume a file without violating the reactive
   port. The copy is removed before the response, but storage amplification and package sizes beyond
   the 15,077-byte `x86_64` and 15,037-byte `any` fixtures are not yet qualified.
-- Orphan release candidates, retention, rollback, key rotation, crash recovery, architecture
+- Orphan release-candidate retention, rollback, key rotation, crash recovery, architecture
   strings beyond the qualified fixtures and cross-request generation changes require explicit
-  behavior slices before go-live.
+  behavior slices before go-live. Package candidates are now retained, but their lifecycle,
+  conflict policy and garbage collection remain unimplemented.
 
 ## Alternatives Considered
 
@@ -215,7 +221,8 @@ failure gets `422 PACKAGE_INVALID` and reports the malformed submission's Digest
 staged content. With the default unconfigured
 signer, a package-only request gets `503 SIGNING_UNAVAILABLE`, existing published bytes remain
 unchanged, no unsigned output becomes visible, and upload plus inspection staging is empty after
-the response. The digest is reported but not yet persisted with a release candidate. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
+the response. A separate scenario proves the package content and its release-candidate document
+persist across restart and an identical retry reports the same candidate identifier. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
 a real current-release pointer when a configured authority becomes unavailable. Existing native
 probes establish serving, real-client verification of publisher-created signatures, streaming,
 range and restart behavior. None of this evidence implements cryptographic signing, generated

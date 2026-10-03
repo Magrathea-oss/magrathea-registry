@@ -2,11 +2,14 @@ package dev.magrathea.registry.application;
 
 import dev.magrathea.registry.domain.Digest;
 import dev.magrathea.registry.domain.RepositoryKind;
+import dev.magrathea.registry.repositoryapplication.BlobStore;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageIdentity;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageInspector;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageInvalidException;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidate;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateStore;
 import dev.magrathea.registry.repositoryapplication.PacmanSigningUnavailableException;
 import dev.magrathea.registry.repositoryapplication.RepositorySigningPolicy;
 import dev.magrathea.registry.repositoryapplication.UploadStaging;
@@ -25,9 +28,10 @@ import java.util.UUID;
  * the heap, reduced to a Registry-computed Digest, inspected through {@link PacmanPackageInspector},
  * and offered to the configured {@link PacmanPackageSigner}. Identity, Digest and Native Path
  * come from the staged bytes; the HTTP filename does not participate.
- * A malformed archive or signing failure retains the public identity and Digest, and every
- * transient resource is removed.
- * No package, signature, generated metadata or release reference is published.</p>
+ * A malformed archive is rejected without retaining its content. An inspected package is
+ * retained as an immutable {@link PacmanReleaseCandidate} before signing; a later signing
+ * failure preserves that candidate and removes only transient staging. No release reference,
+ * database, file list or current pointer becomes visible through candidate retention.</p>
  *
  * <p>A successful signature still cannot report publication success: database/file-list
  * generation, immutable release-set persistence and the conditional
@@ -41,16 +45,21 @@ public final class PacmanPublicationService {
     private final UploadStaging staging;
     private final PacmanPackageInspector packageInspector;
     private final DigestCalculator digestCalculator;
+    private final BlobStore blobStore;
+    private final PacmanReleaseCandidateStore releaseCandidateStore;
     private final PacmanPackageSigner packageSigner;
     private final long maxUploadSize;
 
     public PacmanPublicationService(RepositoryRegistry registry, UploadStaging staging,
             PacmanPackageInspector packageInspector, DigestCalculator digestCalculator,
+            BlobStore blobStore, PacmanReleaseCandidateStore releaseCandidateStore,
             PacmanPackageSigner packageSigner, long maxUploadSize) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.staging = Objects.requireNonNull(staging, "staging");
         this.packageInspector = Objects.requireNonNull(packageInspector, "packageInspector");
         this.digestCalculator = Objects.requireNonNull(digestCalculator, "digestCalculator");
+        this.blobStore = Objects.requireNonNull(blobStore, "blobStore");
+        this.releaseCandidateStore = Objects.requireNonNull(releaseCandidateStore, "releaseCandidateStore");
         this.packageSigner = Objects.requireNonNull(packageSigner, "packageSigner");
         if (maxUploadSize < 0L) {
             throw new IllegalArgumentException("maxUploadSize must not be negative");
@@ -66,7 +75,8 @@ public final class PacmanPublicationService {
      * @param content streamed package candidate
      * @param declaredSize request Content-Length, or a negative value when absent
      * @return completion only after a complete release is eventually published; the
-     *         current implementation always terminates with a typed failure
+     *         current implementation always terminates with a typed failure. An inspected
+     *         package retains its immutable release candidate even when signing fails.
      */
     public Mono<Void> publishPackageOnly(String repositoryId, Flux<ByteBuffer> content,
             long declaredSize) {
@@ -97,16 +107,31 @@ public final class PacmanPublicationService {
                 .onErrorMap(PacmanPackageInvalidException.class,
                     failure -> new PacmanPackageInvalidException(
                         failure.getMessage(), digest, failure))
-                .flatMap(identity -> signInspectedPackage(
-                    repositoryId, stagingId, identity, digest)));
+                .flatMap(identity -> persistReleaseCandidate(stagingId, identity, digest)
+                    .flatMap(candidate -> signInspectedPackage(repositoryId, stagingId, candidate))));
+    }
+
+    private Mono<PacmanReleaseCandidate> persistReleaseCandidate(String stagingId,
+            PacmanPackageIdentity identity, Digest packageDigest) {
+        return blobStore.storeStreamed(staging.content(stagingId))
+            .flatMap(storedDigest -> {
+                if (!storedDigest.equals(packageDigest)) {
+                    return Mono.error(new IllegalStateException(
+                        "stored package Digest differs from the computed package Digest"));
+                }
+                return Mono.fromCallable(() -> new PacmanReleaseCandidate(storedDigest, identity,
+                    staging.size(stagingId)))
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .flatMap(releaseCandidateStore::record);
+            });
     }
 
     private Mono<Void> signInspectedPackage(String repositoryId, String stagingId,
-            PacmanPackageIdentity identity, Digest packageDigest) {
+            PacmanReleaseCandidate candidate) {
         return packageSigner.signPackage(repositoryId, staging.content(stagingId))
             .onErrorMap(PacmanSigningUnavailableException.class,
                 failure -> new PacmanPublicationSigningUnavailableException(
-                    identity, packageDigest, failure))
+                    candidate, failure))
             .flatMap(ignored -> Mono.error(new PacmanPublicationNotImplementedException(
                 "Pacman release generation and atomic publication are not implemented")));
     }

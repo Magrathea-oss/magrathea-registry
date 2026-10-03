@@ -93,19 +93,26 @@ The delivered fail-closed precursor to ADR 013 runs as follows:
   package name, version, architecture and `os/{arch}/{canonical-filename}`. The HTTP
   `Content-Disposition` filename is not an input. A malformed archive instead produces
   `422 PACKAGE_INVALID` with the already-computed package Digest.
+. An inspected valid package is replayed from `uploads/` through `BlobStore.storeStreamed`, which
+  stores immutable package content at its Digest address. `PacmanReleaseCandidateStore` then
+  records the inspected identity, package size and candidate identifier under
+  `release-candidates/`. A malformed archive produces `422 PACKAGE_INVALID` before either store
+  writes; no candidate is retained for invalid content.
 . The original staged cold stream is then offered to `PacmanPackageSigner`. The default deployment
   wires `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.
 . Asynchronous cleanup removes both transient files before the adapter answers
-  `503 SIGNING_UNAVAILABLE` with the inspected public identity and Registry-computed package
-  Digest, or `422 PACKAGE_INVALID` for malformed content; existing published references
-  remain unchanged and no unsigned package or signature becomes visible.
+  `503 SIGNING_UNAVAILABLE` with the inspected public identity, Registry-computed package
+  Digest and immutable release-candidate identifier, or `422 PACKAGE_INVALID` for malformed
+  content; existing published references remain unchanged and no unsigned package or signature
+  becomes visible. The retained Blob and candidate document are not published through a Reference
+  or distribution route.
 
 A configured signer is not yet supplied. If a future signer returns a signature before the
 remaining workflow exists, the service deliberately returns `501 PUBLICATION_NOT_IMPLEMENTED`
 rather than a false publication success. The remaining accepted runtime is:
 
-. persist the package Digest with an immutable release candidate, and qualify metadata
-  architecture strings beyond the `x86_64` and `any` fixtures;
+. qualify remaining metadata architecture strings beyond the `x86_64` and `any` fixtures and
+  candidate lifecycle behavior;
 . create package and generated-metadata signatures for `SERVER`, or omit them for explicit
   `DISABLED`;
 . generate and validate a complete immutable release-set candidate from the observed current

@@ -138,6 +138,29 @@ public class PacmanHostedSteps {
         equal(expectedDigest, jsonField(body, "packageDigest"), "Registry-computed package digest");
     }
 
+    @And("the rejected response reports release candidate {string}")
+    public void rejectedResponseReportsReleaseCandidate(String expectedCandidateId) {
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal(expectedCandidateId, jsonField(body, "releaseCandidateId"),
+            "persisted Pacman release candidate");
+    }
+
+    @And("the release candidate document is persisted under package digest {string}")
+    public void releaseCandidateDocumentIsPersistedUnderPackageDigest(String candidateId) throws Exception {
+        String digest = candidateId.substring("sha256:".length());
+        Path document = registry.dataDirectory().resolve("release-candidates").resolve(digest + ".json");
+        if (!Files.isRegularFile(document)) {
+            throw new AssertionError("Release candidate document absent: " + document);
+        }
+        String content = Files.readString(document);
+        equal(candidateId, jsonField(content, "candidateId"), "persisted release candidate id");
+    }
+
+    @When("the Registry restarts")
+    public void restartsRegistry() {
+        registry.restart();
+    }
+
     @And("neither the publisher-selected nor canonical package path is visible")
     public void neitherPublisherSelectedNorCanonicalPathIsVisible() throws Exception {
         for (String file : new String[] {publisherSelectedName, packageOnlyName}) {

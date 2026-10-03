@@ -16,7 +16,9 @@ This chapter captures concepts that cut across the bounded contexts.
   ignores HTTP filename metadata. `FilesystemPacmanPackageInspector` reads required `.PKGINFO`
   fields through maintained Zstandard/tar libraries; `PacmanPackageIdentity` derives the canonical
   filename and `os/{arch}/...` Native Path. The `.PKGINFO` document is intentionally materialized
-  below a 1 MiB bound; the package body remains file-backed. Architecture `any` mapping is open.
+  below a 1 MiB bound; the package body remains file-backed. `x86_64` and `any` mapping are
+  qualified; other architecture strings remain open. An inspected valid package is retained as an
+  immutable Blob-backed release candidate under `release-candidates/`; malformed content is not.
 * **Pacman release signing (fail-closed boundary implemented; signing absent)** — a concrete
   Repository carries effective mode `SERVER` when the profile omits `signing`, or `DISABLED` only
   when `signing.mode: disabled` is explicit. `PacmanPackageSigner` carries only staged content and
@@ -48,8 +50,10 @@ atomicity semantics:
   durable across restarts and bounded by `registry.upload.max-size`. OCI Upload Sessions keep
   staged prefixes between requests and reclaim them when idle (`registry.upload.session-idle-timeout`).
   The package-only Pacman path replays one staged request to an inspector which temporarily spools
-  a second compressed copy under `inspections/`, then to the signing port; both files are removed
-  before the typed failure returns. A rejected upload publishes nothing
+  a second compressed copy under `inspections/`; an inspected valid package is then stored as an
+  immutable Blob and recorded as a release candidate before signing. Upload and inspection files are
+  removed before the typed failure returns, while the candidate persists without a Reference or
+  distribution route. A rejected upload publishes nothing
   (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]).
 
 ADR 013 adds a Pacman-specific consistency boundary without changing the implemented durable
