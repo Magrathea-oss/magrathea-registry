@@ -39,6 +39,10 @@ public class PacmanHostedSteps {
         "pacman/magrathea-pacman-invalid-1.0.0-1-x86_64.pkg.tar.zst";
     private static final String PACMAN_INVALID_FIXTURE_DIGEST =
         "sha256:f0d585c2382ee2ce9cd76e2fa250c9d4d730877c298900b01eaf69a575de1f75";
+    private static final String PACMAN_CONFLICT_FIXTURE =
+        "pacman/magrathea-pacman-conflict-1.0.0-1-x86_64.pkg.tar.zst";
+    private static final String PACMAN_CONFLICT_FIXTURE_DIGEST =
+        "sha256:12685cccd103dc21f850e84f80fb8b4313c70062172afe8abad4b72ebac8a9e0";
 
     private final RegistryV2HttpFixture registry = new RegistryV2HttpFixture();
     private boolean started;
@@ -103,6 +107,17 @@ public class PacmanHostedSteps {
             "Content-Disposition", "attachment; filename=\"" + file + "\"");
     }
 
+    @When("a publisher submits the conflicting Pacman fixture for architecture {string} with HTTP filename {string}")
+    public void submitConflictingPacmanFixtureForArchitecture(String arch, String file) throws Exception {
+        architecture = arch;
+        packageOnlyName = pacmanFixtureName(arch);
+        publisherSelectedName = file;
+        packageOnlyPublish = registry.request("POST",
+            "/repository/" + repositoryId + "/packages", conflictingPacmanFixture(),
+            "Content-Type", "application/octet-stream",
+            "Content-Disposition", "attachment; filename=\"" + file + "\"");
+    }
+
     @Then("the Registry rejects the package-only publication with 503 and a typed signing-unavailable error")
     public void rejectsPackageOnlyPublicationWhenSignerUnavailable() {
         status(packageOnlyPublish, 503);
@@ -116,6 +131,13 @@ public class PacmanHostedSteps {
         status(packageOnlyPublish, 422);
         String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
         equal("PACKAGE_INVALID", jsonField(body, "error"), "malformed package error code");
+    }
+
+    @Then("the Registry rejects the conflicting package with 409 and a typed package-conflict error")
+    public void rejectsConflictingPacmanPackage() {
+        status(packageOnlyPublish, 409);
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal("PACKAGE_CONFLICT", jsonField(body, "error"), "package identity conflict error code");
     }
 
     @And("the rejected response identifies package {string} version {string} for architecture {string}")
@@ -145,6 +167,19 @@ public class PacmanHostedSteps {
             "persisted Pacman release candidate");
     }
 
+    @And("the rejected response reports the existing release candidate {string}")
+    public void rejectedResponseReportsExistingReleaseCandidate(String expectedCandidateId) {
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal(expectedCandidateId, jsonField(body, "releaseCandidateId"),
+            "existing Pacman release candidate");
+    }
+
+    @And("the rejected response reports the conflicting package digest {string}")
+    public void rejectedResponseReportsConflictingPackageDigest(String expectedDigest) {
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal(expectedDigest, jsonField(body, "packageDigest"), "conflicting Pacman package digest");
+    }
+
     @And("the release candidate document is persisted under package digest {string}")
     public void releaseCandidateDocumentIsPersistedUnderPackageDigest(String candidateId) throws Exception {
         String digest = candidateId.substring("sha256:".length());
@@ -154,6 +189,15 @@ public class PacmanHostedSteps {
         }
         String content = Files.readString(document);
         equal(candidateId, jsonField(content, "candidateId"), "persisted release candidate id");
+    }
+
+    @And("no release candidate document is persisted under package digest {string}")
+    public void noReleaseCandidateDocumentIsPersistedUnderPackageDigest(String candidateId) {
+        String digest = candidateId.substring("sha256:".length());
+        Path document = registry.dataDirectory().resolve("release-candidates").resolve(digest + ".json");
+        if (Files.exists(document)) {
+            throw new AssertionError("Conflicting release candidate document retained: " + document);
+        }
     }
 
     @When("the Registry restarts")
@@ -346,6 +390,19 @@ public class PacmanHostedSteps {
             }
             byte[] content = input.readAllBytes();
             equal(PACMAN_INVALID_FIXTURE_DIGEST, digest(content), "malformed Pacman fixture digest");
+            return content;
+        }
+    }
+
+    private byte[] conflictingPacmanFixture() throws Exception {
+        try (InputStream input = PacmanHostedSteps.class.getClassLoader()
+                .getResourceAsStream(PACMAN_CONFLICT_FIXTURE)) {
+            if (input == null) {
+                throw new AssertionError("conflicting Pacman fixture resource is absent: "
+                    + PACMAN_CONFLICT_FIXTURE);
+            }
+            byte[] content = input.readAllBytes();
+            equal(PACMAN_CONFLICT_FIXTURE_DIGEST, digest(content), "conflicting Pacman fixture digest");
             return content;
         }
     }

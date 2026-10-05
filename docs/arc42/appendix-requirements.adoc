@@ -3,7 +3,7 @@
 *Status: STALE INVENTORY — declared as debt R9 in
 link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
 generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
-hold 10 files and 88 scenarios, with the status split 14 `@implemented-and-validated`, 55
+hold 10 files and 89 scenarios, with the status split 14 `@implemented-and-validated`, 56
 `@partial`, 18 `@not-implemented`, and 1 `@config-only`. Sections A.1 to A.5, the declarations
 in A.6, and the
 totals in A.7 still describe that earlier 36-scenario state, except the current additions
@@ -435,6 +435,7 @@ with their current declared status, until the appendix is regenerated.
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Derive canonical Native Path for an architecture any package |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Reject malformed package content before signing or publication |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Retain an immutable package release candidate after signing failure |`@partial`
+|`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Reject a second package content under one canonical identity |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Reject package-only publication when no server signing authority is configured |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Qualify a 1200 MiB package on the streamed hosted route |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Publish a package as a complete server-managed signed release by default |`@not-implemented`
@@ -450,8 +451,8 @@ in link:appendix-compatibility.adoc[appendix-compatibility.adoc] sections B.2.2 
 package inspection and signing-boundary scenarios are `@partial`: they validate `x86_64` and
 `any` identity derivation from `.PKGINFO`, rejection of an unrelated HTTP filename, Registry-computed
 Digest reporting, malformed-package rejection without candidate retention, immutable release-candidate
-retention across a signing failure and restart, transient-file cleanup and absence of visible
-unsigned output. The three
+retention across a signing failure and restart, candidate identity-conflict rejection, transient-file
+cleanup and absence of visible unsigned output. The three
 complete server-managed Pacman publication scenarios record accepted ADR 013 intent and remain
 `@not-implemented`; an accepted decision is not implementation evidence. The other scenarios stay
 `@partial` until documentation and independent review are complete.

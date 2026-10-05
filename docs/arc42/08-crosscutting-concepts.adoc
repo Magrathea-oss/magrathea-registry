@@ -19,6 +19,8 @@ This chapter captures concepts that cut across the bounded contexts.
   below a 1 MiB bound; the package body remains file-backed. `x86_64` and `any` mapping are
   qualified; other architecture strings remain open. An inspected valid package is retained as an
   immutable Blob-backed release candidate under `release-candidates/`; malformed content is not.
+  A canonical identity with a different package Digest is rejected with `409 PACKAGE_CONFLICT`
+  before the new content is persisted.
 * **Pacman release signing (fail-closed boundary implemented; signing absent)** — a concrete
   Repository carries effective mode `SERVER` when the profile omits `signing`, or `DISABLED` only
   when `signing.mode: disabled` is explicit. `PacmanPackageSigner` carries only staged content and

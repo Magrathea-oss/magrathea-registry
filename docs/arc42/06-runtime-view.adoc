@@ -93,18 +93,23 @@ The delivered fail-closed precursor to ADR 013 runs as follows:
   package name, version, architecture and `os/{arch}/{canonical-filename}`. The HTTP
   `Content-Disposition` filename is not an input. A malformed archive instead produces
   `422 PACKAGE_INVALID` with the already-computed package Digest.
-. An inspected valid package is replayed from `uploads/` through `BlobStore.storeStreamed`, which
-  stores immutable package content at its Digest address. `PacmanReleaseCandidateStore` then
-  records the inspected identity, package size and candidate identifier under
-  `release-candidates/`. A malformed archive produces `422 PACKAGE_INVALID` before either store
-  writes; no candidate is retained for invalid content.
+. `PacmanReleaseCandidateStore.findPackage` checks the inspected canonical identity first. If a
+  candidate already exists with the same Digest, the application reuses it without writing new
+  content. If an existing candidate has the same identity but a different Digest, the request
+  fails with `409 PACKAGE_CONFLICT` before `BlobStore` or the candidate store writes the new
+  submission. Otherwise the inspected valid package is replayed from `uploads/` through
+  `BlobStore.storeStreamed`, which stores immutable package content at its Digest address, and
+  `PacmanReleaseCandidateStore` records the inspected identity, package size and candidate
+  identifier under `release-candidates/`. A malformed archive produces `422 PACKAGE_INVALID`
+  before either store writes; no candidate is retained for invalid content.
 . The original staged cold stream is then offered to `PacmanPackageSigner`. The default deployment
   wires `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.
 . Asynchronous cleanup removes both transient files before the adapter answers
   `503 SIGNING_UNAVAILABLE` with the inspected public identity, Registry-computed package
-  Digest and immutable release-candidate identifier, or `422 PACKAGE_INVALID` for malformed
-  content; existing published references remain unchanged and no unsigned package or signature
-  becomes visible. The retained Blob and candidate document are not published through a Reference
+  Digest and immutable release-candidate identifier, `422 PACKAGE_INVALID` for malformed
+  content or `409 PACKAGE_CONFLICT` for a retained identity with different bytes; existing
+  published references remain unchanged and no unsigned package or signature becomes visible.
+  The retained Blob and candidate document are not published through a Reference
   or distribution route.
 
 A configured signer is not yet supplied. If a future signer returns a signature before the

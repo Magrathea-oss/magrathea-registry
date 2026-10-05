@@ -8,8 +8,8 @@ Reactive + Java 21 with a database-free MVP. The code never names a package mana
 
 **MVP implementation started.** MVP scope: hosted Maven release and scheduled Maven
 SNAPSHOT behavior; hosted OCI is partially validated (`@partial`); proxy and group
-repositories are deferred. Gherkin status: ten requirements and 88 scenarios — 14
-`@implemented-and-validated`, 55 `@partial`, 18 `@not-implemented`, and 1 `@config-only`
+repositories are deferred. Gherkin status: ten requirements and 89 scenarios — 14
+`@implemented-and-validated`, 56 `@partial`, 18 `@not-implemented`, and 1 `@config-only`
 (see the requirements appendix for the declared/observed reconciliation and the compatibility appendix for
 repository-type qualification). The approved protocol roadmap after Docker is Pacman, Hugging
 Face, Git LFS and Maven (compatibility appendix §B.4.2); the Pacman database and file-listing
@@ -28,7 +28,9 @@ without using the HTTP filename. A malformed archive is rejected with typed `422
 and its computed Digest without retaining candidate content. A valid inspected package is stored
 under its content Digest and recorded as an immutable package release candidate under
 `release-candidates/`. A subsequent failure then reports the candidate identifier while preserving
-existing references and removing only transient staging and inspection files. The candidate is not
+existing references and removing only transient staging and inspection files. A second package
+with the same canonical identity and different bytes is rejected with `409 PACKAGE_CONFLICT`
+before any new content is persisted; the retained candidate is unchanged. The candidate is not
 a release set, signature, database, file list, Reference or current pointer; the three
 complete-publication scenarios remain `@not-implemented`.
 The requirements appendix inventory itself predates the Docker V2 slices and is tracked as debt
@@ -55,7 +57,7 @@ The ARC42 architecture documentation is the central integrated narrative:
 - [Repository compatibility appendix](docs/arc42/appendix-compatibility.adoc) — repository-type
   compatibility survey, protocol macro-groups, real-client results, the approved protocol
   roadmap (§B.4.2) and qualification gaps.
-- Feature files: `features/*.feature` (10 files, 88 scenarios).
+- Feature files: `features/*.feature` (10 files, 89 scenarios).
 
 ## Build and run
 

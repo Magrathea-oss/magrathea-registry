@@ -9,6 +9,7 @@ import dev.magrathea.registry.repositoryapplication.PacmanPackageInspector;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageInvalidException;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidate;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateConflictException;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateStore;
 import dev.magrathea.registry.repositoryapplication.PacmanSigningUnavailableException;
 import dev.magrathea.registry.repositoryapplication.RepositorySigningPolicy;
@@ -30,8 +31,10 @@ import java.util.UUID;
  * come from the staged bytes; the HTTP filename does not participate.
  * A malformed archive is rejected without retaining its content. An inspected package is
  * retained as an immutable {@link PacmanReleaseCandidate} before signing; a later signing
- * failure preserves that candidate and removes only transient staging. No release reference,
- * database, file list or current pointer becomes visible through candidate retention.</p>
+ * failure preserves that candidate and removes only transient staging. The same identity with
+ * a different Digest is rejected by {@link PacmanReleaseCandidateConflictException} before any
+ * new package content is persisted. No release reference, database, file list or current
+ * pointer becomes visible through candidate retention.</p>
  *
  * <p>A successful signature still cannot report publication success: database/file-list
  * generation, immutable release-set persistence and the conditional
@@ -112,6 +115,18 @@ public final class PacmanPublicationService {
     }
 
     private Mono<PacmanReleaseCandidate> persistReleaseCandidate(String stagingId,
+            PacmanPackageIdentity identity, Digest packageDigest) {
+        return releaseCandidateStore.findPackage(identity)
+            .flatMap(existing -> {
+                if (existing.packageDigest().equals(packageDigest)) {
+                    return Mono.just(existing);
+                }
+                return Mono.error(new PacmanReleaseCandidateConflictException(existing, packageDigest));
+            })
+            .switchIfEmpty(Mono.defer(() -> persistNewPackage(stagingId, identity, packageDigest)));
+    }
+
+    private Mono<PacmanReleaseCandidate> persistNewPackage(String stagingId,
             PacmanPackageIdentity identity, Digest packageDigest) {
         return blobStore.storeStreamed(staging.content(stagingId))
             .flatMap(storedDigest -> {

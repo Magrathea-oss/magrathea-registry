@@ -15,7 +15,9 @@ A malformed archive is not retained. An inspected valid package is stored as an 
 recorded as an immutable package release candidate; the default unconfigured signing
 adapter then reports the candidate identifier with typed `503 SIGNING_UNAVAILABLE` while both
 transient staging resources are removed. Candidate retention survives Registry restart and an
-identical retry reuses the same candidate. No cryptographic signer,
+identical retry reuses the same candidate. A second submission with the same canonical identity but
+a different Digest is rejected with `409 PACKAGE_CONFLICT` before persisting the new content, and
+the retained candidate is unchanged. No cryptographic signer,
 generated metadata, release set or current-pointer switch is implemented, and no Pacman go-live
 claim follows from this ADR.
 
@@ -174,11 +176,13 @@ domain aggregate. None of those concerns enters the pure domain model or the gen
 - The current inspector temporarily holds a second compressed package copy under `inspections/`
   so its blocking maintained archive readers can consume a file without violating the reactive
   port. The copy is removed before the response, but storage amplification and package sizes beyond
-  the 15,077-byte `x86_64` and 15,037-byte `any` fixtures are not yet qualified.
+  the 15,077-byte `x86_64`, 15,037-byte `any` and 15,138-byte identity-conflict fixtures are not
+  yet qualified beyond their canonical cases.
 - Orphan release-candidate retention, rollback, key rotation, crash recovery, architecture
   strings beyond the qualified fixtures and cross-request generation changes require explicit
-  behavior slices before go-live. Package candidates are now retained, but their lifecycle,
-  conflict policy and garbage collection remain unimplemented.
+  behavior slices before go-live. Package candidates are now retained and their identity-conflict
+  policy is implemented, but candidate lifecycle, retention and garbage collection remain
+  unimplemented.
 
 ## Alternatives Considered
 
@@ -222,7 +226,11 @@ staged content. With the default unconfigured
 signer, a package-only request gets `503 SIGNING_UNAVAILABLE`, existing published bytes remain
 unchanged, no unsigned output becomes visible, and upload plus inspection staging is empty after
 the response. A separate scenario proves the package content and its release-candidate document
-persist across restart and an identical retry reports the same candidate identifier. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
+persist across restart and an identical retry reports the same candidate identifier. A separate
+fixture with the same canonical `magrathea-pacman-fixture 1.0.0-1 x86_64` identity but SHA-256
+`12685cccd103dc21f850e84f80fb8b4313c70062172afe8abad4b72ebac8a9e0` proves that a second submission
+under that identity gets `409 PACKAGE_CONFLICT`, reports the rejected and existing Digests plus the
+existing candidate identifier, and persists no candidate under the rejected Digest. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
 a real current-release pointer when a configured authority becomes unavailable. Existing native
 probes establish serving, real-client verification of publisher-created signatures, streaming,
 range and restart behavior. None of this evidence implements cryptographic signing, generated

@@ -7,6 +7,7 @@ import dev.magrathea.registry.application.PacmanPublicationSigningUnavailableExc
 import dev.magrathea.registry.application.RepositoryNotFoundException;
 import dev.magrathea.registry.application.UnsupportedRepositoryKindException;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageInvalidException;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateConflictException;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
@@ -61,6 +62,9 @@ public final class PacmanPublicationController {
             .onErrorResume(PacmanPackageInvalidException.class,
                 failure -> Mono.just(ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
                     .body((Object) PacmanPackageInvalidError.from(failure))))
+            .onErrorResume(PacmanReleaseCandidateConflictException.class,
+                failure -> Mono.just(ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body((Object) PacmanPackageConflictError.from(failure))))
             .onErrorResume(ArtifactTooLargeException.class,
                 failure -> error(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE",
                     failure.getMessage()))
