@@ -92,7 +92,9 @@ The delivered fail-closed precursor to ADR 013 runs as follows:
   Zstandard tar archive through maintained libraries, bounds `.PKGINFO` at 1 MiB, and returns
   package name, version, architecture and `os/{arch}/{canonical-filename}`. The HTTP
   `Content-Disposition` filename is not an input. A malformed archive instead produces
-  `422 PACKAGE_INVALID` with the already-computed package Digest.
+  `422 PACKAGE_INVALID` with the already-computed package Digest; corrupt Zstd, truncated,
+  oversized-`.PKGINFO` and unsafe-identity shapes are also rejected before any candidate is
+  retained.
 . `PacmanReleaseCandidateStore.findPackage` checks the inspected canonical identity first. If a
   candidate already exists with the same Digest, the application reuses it without writing new
   content. If an existing candidate has the same identity but a different Digest, the request
@@ -100,8 +102,8 @@ The delivered fail-closed precursor to ADR 013 runs as follows:
   submission. Otherwise the inspected valid package is replayed from `uploads/` through
   `BlobStore.storeStreamed`, which stores immutable package content at its Digest address, and
   `PacmanReleaseCandidateStore` records the inspected identity, package size and candidate
-  identifier under `release-candidates/`. A malformed archive produces `422 PACKAGE_INVALID`
-  before either store writes; no candidate is retained for invalid content.
+  identifier under `release-candidates/`. A malformed archive or unsafe shape produces
+  `422 PACKAGE_INVALID` before either store writes; no candidate is retained for invalid content.
 . The original staged cold stream is then offered to `PacmanPackageSigner`. The default deployment
   wires `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.
 . Asynchronous cleanup removes both transient files before the adapter answers

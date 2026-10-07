@@ -15,7 +15,7 @@ Feature: Hosted Pacman repository publication and distribution
   - The final Pacman publication workflow accepts only package content from the publisher; generated databases, file listings and signature paths are Registry-owned.
   - Package name, version, architecture and canonical Native Path are derived from the submitted package metadata, never from an HTTP filename.
   - The Registry computes the package Digest from the staged package bytes before invoking the signing authority.
-  - A malformed package is rejected with 422 and its Registry-computed Digest is reported without publishing any output.
+  - Corrupt, truncated, oversized-`.PKGINFO` and unsafe-identity Pacman content is rejected with 422 and its Registry-computed Digest is reported without publishing any output.
   - A validated package submission is retained as an immutable release candidate even when later signing fails.
   - A second package with the same canonical identity and different content is rejected with 409 and does not overwrite the retained candidate.
   - Server signing of the package and generated metadata is the default Repository policy; an unsigned Repository requires an explicit configuration opt-out.
@@ -96,6 +96,26 @@ Feature: Hosted Pacman repository publication and distribution
     When a publisher submits the malformed Pacman fixture with HTTP filename "publisher-choice.pkg.tar.zst"
     Then the Registry rejects the malformed package with 422 and a typed package-invalid error
     And the rejected response reports the package digest "sha256:f0d585c2382ee2ce9cd76e2fa250c9d4d730877c298900b01eaf69a575de1f75"
+    And the rejected package-only publication leaves no staged content
+
+  @functional-requirement @partial @REQ-PAC-001
+  Scenario: Reject malformed Pacman package shapes before signing or publication
+    Given Repository "pacman-releases" uses its default server signing policy
+    When a publisher submits corrupt Zstd Pacman content with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the malformed package with 422 and a typed package-invalid error
+    And the rejected response reports the submitted package digest
+    And the rejected package-only publication leaves no staged content
+    When a publisher submits truncated Pacman content with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the malformed package with 422 and a typed package-invalid error
+    And the rejected response reports the submitted package digest
+    And the rejected package-only publication leaves no staged content
+    When a publisher submits oversized .PKGINFO Pacman content with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the malformed package with 422 and a typed package-invalid error
+    And the rejected response reports the submitted package digest
+    And the rejected package-only publication leaves no staged content
+    When a publisher submits unsafe .PKGINFO identity content with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the malformed package with 422 and a typed package-invalid error
+    And the rejected response reports the submitted package digest
     And the rejected package-only publication leaves no staged content
 
   @functional-requirement @partial @REQ-PAC-001

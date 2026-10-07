@@ -11,7 +11,8 @@ archive inspector reads `.PKGINFO` to derive name, version, architecture and can
 without using the HTTP filename. Real `makepkg 7.1.0` fixtures qualify both `x86_64` and `any`
 metadata as `os/{arch}/{pkgname}-{pkgver}-{arch}.pkg.tar.zst`, while a bounded Zstandard archive
 without `.PKGINFO` proves malformed content gets `422 PACKAGE_INVALID` with its computed Digest.
-A malformed archive is not retained. An inspected valid package is stored as an immutable Blob and
+A generated malformed matrix also proves corrupt Zstd, truncated archive, oversized `.PKGINFO` and
+unsafe `.PKGINFO` identity handling. A malformed archive is not retained. An inspected valid package is stored as an immutable Blob and
 recorded as an immutable package release candidate; the default unconfigured signing
 adapter then reports the candidate identifier with typed `503 SIGNING_UNAVAILABLE` while both
 transient staging resources are removed. Candidate retention survives Registry restart and an
@@ -176,8 +177,8 @@ domain aggregate. None of those concerns enters the pure domain model or the gen
 - The current inspector temporarily holds a second compressed package copy under `inspections/`
   so its blocking maintained archive readers can consume a file without violating the reactive
   port. The copy is removed before the response, but storage amplification and package sizes beyond
-  the 15,077-byte `x86_64`, 15,037-byte `any` and 15,138-byte identity-conflict fixtures are not
-  yet qualified beyond their canonical cases.
+  the 15,077-byte `x86_64`, 15,037-byte `any` and 15,138-byte identity-conflict fixtures plus the
+  four generated malformed shapes are not yet qualified beyond their canonical cases.
 - Orphan release-candidate retention, rollback, key rotation, crash recovery, architecture
   strings beyond the qualified fixtures and cross-request generation changes require explicit
   behavior slices before go-live. Package candidates are now retained and their identity-conflict
@@ -211,8 +212,8 @@ Rejected. It turns an operational signing failure into an undetected security do
 
 `features/profile-compilation.feature` records one `@config-only` Scenario Outline:
 its two examples prove that an omitted policy compiles to `server` and explicit
-`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records four
-`@partial` precursors. A real
+`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records seven
+`@partial` package-only precursors. A real
 15,077-byte `makepkg 7.1.0` `x86_64` fixture with SHA-256
 `fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857` and a 15,037-byte `any`
 fixture with SHA-256 `d12c75dc4a90f646926961e09d2d50f9fcc6cdc4cade60cb53202dd507fcaa64`
@@ -222,7 +223,9 @@ The same scenarios assert the Registry-computed `packageDigest` returned with th
 outcome. A 196-byte valid Zstandard archive without `.PKGINFO`, SHA-256
 `f0d585c2382ee2ce9cd76e2fa250c9d4d730877c298900b01eaf69a575de1f75`, proves that inspection
 failure gets `422 PACKAGE_INVALID` and reports the malformed submission's Digest, leaving no
-staged content. With the default unconfigured
+staged content. A generated malformed matrix covers a corrupt Zstd frame, a truncated archive, an
+oversized `.PKGINFO` entry and an unsafe `.PKGINFO` identity field; each gets typed `422` with the
+Digest of the exact submitted bytes and retains no candidate or staged content. With the default unconfigured
 signer, a package-only request gets `503 SIGNING_UNAVAILABLE`, existing published bytes remain
 unchanged, no unsigned output becomes visible, and upload plus inspection staging is empty after
 the response. A separate scenario proves the package content and its release-candidate document

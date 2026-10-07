@@ -332,7 +332,7 @@ transaction or pointer switch publishes a multi-file set atomically. ADR 013 now
 replacement model: package-only submission, server-generated immutable release sets, default
 package and metadata signing with an explicit Repository-level opt-out, and one conditional
 current-pointer switch. Profile compilation parses `signing.mode`, defaults an omitted concrete
-policy to `server`, carries explicit `disabled`, and exposes the effective mode. Six in-process
+policy to `server`, carries explicit `disabled`, and exposes the effective mode. Seven in-process
 Cucumber slices exercise the package-only precursor. The tracked 15,077-byte
 link:../../acceptance-tests/src/test/resources/pacman/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst[`x86_64` `makepkg 7.1.0` fixture]
 from the linked link:../../acceptance-tests/src/test/resources/pacman/PKGBUILD[PKGBUILD]
@@ -350,7 +350,11 @@ the responses report `magrathea-pacman-fixture`, `1.0.0-1`, canonical paths
 link:../../acceptance-tests/src/test/resources/pacman/magrathea-pacman-invalid-1.0.0-1-x86_64.pkg.tar.zst[malformed fixture]
 (SHA-256 `f0d585c2382ee2ce9cd76e2fa250c9d4d730877c298900b01eaf69a575de1f75`) is a valid Zstandard
 archive without `.PKGINFO` and gets `422 PACKAGE_INVALID` with the same digest-reporting boundary;
-malformed content is not retained. Each valid body is bounded and staged, stored as an immutable
+malformed content is not retained. A separate matrix scenario sends four generated shapes through
+the same real route: a corrupt Zstd frame, a truncated archive, a `.PKGINFO` entry larger than the
+1 MiB bound and an unsafe `.PKGINFO` identity field. Each shape gets `422 PACKAGE_INVALID` with the
+Registry-computed digest of the exact submitted bytes and leaves no candidate or staged content.
+Each valid body is bounded and staged, stored as an immutable
 Blob, recorded as an immutable release candidate, and then offered to the unconfigured signing
 adapter, which returns `503 SIGNING_UNAVAILABLE` and reports the candidate identifier. The earlier
 database remains byte-identical, no publisher-selected or canonical package/signature path is
@@ -366,7 +370,7 @@ existing candidate identifier, and persists no candidate under the rejected Dige
 create a cryptographic signature, generate metadata or publish a release (chapter 11, R11).
 
 The tested executable SHA-256 is
-`bddbd64cfbc0e4768896fb8f552bb889dafaae5e78809c712545f261af686969`; the executable JAR is rebuilt
+`7b3a06bb28a05474bd7ed1ca21a7348d8ff7017bea726345f42fe47bb5e07e51`; the executable JAR is rebuilt
 by every verify run and embeds a build timestamp, so the recorded SHA identifies the build the
 evidence was produced against, not a reproducible artifact. Raw diagnostic commands and output
 are under `acceptance-tests/target/native-pacman-db-jqdc6s9r/`, and
@@ -572,7 +576,7 @@ defect.
 | Pacman package Digest from staged bytes | `DigestCalculator`, `Sha256Digest` consumed by `PacmanPublicationService` | partial: computed from staged bytes, reported before signing, and persisted through `BlobStore` as immutable package content |
 | Pacman package release candidate retention | `BlobStore`, `PacmanReleaseCandidateStore`, `FilesystemPacmanReleaseCandidateStore` consumed by `PacmanPublicationService` | partial: inspected valid package is retained under `release-candidates/`, survives restart, reuses the same candidate and rejects same-identity different-Digest conflict; not a release set or current pointer |
 | Pacman package candidate identity conflict | `PacmanReleaseCandidateStore`, `PacmanReleaseCandidateConflictException`, `PacmanPackageConflictError`, `PacmanPublicationController` | partial: canonical identity index rejects a different package Digest with typed `409` before persisting new content; existing candidate unchanged |
-| Malformed Pacman package rejection | `FilesystemPacmanPackageInspector`, `PacmanPackageInvalidException`, `PacmanPackageInvalidError`, `PacmanPublicationController` | partial: bounded archive-without-`.PKGINFO` fixture returns typed `422` with the computed Digest and retains no candidate; larger malformed matrix unqualified |
+| Malformed Pacman package rejection | `FilesystemPacmanPackageInspector`, `PacmanPackageInvalidException`, `PacmanPackageInvalidError`, `PacmanPublicationController` | partial: archive-without-`.PKGINFO`, corrupt Zstd, truncated archive, oversized `.PKGINFO` and unsafe identity fields return typed `422` with the submitted Digest and retain no candidate; multi-megabyte malformed payload and full release publication unqualified |
 | Package-only fail-closed signing boundary | `PacmanPublicationController`, `PacmanPublicationService`, `PacmanPackageSigner`, `UnavailablePacmanPackageSigner` | partial: typed unavailable outcome, no cryptographic signer or release |
 | Compilation: abstract to `VALIDATED_ABSTRACT`, concrete to `INSTANTIATED_REPOSITORY` | `ProfileCompilationService` | implemented |
 | Immutable artifact storage (content-addressed Blob) under a Native Path | `HostedArtifactService`, `FilesystemBlobStore`, `FilesystemReferenceStore` | implemented |
@@ -671,7 +675,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
-| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed package rejection, package Digest computation, immutable release-candidate retention, candidate identity conflict and the default-unavailable signing boundary execute, but cryptographic server-side signing and release-set publication are not implemented | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed-package matrix, package Digest computation, immutable release-candidate retention, candidate identity conflict and the default-unavailable signing boundary execute, but cryptographic server-side signing and release-set publication are not implemented | yes (arbitrary Blob) |
 | **Hugging Face** | `huggingface_hub.hf_hub_download` | published model file `config.json` | **PASS** (exit 0) for the default-revision resolve download: the client sent exactly one `HEAD` then one `GET` on `/…/resolve/main/config.json`, both `200`, and the downloaded bytes were byte-identical; metadata, tree listing, commit and LFS write path are deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the
@@ -825,7 +829,7 @@ Slices:
    link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]).
 5. Partially delivered precursor: ADR 013 replaces external construction of a Pacman set with a
    package-only server command. Policy compilation, the package-only streamed boundary, bounded
-   staging, `x86_64` and `any` `.PKGINFO` identity inspection, malformed-package rejection,
+   staging, `x86_64` and `any` `.PKGINFO` identity inspection, malformed-package matrix,
    staged package Digest computation, immutable package release-candidate retention,
    candidate identity conflict rejection,
    the signing port and its default fail-closed
@@ -1108,7 +1112,7 @@ how the compatibility question was first framed and which part of it was wrong.
   layouts is served there: they exercise this gap instead of closing it. Pacman package serving
   and detached-signature verification are validated natively (B.2.2); the Hugging Face
   default-revision resolve download is validated natively (B.2.3). The Pacman signing policy,
-  `x86_64` and `any` identity inspection, malformed package rejection, package Digest computation
+  `x86_64` and `any` identity inspection, malformed-package matrix, package Digest computation
   and default-unavailable port
   boundary execute, but package and
   metadata signing remains `@not-implemented`; current released content is still publisher-created;
@@ -1147,7 +1151,7 @@ how the compatibility question was first framed and which part of it was wrong.
   package-only server command, generated immutable release sets, default package and metadata
   signing with an explicit Repository-level opt-out, fail-closed signer errors and one conditional
   current-pointer switch. The package-only boundary, `x86_64` and `any` identity inspection,
-  malformed package rejection,
+  malformed-package matrix,
   staged package Digest computation, immutable release-candidate retention, candidate identity
   conflict rejection and their
   default-unconfigured fail-closed error are implemented; cryptographic signing, complete generated release
@@ -1171,14 +1175,15 @@ how the compatibility question was first framed and which part of it was wrong.
   pass before and after restart under a `-Xmx64m` maximum heap (B.2.2), closing the stated
   1.1 GiB-or-larger qualification at that size. Qualification beyond 1200 MiB, including the
   7.3 GiB report, is not claimed. The new package-only inspection path is qualified only with its
-  15,077-byte `x86_64`, 15,037-byte `any`, 15,138-byte conflict fixture and 196-byte malformed
-  fixtures and currently uses a temporary second compressed copy plus a retained immutable package
-  copy; the 1200 MiB hosted evidence does not transfer to it.
+  15,077-byte `x86_64`, 15,037-byte `any`, 15,138-byte conflict fixture, 196-byte malformed
+  fixture and four generated malformed shapes (corrupt Zstd, truncated, oversized `.PKGINFO` and
+  unsafe identity) and currently uses a temporary second compressed copy plus a retained immutable
+  package copy; the 1200 MiB hosted evidence does not transfer to it.
 
 This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
 Pacman the database and file-listing refresh, the package download and install facets and the
 byte-range resume facet are validated by native probes. The default server-side policy, explicit
-opt-out, `x86_64` and `any` identity inspection, malformed package rejection,
+opt-out, `x86_64` and `any` identity inspection, malformed-package matrix,
 staged package Digest computation, immutable release-candidate retention, candidate identity
 conflict rejection and
 fail-closed unconfigured port boundary execute, but

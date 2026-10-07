@@ -13,3 +13,8 @@ SHA-256 is asserted by the acceptance scenarios.
 The conflict fixture uses the same `pkgname`, `pkgver`, `pkgrel` and `arch` as the `x86_64`
 fixture, but installs a different marker payload. Its filename intentionally differs from the
 canonical filename derived from `.PKGINFO`; the Registry must ignore the submitted filename.
+
+Additional malformed shapes used by the acceptance matrix are generated deterministically in
+`PacmanHostedSteps`: a corrupt Zstd frame, a truncated archive, an oversized `.PKGINFO` entry and
+an unsafe `.PKGINFO` identity field. They are not tracked as binaries because their purpose is to
+exercise parser boundaries rather than to preserve a real `makepkg` output.

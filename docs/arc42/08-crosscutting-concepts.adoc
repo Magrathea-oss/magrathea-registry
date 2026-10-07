@@ -12,13 +12,15 @@ This chapter captures concepts that cut across the bounded contexts.
   canonically from stored state, never from mutable client-supplied fields. (ADR 003)
 * **Authentication/authorization** — deferred in v0.1 (`AUTH-*` excluded); profiles are
   *signed* YAML, but signing enforcement is out of scope for the MVP.
-* **Pacman canonical identity (inspection implemented for `x86_64`)** — the package-only route
+* **Pacman canonical identity (inspection and malformed matrix implemented)** — the package-only route
   ignores HTTP filename metadata. `FilesystemPacmanPackageInspector` reads required `.PKGINFO`
   fields through maintained Zstandard/tar libraries; `PacmanPackageIdentity` derives the canonical
   filename and `os/{arch}/...` Native Path. The `.PKGINFO` document is intentionally materialized
   below a 1 MiB bound; the package body remains file-backed. `x86_64` and `any` mapping are
   qualified; other architecture strings remain open. An inspected valid package is retained as an
   immutable Blob-backed release candidate under `release-candidates/`; malformed content is not.
+  A generated malformed matrix covers corrupt Zstd, truncated archive, oversized `.PKGINFO` and
+  unsafe `.PKGINFO` identity fields, each rejected with typed `422` and its submitted Digest.
   A canonical identity with a different package Digest is rejected with `409 PACKAGE_CONFLICT`
   before the new content is persisted.
 * **Pacman release signing (fail-closed boundary implemented; signing absent)** — a concrete

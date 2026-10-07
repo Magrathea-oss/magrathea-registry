@@ -5,7 +5,11 @@ import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.compressors.zstandard.ZstdCompressorOutputStream;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -70,6 +74,7 @@ public class PacmanHostedSteps {
     private HttpResponse<byte[]> packageOnlyPublish;
     private String packageOnlyName;
     private String publisherSelectedName;
+    private byte[] packageOnlyBytes;
 
     @Given("Repository {string} uses its default server signing policy")
     public void repositoryUsesDefaultServerSigningPolicy(String repository) throws Exception {
@@ -95,6 +100,33 @@ public class PacmanHostedSteps {
             "/repository/" + repositoryId + "/packages", pacmanFixture(arch),
             "Content-Type", "application/octet-stream",
             "Content-Disposition", "attachment; filename=\"" + file + "\"");
+    }
+
+    @When("a publisher submits corrupt Zstd Pacman content with HTTP filename {string}")
+    public void submitCorruptZstdPacmanContent(String file) throws Exception {
+        submitPackageOnlyBytes(corruptZstdPacmanContent(), file,
+            "magrathea-pacman-corrupt-1.0.0-1-x86_64.pkg.tar.zst");
+    }
+
+    @When("a publisher submits truncated Pacman content with HTTP filename {string}")
+    public void submitTruncatedPacmanContent(String file) throws Exception {
+        submitPackageOnlyBytes(truncatedPacmanContent(), file,
+            "magrathea-pacman-truncated-1.0.0-1-x86_64.pkg.tar.zst");
+    }
+
+    @When("a publisher submits oversized .PKGINFO Pacman content with HTTP filename {string}")
+    public void submitOversizedPkginfoPacmanContent(String file) throws Exception {
+        byte[] pkginfo = new byte[1048577];
+        Arrays.fill(pkginfo, (byte) '#');
+        submitPackageOnlyBytes(syntheticPacman(pkginfo), file,
+            "magrathea-pacman-oversized-pkginfo-1.0.0-1-x86_64.pkg.tar.zst");
+    }
+
+    @When("a publisher submits unsafe .PKGINFO identity content with HTTP filename {string}")
+    public void submitUnsafePkginfoIdentityPacmanContent(String file) throws Exception {
+        String document = "pkgname = ../unsafe\npkgver = 1.0.0-1\narch = x86_64\n";
+        submitPackageOnlyBytes(syntheticPacman(document.getBytes(StandardCharsets.UTF_8)), file,
+            "magrathea-pacman-unsafe-identity-1.0.0-1-x86_64.pkg.tar.zst");
     }
 
     @When("a publisher submits the malformed Pacman fixture with HTTP filename {string}")
@@ -158,6 +190,13 @@ public class PacmanHostedSteps {
     public void rejectedResponseReportsPackageDigest(String expectedDigest) {
         String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
         equal(expectedDigest, jsonField(body, "packageDigest"), "Registry-computed package digest");
+    }
+
+    @And("the rejected response reports the submitted package digest")
+    public void rejectedResponseReportsSubmittedPackageDigest() throws Exception {
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        equal(digest(packageOnlyBytes), jsonField(body, "packageDigest"),
+            "Registry-computed submitted package digest");
     }
 
     @And("the rejected response reports release candidate {string}")
@@ -366,6 +405,42 @@ public class PacmanHostedSteps {
     @And("the Registry still serves the published package bytes unchanged")
     public void stillServesPublishedPackageBytesUnchanged() throws Exception {
         assertUnchanged(fetch(streamedName), streamedBytes, "streamed package after a rejected publication");
+    }
+
+    private void submitPackageOnlyBytes(byte[] content, String filename,
+            String canonicalName) throws Exception {
+        packageOnlyBytes = content;
+        publisherSelectedName = filename;
+        packageOnlyName = canonicalName;
+        packageOnlyPublish = registry.request("POST",
+            "/repository/" + repositoryId + "/packages", content,
+            "Content-Type", "application/octet-stream",
+            "Content-Disposition", "attachment; filename=\"" + filename + "\"");
+    }
+
+    private byte[] corruptZstdPacmanContent() throws Exception {
+        byte[] content = pacmanFixture("x86_64").clone();
+        content[content.length / 2] = (byte) (content[content.length / 2] ^ 0x5A);
+        return content;
+    }
+
+    private byte[] truncatedPacmanContent() throws Exception {
+        byte[] content = pacmanFixture("x86_64");
+        return Arrays.copyOf(content, content.length / 2);
+    }
+
+    private byte[] syntheticPacman(byte[] pkginfo) throws Exception {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZstdCompressorOutputStream zstd = new ZstdCompressorOutputStream(output);
+                TarArchiveOutputStream tar = new TarArchiveOutputStream(zstd)) {
+            TarArchiveEntry entry = new TarArchiveEntry(".PKGINFO");
+            entry.setSize(pkginfo.length);
+            tar.putArchiveEntry(entry);
+            tar.write(pkginfo);
+            tar.closeArchiveEntry();
+            tar.finish();
+        }
+        return output.toByteArray();
     }
 
     private byte[] pacmanFixture(String arch) throws Exception {
