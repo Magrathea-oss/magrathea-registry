@@ -23,8 +23,10 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Stream;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -47,9 +49,87 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
     private final ObjectMapper objectMapper;
 
     public FilesystemPacmanReleaseCandidateStore(Path dataDir) {
+        this(dataDir, "");
+    }
+
+    public FilesystemPacmanReleaseCandidateStore(Path dataDir, String legacyRepositoryId) {
         this.root = dataDir.toAbsolutePath().normalize().resolve("release-candidates");
         this.identityRoot = root.resolve("identity");
         this.objectMapper = new ObjectMapper();
+        migrateLegacyIndexes(legacyRepositoryId == null ? "" : legacyRepositoryId.trim());
+    }
+
+    private void migrateLegacyIndexes(String legacyRepositoryId) {
+        if (!Files.isDirectory(identityRoot)) {
+            return;
+        }
+        try (Stream<Path> files = Files.list(identityRoot)) {
+            List<Path> indexes = files.filter(Files::isRegularFile)
+                .filter(path -> path.getFileName().toString().endsWith(".json"))
+                .toList();
+            for (Path legacyIndex : indexes) {
+                ObjectNode document;
+                try {
+                    document = (ObjectNode) objectMapper.readTree(legacyIndex.toFile());
+                } catch (IOException readFailure) {
+                    if (!Files.exists(legacyIndex)) {
+                        continue;
+                    }
+                    throw readFailure;
+                }
+                if (document.hasNonNull("repositoryId")) {
+                    continue;
+                }
+                if (legacyRepositoryId.isBlank()) {
+                    throw new IllegalStateException("unscoped Pacman candidate indexes exist; configure "
+                        + "registry.pacman.legacy-candidate-repository-id to migrate them safely");
+                }
+                PacmanReleaseCandidate candidate = readCandidateDocument(document);
+                String legacyKey = legacyIdentityKey(candidate.packageIdentity());
+                if (!legacyIndex.getFileName().toString().equals(legacyKey + ".json")
+                        || !legacyKey.equals(requiredText(document, "identityKey"))) {
+                    throw new IOException("legacy Pacman candidate index key does not match its identity");
+                }
+                migrateLegacyIndex(legacyRepositoryId, legacyIndex, candidate);
+            }
+        } catch (IOException failure) {
+            throw new IllegalStateException("failed to migrate legacy Pacman candidate identity indexes",
+                failure);
+        }
+    }
+
+    private void migrateLegacyIndex(String repositoryId, Path legacyIndex,
+            PacmanReleaseCandidate candidate) throws IOException {
+        FilesystemReservation reservation = (FilesystemReservation) reserveBlocking(repositoryId,
+            candidate.packageIdentity());
+        try {
+            Path packageDocument = candidatePath(candidate.packageDigest());
+            if (!Files.isRegularFile(packageDocument)
+                    || !readCandidate(packageDocument).equals(candidate)) {
+                throw new IOException("legacy Pacman identity index has no matching candidate document");
+            }
+            Path scopedIndex = identityIndex(repositoryId, candidate.packageIdentity());
+            if (Files.exists(scopedIndex)) {
+                PacmanReleaseCandidate existing = readIndex(scopedIndex, repositoryId,
+                    candidate.packageIdentity());
+                if (!existing.packageDigest().equals(candidate.packageDigest())) {
+                    throw new IOException("legacy Pacman identity conflicts with the scoped candidate index");
+                }
+            } else {
+                writeAtomically(scopedIndex,
+                    documentBytes(identityDocument(repositoryId, candidate)));
+            }
+            Files.deleteIfExists(legacyIndex);
+        } finally {
+            reservation.releaseBlocking();
+        }
+    }
+
+    private String legacyIdentityKey(PacmanPackageIdentity identity) {
+        String canonical = identity.name() + "\n" + identity.version() + "\n"
+            + identity.architecture() + "\n";
+        MessageDigest md = Sha256Digest.newDigest();
+        return Sha256Digest.hex(md.digest(canonical.getBytes(StandardCharsets.UTF_8)));
     }
 
     @Override

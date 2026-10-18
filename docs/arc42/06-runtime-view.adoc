@@ -104,7 +104,11 @@ The delivered fail-closed precursor to ADR 013 runs as follows:
   may retain the same package identity with different bytes because their identity indexes are
   independently keyed. Otherwise the inspected valid package is replayed from `uploads/` through
   `BlobStore.storeStreamed` and the reservation records its identity, size and candidate identifier
-  under `release-candidates/`. A malformed archive or unsafe shape produces `422 PACKAGE_INVALID`
+  under `release-candidates/`. On startup, legacy unscoped identity indexes are migrated only when
+  `registry.pacman.legacy-candidate-repository-id` names their owning Repository: the scoped index
+  is written before the old index is removed. Startup refuses to proceed without that mapping and
+  leaves the candidate and legacy index intact. Cucumber scenarios exercise configured migration
+  and the missing-mapping failure. A malformed archive or unsafe shape produces `422 PACKAGE_INVALID`
   before either store writes; no candidate is retained for invalid content.
 . The original staged cold stream is then offered to `PacmanPackageSigner`. The default deployment
   wires `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.

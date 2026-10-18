@@ -158,8 +158,9 @@ public class RegistryCompositionRoot {
 
     @Bean
     PacmanReleaseCandidateStore pacmanReleaseCandidateStore(
-            @Value("${registry.data-dir:registry-data}") String dataDir) {
-        return new FilesystemPacmanReleaseCandidateStore(Path.of(dataDir));
+            @Value("${registry.data-dir:registry-data}") String dataDir,
+            @Value("${registry.pacman.legacy-candidate-repository-id:}") String legacyRepositoryId) {
+        return new FilesystemPacmanReleaseCandidateStore(Path.of(dataDir), legacyRepositoryId);
     }
 
     @Bean

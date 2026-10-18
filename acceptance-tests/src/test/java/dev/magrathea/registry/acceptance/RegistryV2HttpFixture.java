@@ -41,6 +41,10 @@ final class RegistryV2HttpFixture implements AutoCloseable {
         extraProperties.add("--" + name + "=" + value);
     }
 
+    void withoutProperty(String name) {
+        extraProperties.removeIf(property -> property.startsWith("--" + name + "="));
+    }
+
     void start() throws IOException {
         Path target = Path.of("target").toAbsolutePath();
         Files.createDirectories(target);

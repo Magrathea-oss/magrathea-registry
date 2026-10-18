@@ -26,7 +26,10 @@ This chapter captures concepts that cut across the bounded contexts.
   persistence and candidate recording; a process-local gate and filesystem lock preserve this rule
   for concurrent submissions in one Registry process, so the losing Blob is not retained. Identity
   indexes include the concrete Repository id, allowing separate Pacman Repositories to retain the
-  same package identity with different content.
+  same package identity with different content. Startup migrates legacy unscoped indexes only when
+  `registry.pacman.legacy-candidate-repository-id` explicitly identifies their owning Repository;
+  it writes the scoped replacement before deleting the old index, and otherwise refuses startup
+  without altering candidate data.
 * **Pacman release signing (fail-closed boundary implemented; signing absent)** — a concrete
   Repository carries effective mode `SERVER` when the profile omits `signing`, or `DISABLED` only
   when `signing.mode: disabled` is explicit. `PacmanPackageSigner` carries only staged content and
@@ -134,8 +137,9 @@ exists for it.
 
 * BDD classification: Story BDD (Cucumber) for living documentation; Spec BDD (javaspec)
   for pure domain. Direct hand-written JUnit behavior tests are forbidden.
-* Every production scenario maps to one repository-unique stable `@REQ-*` ID with one
-  effective implementation-status tag.
+* Every production scenario carries one stable `@REQ-*` ID for the requirement it specifies
+  and one effective implementation-status tag. Multiple scenarios may specify different facets
+  of the same requirement and therefore carry that requirement's shared ID.
 
 == 8.7 Status notes
 

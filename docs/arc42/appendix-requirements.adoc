@@ -3,7 +3,7 @@
 *Status: STALE INVENTORY — declared as debt R9 in
 link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
 generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
-hold 10 files and 92 scenarios, with the status split 14 `@implemented-and-validated`, 59
+hold 10 files and 94 scenarios, with the status split 14 `@implemented-and-validated`, 61
 `@partial`, 18 `@not-implemented`, and 1 `@config-only`. Sections A.1 to A.5, the declarations
 in A.6, and the
 totals in A.7 still describe that earlier 36-scenario state, except the current additions
@@ -437,6 +437,8 @@ with their current declared status, until the appendix is regenerated.
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Reject malformed Pacman package shapes before signing or publication |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Retain an immutable package release candidate after signing failure |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Reject a second package content under one canonical identity |`@partial`
+|`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Migrate a legacy unscoped package identity index before retry |`@partial`
+|`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Require an explicit Repository mapping for legacy candidate indexes |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Package identity conflicts are scoped to a repository |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Concurrent package submissions preserve one candidate per canonical identity |`@partial`
 |`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |Reject package-only publication when no server signing authority is configured |`@partial`
@@ -455,8 +457,9 @@ package inspection and signing-boundary scenarios are `@partial`: they validate 
 `any` identity derivation from `.PKGINFO`, rejection of an unrelated HTTP filename, Registry-computed
 Digest reporting, malformed-package rejection without candidate retention for the archive without
 `.PKGINFO`, corrupt/truncated/oversized-`.PKGINFO`/unsafe-identity malformed shapes, immutable release-candidate
-retention across a signing failure and restart, candidate identity-conflict rejection, transient-file
-cleanup and absence of visible unsigned output. The three
+retention across a signing failure and restart, candidate identity-conflict rejection, repository-scoped
+candidate indexes, configured legacy-index migration with fail-closed behavior when the owner mapping is
+absent, transient-file cleanup and absence of visible unsigned output. The three
 complete server-managed Pacman publication scenarios record accepted ADR 013 intent and remain
 `@not-implemented`; an accepted decision is not implementation evidence. The other scenarios stay
 `@partial` until documentation and independent review are complete.
@@ -474,6 +477,12 @@ Repository signing policy` likewise extends the pre-reconciliation `REQ-PRO-001`
 validate only the compiled effective `server` default and explicit `disabled` mode. It is counted
 as one `@config-only` scenario in the banner and is not signing or publication evidence.
 
-ARC42 maintains this catalogue from Gherkin and records observed validation separately.
-Documentation reconciliation alone neither completes a requirement nor promotes a
-Gherkin implementation-status tag.
+The current BDD project analyzer reports 287 Java step definitions and no ambiguity. The installed
+`validate-bdd-documentation.py` exits 1 with 84 duplicate-ID findings because 94 scenarios intentionally
+reuse ten parent `@REQ-*` identifiers for behavior facets of the same requirement; it reports no missing
+feature paths, stale summary counts or mutable C4 descriptions. The repository convention in
+link:08-crosscutting-concepts.adoc[08-crosscutting-concepts.adoc] permits that reuse, so the validator's
+scenario-global uniqueness check remains a tooling discrepancy rather than a reason to invent new
+requirements or break existing scenario identities. ARC42 maintains this catalogue from Gherkin and
+records observed validation separately. Documentation reconciliation alone neither completes a
+requirement nor promotes a Gherkin implementation-status tag.

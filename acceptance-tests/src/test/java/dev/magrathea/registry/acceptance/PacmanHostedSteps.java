@@ -77,6 +77,7 @@ public class PacmanHostedSteps {
     private String packageOnlyName;
     private String publisherSelectedName;
     private byte[] packageOnlyBytes;
+    private RuntimeException migrationStartupFailure;
     private List<HttpResponse<byte[]>> concurrentPackageResponses = List.of();
     private List<byte[]> concurrentPackageBodies = List.of();
 
@@ -152,6 +153,77 @@ public class PacmanHostedSteps {
         if (!Files.isRegularFile(registry.dataDirectory().resolve("blobs").resolve(winnerCandidate))) {
             throw new AssertionError("Winning package Blob is absent: " + winnerCandidate);
         }
+    }
+
+    @And("the retained candidate identity index is rewritten in the legacy unscoped format")
+    public void rewriteCandidateIdentityIndexToLegacyFormat() throws Exception {
+        Path identityDirectory = registry.dataDirectory().resolve("release-candidates").resolve("identity");
+        Path scopedIndex;
+        try (var files = Files.list(identityDirectory)) {
+            scopedIndex = files.filter(Files::isRegularFile)
+                .filter(path -> path.getFileName().toString().endsWith(".json"))
+                .findFirst().orElseThrow();
+        }
+        String document = Files.readString(scopedIndex);
+        String scopedKey = jsonField(document, "identityKey");
+        String legacyKey = legacyPacmanIdentityKey();
+        String legacyDocument = document
+            .replace("\"repositoryId\":\"" + repositoryId + "\",", "")
+            .replace("\"identityKey\":\"" + scopedKey + "\"",
+                "\"identityKey\":\"" + legacyKey + "\"");
+        Path legacyIndex = identityDirectory.resolve(legacyKey + ".json");
+        Files.delete(scopedIndex);
+        Files.writeString(legacyIndex, legacyDocument);
+    }
+
+    @When("the Registry restarts without the legacy Repository migration mapping")
+    public void restartWithoutLegacyRepositoryMapping() {
+        registry.withoutProperty("registry.pacman.legacy-candidate-repository-id");
+        try {
+            registry.restart();
+            throw new AssertionError("Registry accepted legacy Pacman candidate indexes without a scope mapping");
+        } catch (RuntimeException expectedFailure) {
+            migrationStartupFailure = expectedFailure;
+        }
+    }
+
+    @Then("the Registry refuses startup and preserves the unscoped candidate index")
+    public void refusesStartupAndPreservesLegacyCandidateIndex() throws Exception {
+        if (migrationStartupFailure == null) {
+            throw new AssertionError("No failed Registry startup was recorded for the legacy index");
+        }
+        boolean migrationDiagnostic = false;
+        for (Throwable cause = migrationStartupFailure; cause != null; cause = cause.getCause()) {
+            migrationDiagnostic |= cause.getMessage() != null
+                && cause.getMessage().contains("registry.pacman.legacy-candidate-repository-id");
+        }
+        if (!migrationDiagnostic) {
+            throw new AssertionError("Startup failure did not identify the required legacy Repository mapping",
+                migrationStartupFailure);
+        }
+        Path legacyIndex = registry.dataDirectory().resolve("release-candidates").resolve("identity")
+            .resolve(legacyPacmanIdentityKey() + ".json");
+        if (!Files.isRegularFile(legacyIndex)) {
+            throw new AssertionError("Unmapped legacy Pacman identity index was not preserved: " + legacyIndex);
+        }
+    }
+
+    @And("the legacy Pacman identity index is migrated for Repository {string}")
+    public void legacyPacmanIdentityIndexMigrated(String repository) throws Exception {
+        Path identityDirectory = registry.dataDirectory().resolve("release-candidates").resolve("identity");
+        Path legacyIndex = identityDirectory.resolve(legacyPacmanIdentityKey() + ".json");
+        if (Files.exists(legacyIndex)) {
+            throw new AssertionError("Legacy Pacman identity index still exists: " + legacyIndex);
+        }
+        String scopedKey = digest(bytes(repository.length() + ":" + repository + "\n"
+            + "magrathea-pacman-fixture\n1.0.0-1\nx86_64\n"))
+            .substring("sha256:".length());
+        Path scopedIndex = identityDirectory.resolve(scopedKey + ".json");
+        if (!Files.isRegularFile(scopedIndex)) {
+            throw new AssertionError("Repository-scoped Pacman identity index is absent: " + scopedIndex);
+        }
+        equal(repository, jsonField(Files.readString(scopedIndex), "repositoryId"),
+            "migrated Pacman identity repository id");
     }
 
     @And("exactly one release candidate document is retained")
@@ -566,6 +638,11 @@ public class PacmanHostedSteps {
         }
     }
 
+    private String legacyPacmanIdentityKey() throws Exception {
+        return digest(bytes("magrathea-pacman-fixture\n1.0.0-1\nx86_64\n"))
+            .substring("sha256:".length());
+    }
+
     private String pacmanFixtureResource(String arch) {
         return String.format(PACMAN_FIXTURE, arch);
     }
@@ -728,6 +805,7 @@ public class PacmanHostedSteps {
 
     private void requireStarted() throws Exception {
         if (!started) {
+            registry.withProperty("registry.pacman.legacy-candidate-repository-id", "pacman-releases");
             registry.start();
             registry.requireMounted(repositoryId);
             started = true;

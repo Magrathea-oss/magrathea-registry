@@ -150,6 +150,31 @@ Feature: Hosted Pacman repository publication and distribution
     And the rejected package-only publication leaves no staged content
 
   @functional-requirement @partial @REQ-PAC-001
+  Scenario: Migrate a legacy unscoped package identity index before retry
+    Given Repository "pacman-releases" uses its default server signing policy
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the rejected response reports release candidate "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+    And the retained candidate identity index is rewritten in the legacy unscoped format
+    When the Registry restarts
+    And a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the rejected response reports release candidate "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+    And the legacy Pacman identity index is migrated for Repository "pacman-releases"
+    And the rejected package-only publication leaves no staged content
+
+  @functional-requirement @partial @REQ-PAC-001
+  Scenario: Require an explicit Repository mapping for legacy candidate indexes
+    Given Repository "pacman-releases" uses its default server signing policy
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the rejected response reports release candidate "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+    And the retained candidate identity index is rewritten in the legacy unscoped format
+    When the Registry restarts without the legacy Repository migration mapping
+    Then the Registry refuses startup and preserves the unscoped candidate index
+    And the release candidate document is persisted under package digest "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+
+  @functional-requirement @partial @REQ-PAC-001
   Scenario: Package identity conflicts are scoped to a repository
     Given Repository "pacman-releases" uses its default server signing policy
     When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
