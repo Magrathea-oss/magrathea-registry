@@ -1,0 +1,6 @@
+id: pacman-secondary
+kind: concrete
+repository-kind: hosted
+native-path: pacman-secondary
+inherits:
+  - pacman-hosted

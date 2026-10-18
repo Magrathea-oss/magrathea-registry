@@ -332,7 +332,7 @@ transaction or pointer switch publishes a multi-file set atomically. ADR 013 now
 replacement model: package-only submission, server-generated immutable release sets, default
 package and metadata signing with an explicit Repository-level opt-out, and one conditional
 current-pointer switch. Profile compilation parses `signing.mode`, defaults an omitted concrete
-policy to `server`, carries explicit `disabled`, and exposes the effective mode. Eight in-process
+policy to `server`, carries explicit `disabled`, and exposes the effective mode. Nine in-process
 Cucumber slices exercise the package-only precursor. The tracked 15,077-byte
 link:../../acceptance-tests/src/test/resources/pacman/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst[`x86_64` `makepkg 7.1.0` fixture]
 from the linked link:../../acceptance-tests/src/test/resources/pacman/PKGBUILD[PKGBUILD]
@@ -370,11 +370,14 @@ existing candidate identifier, and persists no candidate under the rejected Dige
 route scenario submits two 2 MiB package bodies with the same identity and different content; exactly
 one reaches the signing boundary, the other receives `409`, both identify the same retained
 candidate, only one candidate document remains, and the losing Blob is absent. A per-identity
-reservation covers lookup, Blob storage and candidate recording. It does not create a cryptographic
-signature, generate metadata or publish a release (chapter 11, R11).
+reservation covers lookup, Blob storage and candidate recording. A separate two-Repository scenario
+proves identical package identities with different bytes can be retained independently, while a
+repeat conflict in the original Repository still returns `409`. The identity indexes include the
+Repository id; package Blobs remain globally content-addressed. These slices do not create a
+cryptographic signature, generate metadata or publish a release (chapter 11, R11).
 
 The tested executable SHA-256 is
-`77e60123f66154630c97ac65b9a95f733b58ba8d56d200aa5fea389c77df0d78`; the executable JAR is rebuilt
+`2ef533d7ac607898ffb679f71b64d42488004961580339def9e53ca1a8d67f57`; the executable JAR is rebuilt
 by every verify run and embeds a build timestamp, so the recorded SHA identifies the build the
 evidence was produced against, not a reproducible artifact. Raw diagnostic commands and output
 are under `acceptance-tests/target/native-pacman-db-jqdc6s9r/`, and
@@ -579,7 +582,7 @@ defect.
 | Pacman package identity from `.PKGINFO` | `PacmanPackageInspector`, `FilesystemPacmanPackageInspector`, `PacmanPackageIdentity`; Apache Commons Compress plus zstd-jni | partial: `x86_64` and `any` fixtures qualified; large packages and full release publication unqualified |
 | Pacman package Digest from staged bytes | `DigestCalculator`, `Sha256Digest` consumed by `PacmanPublicationService` | partial: computed from staged bytes, reported before signing, and persisted through `BlobStore` as immutable package content |
 | Pacman package release candidate retention | `BlobStore`, `PacmanReleaseCandidateStore`, `FilesystemPacmanReleaseCandidateStore` consumed by `PacmanPublicationService` | partial: inspected valid package is retained under `release-candidates/`, survives restart, reuses the same candidate and rejects same-identity different-Digest conflict; not a release set or current pointer |
-| Pacman package candidate identity conflict | `PacmanReleaseCandidateStore`, `PacmanReleaseCandidateReservation`, `FilesystemPacmanReleaseCandidateStore`, `PacmanReleaseCandidateConflictException`, `PacmanPackageConflictError`, `PacmanPublicationController` | partial: per-identity filesystem reservation spans lookup, Blob persistence and candidate recording; concurrent differing content for one identity yields exactly one retained candidate and rejects the losing Digest before its Blob is stored |
+| Pacman package candidate identity conflict | `PacmanReleaseCandidateStore`, `PacmanReleaseCandidateReservation`, `FilesystemPacmanReleaseCandidateStore`, `PacmanReleaseCandidateConflictException`, `PacmanPackageConflictError`, `PacmanPublicationController` | partial: Repository-scoped filesystem reservation spans lookup, Blob persistence and candidate recording; concurrent differing content in one Repository yields exactly one retained candidate and rejects the losing Digest before its Blob is stored, while different Repositories retain independent identity indexes |
 | Malformed Pacman package rejection | `FilesystemPacmanPackageInspector`, `PacmanPackageInvalidException`, `PacmanPackageInvalidError`, `PacmanPublicationController` | partial: archive-without-`.PKGINFO`, corrupt Zstd, truncated archive, oversized `.PKGINFO` and unsafe identity fields return typed `422` with the submitted Digest and retain no candidate; multi-megabyte malformed payload and full release publication unqualified |
 | Package-only fail-closed signing boundary | `PacmanPublicationController`, `PacmanPublicationService`, `PacmanPackageSigner`, `UnavailablePacmanPackageSigner` | partial: typed unavailable outcome, no cryptographic signer or release |
 | Compilation: abstract to `VALIDATED_ABSTRACT`, concrete to `INSTANTIATED_REPOSITORY` | `ProfileCompilationService` | implemented |

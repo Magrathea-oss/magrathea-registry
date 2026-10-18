@@ -17,10 +17,11 @@ recorded as an immutable package release candidate; the default unconfigured sig
 adapter then reports the candidate identifier with typed `503 SIGNING_UNAVAILABLE` while both
 transient staging resources are removed. Candidate retention survives Registry restart and an
 identical retry reuses the same candidate. A second submission with the same canonical identity but
-a different Digest is rejected with `409 PACKAGE_CONFLICT` before persisting the new content, and
-the retained candidate is unchanged. A per-identity reservation spans lookup, Blob persistence and
-candidate recording so concurrent submissions cannot replace the identity index or retain the
-losing Blob. No cryptographic signer,
+a different Digest in the same Repository is rejected with `409 PACKAGE_CONFLICT` before
+persisting the new content, and the retained candidate is unchanged. A per-Repository identity
+reservation spans lookup, Blob persistence and candidate recording so concurrent submissions cannot
+replace its identity index or retain the losing Blob. Separate Repositories use independent identity
+indexes while reusing globally content-addressed Blobs. No cryptographic signer,
 generated metadata, release set or current-pointer switch is implemented, and no Pacman go-live
 claim follows from this ADR.
 
@@ -214,7 +215,7 @@ Rejected. It turns an operational signing failure into an undetected security do
 
 `features/profile-compilation.feature` records one `@config-only` Scenario Outline:
 its two examples prove that an omitted policy compiles to `server` and explicit
-`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records eight
+`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records nine
 `@partial` package-only precursors. A real
 15,077-byte `makepkg 7.1.0` `x86_64` fixture with SHA-256
 `fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857` and a 15,037-byte `any`
@@ -238,8 +239,7 @@ under that identity gets `409 PACKAGE_CONFLICT`, reports the rejected and existi
 existing candidate identifier, and persists no candidate under the rejected Digest. A concurrent
 2 MiB submission scenario proves the per-identity reservation retains exactly one candidate,
 returns one signing-unavailable outcome and one conflict, and stores no Blob for the rejected Digest.
-Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of
-a real current-release pointer when a configured authority becomes unavailable. Existing native
+A two-Repository scenario proves the same package identity with different bytes is retained independently in the second Repository while a conflicting retry in the first remains `409`. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of a real current-release pointer when a configured authority becomes unavailable. Existing native
 probes establish serving, real-client verification of publisher-created signatures, streaming,
 range and restart behavior. None of this evidence implements cryptographic signing, generated
 metadata or atomic release publication.

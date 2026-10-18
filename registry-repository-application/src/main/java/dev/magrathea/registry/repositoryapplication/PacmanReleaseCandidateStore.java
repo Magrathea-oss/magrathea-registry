@@ -22,5 +22,6 @@ public interface PacmanReleaseCandidateStore {
      * @param identity the canonical package identity to reserve
      * @return a reservation that must be released on success, failure or cancellation
      */
-    Mono<PacmanReleaseCandidateReservation> reserve(PacmanPackageIdentity identity);
+    Mono<PacmanReleaseCandidateReservation> reserve(String repositoryId,
+            PacmanPackageIdentity identity);
 }

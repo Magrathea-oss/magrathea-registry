@@ -24,7 +24,9 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -173,6 +175,14 @@ public class RepositoryStartupSteps {
         private ProfileResources(ClassLoader parent, Path directory) {
             super(parent);
             this.directory = directory;
+        }
+
+        @Override
+        public Enumeration<URL> getResources(String name) throws IOException {
+            if (name.equals("profiles") || name.equals("profiles/")) {
+                return Collections.enumeration(List.of(directory.toUri().toURL()));
+            }
+            return super.getResources(name);
         }
 
         @Override

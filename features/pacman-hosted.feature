@@ -150,6 +150,21 @@ Feature: Hosted Pacman repository publication and distribution
     And the rejected package-only publication leaves no staged content
 
   @functional-requirement @partial @REQ-PAC-001
+  Scenario: Package identity conflicts are scoped to a repository
+    Given Repository "pacman-releases" uses its default server signing policy
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the rejected response reports release candidate "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+    Given Repository "pacman-secondary" uses its default server signing policy
+    When a publisher submits the conflicting Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the rejected response reports release candidate "sha256:12685cccd103dc21f850e84f80fb8b4313c70062172afe8abad4b72ebac8a9e0"
+    Given Repository "pacman-releases" uses its default server signing policy
+    When a publisher submits the conflicting Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the conflicting package with 409 and a typed package-conflict error
+    And the rejected response reports the existing release candidate "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+
+  @functional-requirement @partial @REQ-PAC-001
   Scenario: Concurrent package submissions preserve one candidate per canonical identity
     Given Repository "pacman-releases" uses its default server signing policy
     When two publishers concurrently submit different package bytes for one Pacman identity

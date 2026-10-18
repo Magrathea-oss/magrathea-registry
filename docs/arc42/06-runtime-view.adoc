@@ -95,16 +95,17 @@ The delivered fail-closed precursor to ADR 013 runs as follows:
   `422 PACKAGE_INVALID` with the already-computed package Digest; corrupt Zstd, truncated,
   oversized-`.PKGINFO` and unsafe-identity shapes are also rejected before any candidate is
   retained.
-. `PacmanReleaseCandidateStore.reserve` acquires an exclusive per-identity reservation before
-  the lookup and holds it through Blob persistence and candidate recording. The filesystem adapter
-  uses a process-local gate plus a filesystem lock, so concurrent submissions in this process or
-  across cooperating processes cannot replace the identity index. An existing candidate with the
-  same Digest is reused without writing content; a different Digest fails with
-  `409 PACKAGE_CONFLICT` before the losing package is stored as a Blob. Otherwise the inspected
-  valid package is replayed from `uploads/` through `BlobStore.storeStreamed` and the reservation
-  records its identity, size and candidate identifier under `release-candidates/`. A malformed
-  archive or unsafe shape produces `422 PACKAGE_INVALID` before either store writes; no candidate
-  is retained for invalid content.
+. `PacmanReleaseCandidateStore.reserve` acquires an exclusive package-identity reservation scoped
+  by concrete Repository id before lookup and holds it through Blob persistence and candidate
+  recording. The filesystem adapter combines a process-local gate with a filesystem lock. The
+  route scenario proves concurrent submissions within one Registry process serialize: an existing
+  candidate with the same Digest is reused without writing content; a different Digest fails with
+  `409 PACKAGE_CONFLICT` before the losing package is stored as a Blob. Separate Pacman Repositories
+  may retain the same package identity with different bytes because their identity indexes are
+  independently keyed. Otherwise the inspected valid package is replayed from `uploads/` through
+  `BlobStore.storeStreamed` and the reservation records its identity, size and candidate identifier
+  under `release-candidates/`. A malformed archive or unsafe shape produces `422 PACKAGE_INVALID`
+  before either store writes; no candidate is retained for invalid content.
 . The original staged cold stream is then offered to `PacmanPackageSigner`. The default deployment
   wires `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.
 . Asynchronous cleanup removes both transient files before the adapter answers

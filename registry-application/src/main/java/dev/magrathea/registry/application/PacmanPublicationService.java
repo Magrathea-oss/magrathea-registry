@@ -112,7 +112,7 @@ public final class PacmanPublicationService {
                     failure -> new PacmanPackageInvalidException(
                         failure.getMessage(), digest, failure))
                 .flatMap(identity -> Mono.usingWhen(
-                    releaseCandidateStore.reserve(identity),
+                    releaseCandidateStore.reserve(repositoryId, identity),
                     reservation -> persistReleaseCandidate(stagingId, identity, digest, reservation),
                     PacmanReleaseCandidateReservation::release,
                     (reservation, failure) -> reservation.release(),

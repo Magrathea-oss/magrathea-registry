@@ -99,7 +99,7 @@ final class BundledRepositoryComposer {
     private Flux<String> bundledProfiles() {
         PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
         try {
-            Resource[] resources = resolver.getResources("classpath:/profiles/*.yaml");
+            Resource[] resources = resolver.getResources("classpath*:/profiles/*.yaml");
             return Flux.fromIterable(Arrays.stream(resources)
                 .map(this::readResource)
                 .toList());

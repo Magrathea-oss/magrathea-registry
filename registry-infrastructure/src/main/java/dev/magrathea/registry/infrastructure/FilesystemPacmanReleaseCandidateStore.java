@@ -24,6 +24,7 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -52,15 +53,20 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
     }
 
     @Override
-    public Mono<PacmanReleaseCandidateReservation> reserve(PacmanPackageIdentity identity) {
-        return Mono.fromCallable(() -> reserveBlocking(identity))
+    public Mono<PacmanReleaseCandidateReservation> reserve(String repositoryId,
+            PacmanPackageIdentity identity) {
+        if (repositoryId == null || repositoryId.isBlank()) {
+            return Mono.error(new IllegalArgumentException("repositoryId must not be blank"));
+        }
+        Objects.requireNonNull(identity, "identity");
+        return Mono.fromCallable(() -> reserveBlocking(repositoryId, identity))
             .subscribeOn(Schedulers.boundedElastic());
     }
 
-    private PacmanReleaseCandidateReservation reserveBlocking(PacmanPackageIdentity identity)
-            throws IOException {
+    private PacmanReleaseCandidateReservation reserveBlocking(String repositoryId,
+            PacmanPackageIdentity identity) throws IOException {
         Files.createDirectories(identityRoot);
-        Path lockPath = identityRoot.resolve(identityKey(identity) + ".lock");
+        Path lockPath = identityRoot.resolve(identityKey(repositoryId, identity) + ".lock");
         LocalReservationGate gate = retainLocalGate(lockPath);
         boolean semaphoreAcquired = false;
         FileChannel channel = null;
@@ -70,7 +76,7 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
             semaphoreAcquired = true;
             channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             fileLock = channel.lock();
-            return new FilesystemReservation(identity, lockPath, gate, channel, fileLock);
+            return new FilesystemReservation(repositoryId, identity, lockPath, gate, channel, fileLock);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             releaseLocalGate(lockPath, gate);
@@ -117,21 +123,24 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
         }
     }
 
-    private PacmanReleaseCandidate findBlocking(PacmanPackageIdentity identity) throws IOException {
-        Path identityIndex = identityIndex(identity);
+    private PacmanReleaseCandidate findBlocking(String repositoryId,
+            PacmanPackageIdentity identity) throws IOException {
+        Path identityIndex = identityIndex(repositoryId, identity);
         if (!Files.exists(identityIndex)) {
             return null;
         }
-        return readIndex(identityIndex);
+        return readIndex(identityIndex, repositoryId, identity);
     }
 
-    private PacmanReleaseCandidate recordBlocking(PacmanReleaseCandidate candidate) throws IOException {
+    private PacmanReleaseCandidate recordBlocking(String repositoryId,
+            PacmanReleaseCandidate candidate) throws IOException {
         Files.createDirectories(root);
         Files.createDirectories(identityRoot);
 
-        Path identityIndex = identityIndex(candidate.packageIdentity());
+        Path identityIndex = identityIndex(repositoryId, candidate.packageIdentity());
         if (Files.exists(identityIndex)) {
-            PacmanReleaseCandidate existing = readIndex(identityIndex);
+            PacmanReleaseCandidate existing = readIndex(identityIndex, repositoryId,
+                candidate.packageIdentity());
             if (!existing.packageDigest().equals(candidate.packageDigest())) {
                 throw new PacmanReleaseCandidateConflictException(existing, candidate.packageDigest());
             }
@@ -145,12 +154,12 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
             if (!existing.packageIdentity().equals(candidate.packageIdentity())) {
                 throw new PacmanReleaseCandidateConflictException(existing, candidate.packageDigest());
             }
-            ensureIdentityIndex(existing);
+            ensureIdentityIndex(repositoryId, existing);
             return existing;
         }
 
         writeAtomically(candidatePath, documentBytes(candidateDocument(candidate)));
-        ensureIdentityIndex(candidate);
+        ensureIdentityIndex(repositoryId, candidate);
         return candidate;
     }
 
@@ -161,35 +170,48 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
         }
     }
 
-    private void ensureIdentityIndex(PacmanReleaseCandidate candidate) throws IOException {
-        Path identityIndex = identityIndex(candidate.packageIdentity());
+    private void ensureIdentityIndex(String repositoryId, PacmanReleaseCandidate candidate)
+            throws IOException {
+        Path identityIndex = identityIndex(repositoryId, candidate.packageIdentity());
         if (Files.exists(identityIndex)) {
-            PacmanReleaseCandidate existing = readIndex(identityIndex);
+            PacmanReleaseCandidate existing = readIndex(identityIndex, repositoryId,
+                candidate.packageIdentity());
             if (!existing.packageDigest().equals(candidate.packageDigest())) {
                 throw new PacmanReleaseCandidateConflictException(existing, candidate.packageDigest());
             }
             return;
         }
-        writeAtomically(identityIndex, documentBytes(identityDocument(candidate)));
+        writeAtomically(identityIndex, documentBytes(identityDocument(repositoryId, candidate)));
     }
 
-    private Path identityIndex(PacmanPackageIdentity identity) {
-        return identityRoot.resolve(identityKey(identity) + ".json");
+    private Path identityIndex(String repositoryId, PacmanPackageIdentity identity) {
+        return identityRoot.resolve(identityKey(repositoryId, identity) + ".json");
     }
 
     private Path candidatePath(Digest digest) {
         return root.resolve(digest.hex() + ".json");
     }
 
-    private String identityKey(PacmanPackageIdentity identity) {
-        String canonical = identity.name() + "\n" + identity.version() + "\n"
+    private String identityKey(String repositoryId, PacmanPackageIdentity identity) {
+        String canonical = repositoryId.length() + ":" + repositoryId + "\n"
+            + identity.name() + "\n" + identity.version() + "\n"
             + identity.architecture() + "\n";
         MessageDigest md = Sha256Digest.newDigest();
         return Sha256Digest.hex(md.digest(canonical.getBytes(StandardCharsets.UTF_8)));
     }
 
-    private PacmanReleaseCandidate readIndex(Path identityIndex) throws IOException {
-        return readCandidateDocument((ObjectNode) objectMapper.readTree(identityIndex.toFile()));
+    private PacmanReleaseCandidate readIndex(Path identityIndex, String repositoryId,
+            PacmanPackageIdentity identity) throws IOException {
+        ObjectNode document = (ObjectNode) objectMapper.readTree(identityIndex.toFile());
+        if (!identityKey(repositoryId, identity).equals(requiredText(document, "identityKey"))
+                || !repositoryId.equals(requiredText(document, "repositoryId"))) {
+            throw new IOException("release candidate identity index does not match its repository scope");
+        }
+        PacmanReleaseCandidate candidate = readCandidateDocument(document);
+        if (!candidate.packageIdentity().equals(identity)) {
+            throw new IOException("release candidate identity index does not match its package identity");
+        }
+        return candidate;
     }
 
     private PacmanReleaseCandidate readCandidate(Path candidateFile) throws IOException {
@@ -221,9 +243,10 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
         return document;
     }
 
-    private ObjectNode identityDocument(PacmanReleaseCandidate candidate) {
+    private ObjectNode identityDocument(String repositoryId, PacmanReleaseCandidate candidate) {
         ObjectNode document = objectMapper.createObjectNode();
-        document.put("identityKey", identityKey(candidate.packageIdentity()));
+        document.put("repositoryId", repositoryId);
+        document.put("identityKey", identityKey(repositoryId, candidate.packageIdentity()));
         document.put("candidateId", candidate.candidateId());
         document.put("packageName", candidate.packageIdentity().name());
         document.put("packageVersion", candidate.packageIdentity().version());
@@ -233,6 +256,7 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
     }
 
     private final class FilesystemReservation implements PacmanReleaseCandidateReservation {
+        private final String repositoryId;
         private final PacmanPackageIdentity identity;
         private final Path lockPath;
         private final LocalReservationGate gate;
@@ -240,8 +264,9 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
         private final FileLock fileLock;
         private final AtomicBoolean released = new AtomicBoolean();
 
-        private FilesystemReservation(PacmanPackageIdentity identity, Path lockPath,
-                LocalReservationGate gate, FileChannel channel, FileLock fileLock) {
+        private FilesystemReservation(String repositoryId, PacmanPackageIdentity identity,
+                Path lockPath, LocalReservationGate gate, FileChannel channel, FileLock fileLock) {
+            this.repositoryId = repositoryId;
             this.identity = identity;
             this.lockPath = lockPath;
             this.gate = gate;
@@ -254,7 +279,7 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
             if (released.get()) {
                 return Mono.error(new IllegalStateException("Pacman identity reservation is released"));
             }
-            return Mono.fromCallable(() -> findBlocking(identity))
+            return Mono.fromCallable(() -> findBlocking(repositoryId, identity))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(Mono::justOrEmpty);
         }
@@ -268,7 +293,7 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
                 return Mono.error(new IllegalArgumentException(
                     "release candidate identity differs from its reservation"));
             }
-            return Mono.fromCallable(() -> recordBlocking(candidate))
+            return Mono.fromCallable(() -> recordBlocking(repositoryId, candidate))
                 .subscribeOn(Schedulers.boundedElastic());
         }
 
