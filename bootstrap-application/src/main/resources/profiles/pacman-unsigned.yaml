@@ -1,0 +1,8 @@
+id: pacman-unsigned
+kind: concrete
+repository-kind: hosted
+native-path: pacman-unsigned
+inherits:
+  - pacman-hosted
+signing:
+  mode: disabled

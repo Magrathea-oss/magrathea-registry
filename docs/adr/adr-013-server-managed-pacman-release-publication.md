@@ -232,8 +232,10 @@ Rejected. It turns an operational signing failure into an undetected security do
 
 `features/profile-compilation.feature` records one `@config-only` Scenario Outline:
 its two examples prove that an omitted policy compiles to `server` and explicit
-`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records thirteen
-`@partial` package-only precursors. A real
+`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records fourteen
+`@partial` package-only precursors. A package-only request to the explicitly disabled Repository
+returns typed `501` before staging or candidate retention, so compiled opt-out is not reported as
+successful unsigned publication. A real
 15,077-byte `makepkg 7.1.0` `x86_64` fixture with SHA-256
 `fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857` and a 15,037-byte `any`
 fixture with SHA-256 `d12c75dc4a90f646926961e09d2d50f9fcc6cdc4cade60cb53202dd507fcaa64`

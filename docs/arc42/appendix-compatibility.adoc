@@ -267,15 +267,20 @@ exactly `{repo}.db`, `{repo}.db.sig`, the package file and its `{pkg}.pkg.tar.zs
 the canonical non-root pattern above, and the package probe ran as the mapped root of an
 unprivileged user namespace (`unshare -r --map-root-user`), with every write
 confined to throwaway directories (root, database path, cache, keyring and log); no system
-repository, keyring or file was touched. A separate offline Pacman 7.1 run against a `repo-add`
-fixture repository with signed `.db`, `.files` and package artifacts also passed database and file
-index refresh, file listing and package installation under `SigLevel = Required`; this probe did
-not use Registry routes. Running the `any` fixture from `os/x86_64` also installed successfully for
-an `x86_64` client. The Registry derives the candidate's canonical path as `os/any`; the distribution route now
-resolves package and signature requests under a client-architecture directory back to that canonical
-reference. Generated repository indexes still need to include `any` packages for each supported
-client architecture, and that index-generation and supported-architecture policy remain
-unimplemented.
+repository, keyring or file was touched. An additional isolated probe used the packaged executable
+JAR `ba3d1623529bb0476b8c6c185fa07c5efdfe71bbd39baebae6683d1a38f2aaef`, bound its temporary
+Registry process to `127.0.0.1`, uploaded `repo-add`-generated signed database/file-list bytes and
+an `any` package at its canonical `os/any` path, then ran Pacman 7.1 under
+`unshare -r --map-root-user`. `pacman -Syy` verified the database signature, `pacman -Fy` verified
+and fetched the file listing, `pacman -Fl` listed the package files, and `pacman -S` verified and
+installed the signed package under `SigLevel = Required`. Pacman requested the package and detached
+signature beneath `os/x86_64`; independent GETs confirmed those alias responses were byte-identical
+to the canonical `os/any` package and signature. All Registry data, the client keyring, cache and
+installation root were temporary and removed. This qualifies distribution of manually generated
+artifacts, not server-generated metadata or release publication. The distribution route now maps package and signature requests from client
+architectures to canonical `os/any`; generated repository indexes still need to include `any`
+packages for each supported client architecture, and that index-generation and supported-architecture
+policy remain unimplemented.
 
 The third Pacman slice covers byte ranges and serving memory. A `curl` probe against the packaged
 executable JAR (build `91f96de78f43b6c8…`) resumed a published repository database from byte 10 and
@@ -340,7 +345,7 @@ transaction or pointer switch publishes a multi-file set atomically. ADR 013 now
 replacement model: package-only submission, server-generated immutable release sets, default
 package and metadata signing with an explicit Repository-level opt-out, and one conditional
 current-pointer switch. Profile compilation parses `signing.mode`, defaults an omitted concrete
-policy to `server`, carries explicit `disabled`, and exposes the effective mode. Thirteen in-process
+policy to `server`, carries explicit `disabled`, and exposes the effective mode. Fourteen in-process
 Cucumber slices exercise the package-only precursor. The tracked 15,077-byte
 link:../../acceptance-tests/src/test/resources/pacman/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst[`x86_64` `makepkg 7.1.0` fixture]
 from the linked link:../../acceptance-tests/src/test/resources/pacman/PKGBUILD[PKGBUILD]
@@ -395,7 +400,7 @@ This qualifies package signing and fail-closed key lookup, not metadata signatur
 release publication (chapter 11, R11).
 
 The tested executable SHA-256 is
-`ea8b4df06961196accbd22307927783529666f68afd25cef989d2d45c5d87022`; the executable JAR is rebuilt
+`ba3d1623529bb0476b8c6c185fa07c5efdfe71bbd39baebae6683d1a38f2aaef`; the executable JAR is rebuilt
 by every verify run and embeds a build timestamp, so the recorded SHA identifies the build the
 evidence was produced against, not a reproducible artifact. Raw diagnostic commands and output
 are under `acceptance-tests/target/native-pacman-db-jqdc6s9r/`, and
@@ -701,7 +706,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
-| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed-package matrix, package Digest computation, immutable release-candidate retention, candidate identity conflict, GnuPG package-signature verification with an ephemeral key and an in-process route alias for `any` package/signature files execute. The alias maps client-architecture requests to canonical `os/any` references. Missing server key fails closed; server-generated database/file-list signatures and release-set publication are not implemented | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed-package matrix, package Digest computation, immutable release-candidate retention, candidate identity conflict, GnuPG package-signature verification with an ephemeral key execute. A fresh Pacman 7.1 run against the packaged JAR verified signed database/file-list refresh and package installation through the `any` package/signature alias, which maps client-architecture requests to canonical `os/any` references. The uploaded metadata was generated outside the Registry. Missing server key fails closed; server-generated database/file-list signatures and release-set publication are not implemented | yes (arbitrary Blob) |
 | **Hugging Face** | `huggingface_hub.hf_hub_download` | published model file `config.json` | **PASS** (exit 0) for the default-revision resolve download: the client sent exactly one `HEAD` then one `GET` on `/…/resolve/main/config.json`, both `200`, and the downloaded bytes were byte-identical; metadata, tree listing, commit and LFS write path are deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the

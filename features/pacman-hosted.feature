@@ -274,6 +274,15 @@ Feature: Hosted Pacman repository publication and distribution
     And the generated release contains no package, database or file-listing signature
     And the Registry atomically makes the complete unsigned release current
 
+  @functional-requirement @partial @REQ-PAC-001
+  Scenario: Do not claim unsigned publication before complete release generation exists
+    Given Repository "pacman-unsigned" explicitly disables server signing
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 501 and a typed incomplete-publication error
+    And the rejected package-only publication leaves no staged content
+    And no release candidate document is persisted under package digest "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+    And neither the publisher-selected nor canonical package path is visible
+
   @non-functional-requirement @security @not-implemented @REQ-PAC-001
   Scenario: Keep the current release when the default signing authority is unavailable
     Given Repository "pacman-releases" uses default server signing and has a current release

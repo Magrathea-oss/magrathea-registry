@@ -102,6 +102,13 @@ public class PacmanHostedSteps {
         registry.requireSigningMode(repository, "server");
     }
 
+    @Given("Repository {string} explicitly disables server signing")
+    public void repositoryExplicitlyDisablesServerSigning(String repository) throws Exception {
+        repositoryId = repository;
+        requireStarted();
+        registry.requireSigningMode(repository, "disabled");
+    }
+
     @Given("Repository {string} uses an ephemeral GPG signing authority")
     public void repositoryUsesEphemeralGpgSigningAuthority(String repository) throws Exception {
         repositoryId = repository;
