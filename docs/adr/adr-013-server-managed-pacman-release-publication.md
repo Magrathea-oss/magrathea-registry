@@ -21,8 +21,10 @@ a different Digest in the same Repository is rejected with `409 PACKAGE_CONFLICT
 persisting the new content, and the retained candidate is unchanged. A per-Repository identity
 reservation spans lookup, Blob persistence and candidate recording so concurrent submissions cannot
 replace its identity index or retain the losing Blob. Separate Repositories use independent identity
-indexes while reusing globally content-addressed Blobs. No cryptographic signer,
-generated metadata, release set or current-pointer switch is implemented, and no Pacman go-live
+indexes while reusing globally content-addressed Blobs. A GnuPG-backed package signer is now
+implemented behind the signing port and its detached signature is verified by an isolated Cucumber
+scenario; missing-key failure is typed and fail-closed. Metadata signing, generated metadata,
+complete release sets and the current-pointer switch remain unimplemented, and no Pacman go-live
 claim follows from this ADR.
 
 ## Context
@@ -108,9 +110,19 @@ A publisher therefore cannot bypass signing. The implemented compiler represents
 `RepositorySigningPolicy`, resolves omission while instantiating a Repository and exposes the
 stable lower-case effective mode in the compiled Repository view. The partial publication service
 consumes `SERVER`, stages and inspects the bounded package request, then delegates the replayable
-content to `PacmanPackageSigner`.
-The default `UnavailablePacmanPackageSigner` returns only the typed unavailable failure: it creates
-no signature and never weakens the request to unsigned publication.
+content to `PacmanPackageSigner`. When no GPG settings are supplied, the default
+`UnavailablePacmanPackageSigner` returns only the typed unavailable failure: it creates no signature
+and never weakens the request to unsigned publication. When an external GnuPG home and public key id
+are configured, `GpgPacmanPackageSigner` streams the package to GnuPG and returns its detached
+signature, key id and primary-key fingerprint. The composition root rejects a keyring path under
+`registry.data-dir`; the keyring, private-key files and any agent credentials remain outside YAML,
+Blob storage, logs and error responses. GnuPG diagnostics are discarded, and missing key, process
+failure, a signature-output bound violation or the configured default 15-minute process timeout
+maps to the typed unavailable outcome. The timeout is configurable with
+`registry.pacman.signing.gpg.timeout`. An isolated Cucumber scenario verifies the returned signature
+using the exported public key. Package signature
+success still yields `501 PUBLICATION_NOT_IMPLEMENTED` until the rest of release generation and
+atomic publication is implemented.
 
 `SERVER` is fail-closed. A missing, expired, rejected or unavailable signing key aborts the
 publication with a typed signing failure. The server never converts that failure into an unsigned
@@ -215,7 +227,7 @@ Rejected. It turns an operational signing failure into an undetected security do
 
 `features/profile-compilation.feature` records one `@config-only` Scenario Outline:
 its two examples prove that an omitted policy compiles to `server` and explicit
-`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records eleven
+`signing.mode: disabled` compiles to `disabled`. `features/pacman-hosted.feature` records thirteen
 `@partial` package-only precursors. A real
 15,077-byte `makepkg 7.1.0` `x86_64` fixture with SHA-256
 `fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857` and a 15,037-byte `any`
@@ -239,7 +251,7 @@ under that identity gets `409 PACKAGE_CONFLICT`, reports the rejected and existi
 existing candidate identifier, and persists no candidate under the rejected Digest. A concurrent
 2 MiB submission scenario proves the per-identity reservation retains exactly one candidate,
 returns one signing-unavailable outcome and one conflict, and stores no Blob for the rejected Digest.
-A two-Repository scenario proves the same package identity with different bytes is retained independently in the second Repository while a conflicting retry in the first remains `409`. Startup migration tests prove that an explicitly configured legacy Repository mapping scopes old indexes before deleting them and that missing mapping fails startup without deleting legacy data. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of a real current-release pointer when a configured authority becomes unavailable. Existing native
+A two-Repository scenario proves the same package identity with different bytes is retained independently in the second Repository while a conflicting retry in the first remains `409`. Startup migration tests prove that an explicitly configured legacy Repository mapping scopes old indexes before deleting them and that missing mapping fails startup without deleting legacy data. A configured GnuPG signer consumes three package buffers, returns a detached signature that verifies in an isolated public-key keyring, and returns a typed unavailable outcome without disclosing an absent key id. A second ephemeral key changes the reported key-generation fingerprint, but release-level re-signing remains unimplemented; successful package signing alone still fails with `501`. Three complete-publication scenarios remain `@not-implemented`: default signed publication, explicit unsigned publication, and preservation of a real current-release pointer when a configured authority becomes unavailable. Existing native
 probes establish serving, real-client verification of publisher-created signatures, streaming,
-range and restart behavior. None of this evidence implements cryptographic signing, generated
-metadata or atomic release publication.
+range and restart behavior. The GnuPG adapter qualifies package signing only; generated-metadata
+signing and atomic release publication remain unimplemented.

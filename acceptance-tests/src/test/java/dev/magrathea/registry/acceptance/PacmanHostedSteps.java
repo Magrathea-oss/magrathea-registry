@@ -5,6 +5,9 @@ import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import dev.magrathea.registry.repositoryapplication.PacmanDetachedSignature;
+import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
+import dev.magrathea.registry.infrastructure.GpgPacmanPackageSigner;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.zstandard.ZstdCompressorOutputStream;
@@ -12,12 +15,15 @@ import org.apache.commons.compress.compressors.zstandard.ZstdCompressorOutputStr
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.time.Duration;
+import reactor.core.publisher.Flux;
 
 import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
 
@@ -78,6 +84,14 @@ public class PacmanHostedSteps {
     private String publisherSelectedName;
     private byte[] packageOnlyBytes;
     private RuntimeException migrationStartupFailure;
+    private RuntimeException gpgKeyringStartupFailure;
+    private Path temporaryGpgHome;
+    private Path rotatedGpgHome;
+    private String rotatedGpgFingerprint;
+    private PacmanDetachedSignature rotatedPackageSignature;
+    private String gpgFingerprint;
+    private String gpgKeyId;
+    private PacmanDetachedSignature generatedPackageSignature;
     private List<HttpResponse<byte[]>> concurrentPackageResponses = List.of();
     private List<byte[]> concurrentPackageBodies = List.of();
 
@@ -86,6 +100,120 @@ public class PacmanHostedSteps {
         repositoryId = repository;
         requireStarted();
         registry.requireSigningMode(repository, "server");
+    }
+
+    @Given("Repository {string} uses an ephemeral GPG signing authority")
+    public void repositoryUsesEphemeralGpgSigningAuthority(String repository) throws Exception {
+        repositoryId = repository;
+        createEphemeralGpgAuthority();
+    }
+
+    @When("the configured GPG keyring points inside registry.data-dir")
+    public void restartWithGpgKeyringInsideDataDirectory() {
+        Path keyring = registry.dataDirectory().resolve("private-keyring");
+        registry.withProperty("registry.pacman.signing.gpg.home", keyring.toString());
+        registry.withProperty("registry.pacman.signing.gpg.key-id", "PUBLIC-TEST-KEY");
+        try {
+            registry.restart();
+            throw new AssertionError("Registry accepted a GPG keyring inside registry.data-dir");
+        } catch (RuntimeException expectedFailure) {
+            gpgKeyringStartupFailure = expectedFailure;
+        }
+    }
+
+    @Then("the Registry refuses to start before accessing a key inside its data directory")
+    public void refusesGpgKeyringInsideDataDirectory() {
+        if (gpgKeyringStartupFailure == null) {
+            throw new AssertionError("Registry did not fail for a GPG keyring inside registry.data-dir");
+        }
+        boolean externalPathDiagnostic = false;
+        for (Throwable cause = gpgKeyringStartupFailure; cause != null; cause = cause.getCause()) {
+            externalPathDiagnostic |= cause.getMessage() != null
+                && cause.getMessage().contains("GPG keyring must be outside registry.data-dir");
+        }
+        if (!externalPathDiagnostic) {
+            throw new AssertionError("GPG keyring rejection did not identify the custody constraint",
+                gpgKeyringStartupFailure);
+        }
+        if (Files.exists(registry.dataDirectory().resolve("private-keyring"))) {
+            throw new AssertionError("Registry created the prohibited in-data GPG keyring");
+        }
+    }
+
+    @Given("Repository {string} is configured with a missing GPG signing key")
+    public void repositoryUsesMissingGpgSigningKey(String repository) throws Exception {
+        repositoryId = repository;
+        temporaryGpgHome = Files.createTempDirectory("registry-pacman-missing-gpg-");
+        Files.setPosixFilePermissions(temporaryGpgHome,
+            java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        gpgKeyId = "DEADBEEFDEADBEEF";
+        requireStarted();
+    }
+
+    @When("the signing authority signs the x86_64 package fixture as independent chunks")
+    public void signingAuthoritySignsPacmanFixture() throws Exception {
+        requireStarted();
+        byte[] content = pacmanFixture("x86_64");
+        int first = content.length / 3;
+        int second = first * 2;
+        Flux<ByteBuffer> chunks = Flux.just(
+            ByteBuffer.wrap(Arrays.copyOfRange(content, 0, first)),
+            ByteBuffer.wrap(Arrays.copyOfRange(content, first, second)),
+            ByteBuffer.wrap(Arrays.copyOfRange(content, second, content.length)));
+        generatedPackageSignature = registry.bean(PacmanPackageSigner.class)
+            .signPackage(repositoryId, chunks).block(Duration.ofSeconds(30));
+        if (generatedPackageSignature == null) {
+            throw new AssertionError("GPG signing completed without a detached signature");
+        }
+    }
+
+    @Then("the detached package signature verifies with the exported public key")
+    public void detachedPackageSignatureVerifies() throws Exception {
+        verifyDetachedPackageSignature(generatedPackageSignature, temporaryGpgHome, gpgFingerprint);
+    }
+
+    @And("the authority rotates and signs the same fixture with a new key generation")
+    public void authorityRotatesToNewKeyGeneration() throws Exception {
+        rotatedGpgHome = temporaryGpgHome.resolve("rotated-keyring");
+        Files.createDirectory(rotatedGpgHome);
+        Files.setPosixFilePermissions(rotatedGpgHome,
+            java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        rotatedGpgFingerprint = generateGpgKey(rotatedGpgHome);
+        byte[] content = pacmanFixture("x86_64");
+        int split = content.length / 2;
+        Flux<ByteBuffer> chunks = Flux.just(
+            ByteBuffer.wrap(Arrays.copyOfRange(content, 0, split)),
+            ByteBuffer.wrap(Arrays.copyOfRange(content, split, content.length)));
+        PacmanPackageSigner rotatedSigner = new GpgPacmanPackageSigner(
+            "gpg", rotatedGpgHome, rotatedGpgFingerprint);
+        rotatedPackageSignature = rotatedSigner.signPackage(repositoryId, chunks)
+            .block(Duration.ofSeconds(30));
+        if (rotatedPackageSignature == null) {
+            throw new AssertionError("Rotated GPG authority returned no detached signature");
+        }
+    }
+
+    @Then("the rotated detached signature verifies with the exported public key")
+    public void rotatedSignatureVerifies() throws Exception {
+        verifyDetachedPackageSignature(rotatedPackageSignature, rotatedGpgHome,
+            rotatedGpgFingerprint);
+    }
+
+    @And("the package signing key generation changes")
+    public void packageSigningKeyGenerationChanges() {
+        if (generatedPackageSignature.keyGeneration().equals(rotatedPackageSignature.keyGeneration())) {
+            throw new AssertionError("GPG key rotation retained the previous key generation");
+        }
+        equal(rotatedGpgFingerprint, rotatedPackageSignature.keyGeneration(),
+            "rotated package signing key generation");
+    }
+
+    @Then("the Registry rejects the package-only publication with 501 and a typed incomplete-publication error")
+    public void publicationFailsClosedAfterSigning() throws Exception {
+        status(packageOnlyPublish, 501);
+        equal("PUBLICATION_NOT_IMPLEMENTED",
+            jsonField(new String(packageOnlyPublish.body(), StandardCharsets.UTF_8), "error"),
+            "incomplete publication error code");
     }
 
     @When("a publisher submits only package {string} through the server-managed publication route")
@@ -301,6 +429,14 @@ public class PacmanHostedSteps {
         String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
         equal("SIGNING_UNAVAILABLE", jsonField(body, "error"),
             "package-only publication error code");
+    }
+
+    @And("the signing failure response does not expose GPG key identifiers")
+    public void signingFailureResponseDoesNotExposeGpgKeyIdentifiers() {
+        String body = new String(packageOnlyPublish.body(), StandardCharsets.UTF_8);
+        if (body.contains("DEADBEEFDEADBEEF") || body.contains("PRIVATE KEY")) {
+            throw new AssertionError("Signing error exposed key material: " + body);
+        }
     }
 
     @Then("the Registry rejects the malformed package with 422 and a typed package-invalid error")
@@ -803,9 +939,92 @@ public class PacmanHostedSteps {
         }
     }
 
+    private void createEphemeralGpgAuthority() throws Exception {
+        temporaryGpgHome = Files.createTempDirectory("registry-pacman-gpg-");
+        Files.setPosixFilePermissions(temporaryGpgHome,
+            java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        gpgFingerprint = generateGpgKey(temporaryGpgHome);
+        gpgKeyId = gpgFingerprint;
+    }
+
+    private String generateGpgKey(Path home) throws Exception {
+        runGpg(home, null, "--pinentry-mode", "loopback", "--passphrase", "",
+            "--quick-generate-key", "Magrathea Pacman Test <pacman-test@invalid>",
+            "ed25519", "sign", "0");
+        String keys = new String(runGpg(home, null, "--with-colons", "--fingerprint",
+            "--list-secret-keys", "pacman-test@invalid"), StandardCharsets.UTF_8);
+        return Arrays.stream(keys.split("\\R"))
+            .filter(line -> line.startsWith("fpr:"))
+            .map(line -> line.split(":", -1))
+            .map(fields -> fields[9])
+            .findFirst().orElseThrow(() -> new AssertionError("GPG did not expose a primary key fingerprint"));
+    }
+
+    private void verifyDetachedPackageSignature(PacmanDetachedSignature signature,
+            Path signingHome, String fingerprint) throws Exception {
+        if (signature == null) {
+            throw new AssertionError("No detached Pacman package signature was captured");
+        }
+        equal(fingerprint, signature.keyId(), "GPG signature key id");
+        equal(fingerprint, signature.keyGeneration(), "GPG key generation");
+        if (signature.content().length == 0) {
+            throw new AssertionError("GPG returned an empty detached package signature");
+        }
+        Path verifyHome = signingHome.resolve("verify-home");
+        Files.createDirectories(verifyHome);
+        Files.setPosixFilePermissions(verifyHome,
+            java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        byte[] publicKey = runGpg(signingHome, null, "--armor", "--export", fingerprint);
+        runGpg(verifyHome, publicKey, "--import");
+        Path packageFile = signingHome.resolve("fixture.pkg.tar.zst");
+        Path signatureFile = signingHome.resolve("fixture.pkg.tar.zst.sig");
+        Files.write(packageFile, pacmanFixture("x86_64"));
+        Files.write(signatureFile, signature.content());
+        runGpg(verifyHome, null, "--verify", signatureFile.toString(), packageFile.toString());
+    }
+
+    private void stopGpgAgent(Path home) throws Exception {
+        Process process = new ProcessBuilder("gpgconf", "--homedir", home.toString(),
+            "--kill", "gpg-agent").redirectErrorStream(true).start();
+        if (!process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("GPG agent did not stop within the cleanup bound");
+        }
+        byte[] output = process.getInputStream().readAllBytes();
+        if (process.exitValue() != 0) {
+            throw new AssertionError("GPG agent cleanup failed: "
+                + new String(output, StandardCharsets.UTF_8));
+        }
+    }
+
+    private byte[] runGpg(Path home, byte[] input, String... arguments) throws Exception {
+        List<String> command = new java.util.ArrayList<>(List.of("gpg", "--batch", "--no-tty",
+            "--homedir", home.toString()));
+        command.addAll(List.of(arguments));
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        if (input != null) {
+            process.getOutputStream().write(input);
+        }
+        process.getOutputStream().close();
+        if (!process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("GPG command timed out");
+        }
+        byte[] output = process.getInputStream().readAllBytes();
+        if (process.exitValue() != 0) {
+            throw new AssertionError("GPG command failed with exit " + process.exitValue() + ": "
+                + new String(output, StandardCharsets.UTF_8));
+        }
+        return output;
+    }
+
     private void requireStarted() throws Exception {
         if (!started) {
             registry.withProperty("registry.pacman.legacy-candidate-repository-id", "pacman-releases");
+            if (temporaryGpgHome != null) {
+                registry.withProperty("registry.pacman.signing.gpg.home", temporaryGpgHome.toString());
+                registry.withProperty("registry.pacman.signing.gpg.key-id", gpgKeyId);
+            }
             registry.start();
             registry.requireMounted(repositoryId);
             started = true;
@@ -822,6 +1041,32 @@ public class PacmanHostedSteps {
 
     @After
     public void cleanup() throws Exception {
-        registry.close();
+        try {
+            registry.close();
+        } finally {
+            if (temporaryGpgHome != null && Files.exists(temporaryGpgHome)) {
+                try {
+                    Path verifyHome = temporaryGpgHome.resolve("verify-home");
+                    if (Files.isDirectory(verifyHome)) {
+                        stopGpgAgent(verifyHome);
+                    }
+                    Path rotatedHome = temporaryGpgHome.resolve("rotated-keyring");
+                    Path rotatedVerifyHome = rotatedHome.resolve("verify-home");
+                    if (Files.isDirectory(rotatedVerifyHome)) {
+                        stopGpgAgent(rotatedVerifyHome);
+                    }
+                    if (Files.isDirectory(rotatedHome)) {
+                        stopGpgAgent(rotatedHome);
+                    }
+                    stopGpgAgent(temporaryGpgHome);
+                } finally {
+                    try (var paths = Files.walk(temporaryGpgHome)) {
+                        for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                            Files.delete(path);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

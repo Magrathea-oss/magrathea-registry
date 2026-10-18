@@ -61,6 +61,10 @@ final class RegistryV2HttpFixture implements AutoCloseable {
         return dataDirectory;
     }
 
+    <T> T bean(Class<T> type) {
+        return context.getBean(type);
+    }
+
     void requireMounted(String repositoryId) {
         context.getBean(RepositoryRegistry.class).find(repositoryId)
             .orElseThrow(() -> new AssertionError("Repository was not mounted: " + repositoryId));

@@ -17,6 +17,7 @@ import dev.magrathea.registry.infrastructure.FilesystemBlobStore;
 import dev.magrathea.registry.infrastructure.FilesystemPacmanPackageInspector;
 import dev.magrathea.registry.infrastructure.FilesystemPacmanReleaseCandidateStore;
 import dev.magrathea.registry.infrastructure.FilesystemReferenceStore;
+import dev.magrathea.registry.infrastructure.GpgPacmanPackageSigner;
 import dev.magrathea.registry.infrastructure.FilesystemUploadStaging;
 import dev.magrathea.registry.infrastructure.JacksonAlevelMetadataGenerator;
 import dev.magrathea.registry.infrastructure.Sha256ChecksumSidecarGenerator;
@@ -37,6 +38,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 
@@ -152,8 +155,40 @@ public class RegistryCompositionRoot {
     }
 
     @Bean
-    PacmanPackageSigner pacmanPackageSigner() {
-        return new UnavailablePacmanPackageSigner();
+    PacmanPackageSigner pacmanPackageSigner(
+            @Value("${registry.pacman.signing.gpg.executable:gpg}") String executable,
+            @Value("${registry.pacman.signing.gpg.home:}") String home,
+            @Value("${registry.pacman.signing.gpg.key-id:}") String keyId,
+            @Value("${registry.pacman.signing.gpg.timeout:PT15M}") Duration signingTimeout,
+            @Value("${registry.data-dir:registry-data}") String dataDir) {
+        if (home.isBlank() || keyId.isBlank()) {
+            return new UnavailablePacmanPackageSigner();
+        }
+        Path dataRoot = Path.of(dataDir).toAbsolutePath().normalize();
+        Path keyring = Path.of(home).toAbsolutePath().normalize();
+        if (keyring.startsWith(dataRoot)) {
+            throw new IllegalArgumentException("GPG keyring must be outside registry.data-dir");
+        }
+        try {
+            if (resolveWithExistingAncestor(keyring)
+                    .startsWith(resolveWithExistingAncestor(dataRoot))) {
+                throw new IllegalArgumentException("GPG keyring must be outside registry.data-dir");
+            }
+        } catch (IOException failure) {
+            throw new IllegalArgumentException("configured GPG keyring path cannot be validated", failure);
+        }
+        return new GpgPacmanPackageSigner(executable, keyring, keyId, signingTimeout);
+    }
+
+    private Path resolveWithExistingAncestor(Path path) throws IOException {
+        Path ancestor = path;
+        while (ancestor != null && !Files.exists(ancestor)) {
+            ancestor = ancestor.getParent();
+        }
+        if (ancestor == null) {
+            return path;
+        }
+        return ancestor.toRealPath().resolve(ancestor.relativize(path)).normalize();
     }
 
     @Bean

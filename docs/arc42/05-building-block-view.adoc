@@ -73,9 +73,12 @@ Compress and zstd-jni and returns the immutable protocol document `PacmanPackage
 `FilesystemBlobStore` stores an inspected package at its Digest address;
 `FilesystemPacmanReleaseCandidateStore` records the immutable package candidate and rejects a
 canonical identity conflict with a typed failure;
-`UnavailablePacmanPackageSigner` is the fail-closed default adapter. Candidate retention is not
-release publication: no cryptographic signer, metadata generator, complete immutable release-set
-store or current-pointer store exists yet.
+`UnavailablePacmanPackageSigner` is the fail-closed default adapter when no GPG key is configured;
+`GpgPacmanPackageSigner` streams package bytes to GnuPG with a keyring outside `registry.data-dir`
+and returns only public key identity, fingerprint and detached-signature bytes. Its signature is
+verified by an isolated Cucumber scenario, and missing-key errors remain typed and fail-closed.
+Candidate retention is not release publication: metadata signing/generation, a complete immutable
+release-set store and a current-pointer store do not exist yet.
 
 == 5.4 Status notes
 

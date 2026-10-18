@@ -30,12 +30,21 @@ This chapter captures concepts that cut across the bounded contexts.
   `registry.pacman.legacy-candidate-repository-id` explicitly identifies their owning Repository;
   it writes the scoped replacement before deleting the old index, and otherwise refuses startup
   without altering candidate data.
-* **Pacman release signing (fail-closed boundary implemented; signing absent)** — a concrete
+* **Pacman package signing (GnuPG adapter implemented; release signing partial)** — a concrete
   Repository carries effective mode `SERVER` when the profile omits `signing`, or `DISABLED` only
-  when `signing.mode: disabled` is explicit. `PacmanPackageSigner` carries only staged content and
-  a possible public signature result; private keys cannot cross it. The default unconfigured
-  adapter fails with `SIGNING_UNAVAILABLE`, creates no signature and never changes the request to
-  unsigned. Signing-agent, KMS or HSM integration remains absent (ADR 013).
+  when `signing.mode: disabled` is explicit. `PacmanPackageSigner` carries staged content and a
+  public detached-signature result; private keys cannot cross it. Without configured external GPG
+  keyring and key id, the default adapter fails with `SIGNING_UNAVAILABLE`. The GnuPG adapter
+  streams bounded package buffers, reports the public key id and fingerprint, and returns bounded
+  signature bytes. The Gherkin scenario proves that changing keys changes the reported generation;
+  release-level re-signing and key-rotation publication remain unimplemented. Key lookup or signing
+  failure, a signature larger than 1 MiB or the configured default 15-minute process timeout stays
+  fail-closed and exposes no GPG diagnostics or key id. Composition rejects a keyring path under
+  `registry.data-dir`, which a startup Cucumber scenario verifies. The timeout is configurable with
+  `registry.pacman.signing.gpg.timeout`. A separate Cucumber scenario verifies the detached
+  signature in an isolated public-key keyring. Metadata signing and KMS/HSM
+  integration remain absent; even successful package signing returns `501` until release generation
+  and atomic pointer switching are implemented (ADR 013).
 
 == 8.2 Audit / single-writer model
 

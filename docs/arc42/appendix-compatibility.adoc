@@ -332,7 +332,7 @@ transaction or pointer switch publishes a multi-file set atomically. ADR 013 now
 replacement model: package-only submission, server-generated immutable release sets, default
 package and metadata signing with an explicit Repository-level opt-out, and one conditional
 current-pointer switch. Profile compilation parses `signing.mode`, defaults an omitted concrete
-policy to `server`, carries explicit `disabled`, and exposes the effective mode. Eleven in-process
+policy to `server`, carries explicit `disabled`, and exposes the effective mode. Thirteen in-process
 Cucumber slices exercise the package-only precursor. The tracked 15,077-byte
 link:../../acceptance-tests/src/test/resources/pacman/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst[`x86_64` `makepkg 7.1.0` fixture]
 from the linked link:../../acceptance-tests/src/test/resources/pacman/PKGBUILD[PKGBUILD]
@@ -373,15 +373,21 @@ candidate, only one candidate document remains, and the losing Blob is absent. A
 reservation covers lookup, Blob storage and candidate recording. A separate two-Repository scenario
 proves identical package identities with different bytes can be retained independently, while a
 repeat conflict in the original Repository still returns `409`. The identity indexes include the
-Repository id; package Blobs remain globally content-addressed. These slices do not create a
-A restart scenario proves a configured legacy Repository mapping writes the scoped identity index
+Repository id; package Blobs remain globally content-addressed. A restart scenario proves a configured legacy Repository mapping writes the scoped identity index
 before removing the legacy index; a companion scenario proves that an unset mapping refuses startup
 while preserving both legacy index and candidate document. Migration races between application
-processes remain unqualified. These slices do not create a cryptographic signature, generate metadata
-or publish a release (chapter 11, R11).
+processes remain unqualified. A Cucumber scenario creates an ephemeral GPG key outside the Registry
+data directory, signs the real fixture as three independent buffers, exports only the public key, and
+verifies the detached signature in a fresh keyring. A second ephemeral key produces a distinct
+reported key-generation fingerprint for the same package. A real package-only request using that configured
+GPG authority still returns `501 PUBLICATION_NOT_IMPLEMENTED`; a separately configured missing key
+returns typed `503 SIGNING_UNAVAILABLE` without disclosing its key id and leaves staging empty. A
+separate startup scenario refuses a keyring path inside `registry.data-dir` before creating key files.
+This qualifies package signing and fail-closed key lookup, not metadata signatures, Pacman client trust or
+release publication (chapter 11, R11).
 
 The tested executable SHA-256 is
-`c17a217cfeaed3c9de550f99108b351012477dc0359321016a9ad0fbd122d6b2`; the executable JAR is rebuilt
+`ea8b4df06961196accbd22307927783529666f68afd25cef989d2d45c5d87022`; the executable JAR is rebuilt
 by every verify run and embeds a build timestamp, so the recorded SHA identifies the build the
 evidence was produced against, not a reproducible artifact. Raw diagnostic commands and output
 are under `acceptance-tests/target/native-pacman-db-jqdc6s9r/`, and
@@ -589,7 +595,7 @@ defect.
 | Pacman package candidate identity conflict | `PacmanReleaseCandidateStore`, `PacmanReleaseCandidateReservation`, `FilesystemPacmanReleaseCandidateStore`, `PacmanReleaseCandidateConflictException`, `PacmanPackageConflictError`, `PacmanPublicationController` | partial: Repository-scoped filesystem reservation spans lookup, Blob persistence and candidate recording; concurrent differing content in one Repository yields exactly one retained candidate and rejects the losing Digest before its Blob is stored, while different Repositories retain independent identity indexes |
 | Pacman legacy candidate-index migration | `FilesystemPacmanReleaseCandidateStore`, `registry.pacman.legacy-candidate-repository-id` | partial: startup migrates legacy unscoped identity indexes to an explicitly configured Repository id, replacing each before deleting the legacy index; without mapping startup fails closed and preserves data; concurrent migration across processes unqualified |
 | Malformed Pacman package rejection | `FilesystemPacmanPackageInspector`, `PacmanPackageInvalidException`, `PacmanPackageInvalidError`, `PacmanPublicationController` | partial: archive-without-`.PKGINFO`, corrupt Zstd, truncated archive, oversized `.PKGINFO` and unsafe identity fields return typed `422` with the submitted Digest and retain no candidate; multi-megabyte malformed payload and full release publication unqualified |
-| Package-only fail-closed signing boundary | `PacmanPublicationController`, `PacmanPublicationService`, `PacmanPackageSigner`, `UnavailablePacmanPackageSigner` | partial: typed unavailable outcome, no cryptographic signer or release |
+| Pacman package signing boundary | `PacmanPackageSigner`, `GpgPacmanPackageSigner`, `UnavailablePacmanPackageSigner`, `PacmanDetachedSignature` | partial: GnuPG streams package content and returns a detached signature whose verification passes with the exported public key; a second key reports a distinct generation fingerprint; missing key fails typed and exposes no key id; keyrings under `registry.data-dir` are rejected before creation; signature success still returns `501` until release generation and switching are implemented |
 | Compilation: abstract to `VALIDATED_ABSTRACT`, concrete to `INSTANTIATED_REPOSITORY` | `ProfileCompilationService` | implemented |
 | Immutable artifact storage (content-addressed Blob) under a Native Path | `HostedArtifactService`, `FilesystemBlobStore`, `FilesystemReferenceStore` | implemented |
 | Checksum sidecar and metadata generation (port adapter) | `ChecksumSidecarGenerator`, `AlevelMetadataGenerator` | implemented |
@@ -687,7 +693,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
-| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed-package matrix, package Digest computation, immutable release-candidate retention, candidate identity conflict and the default-unavailable signing boundary execute, but cryptographic server-side signing and release-set publication are not implemented | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed-package matrix, package Digest computation, immutable release-candidate retention, candidate identity conflict and GnuPG package-signature verification with an ephemeral key execute. Missing server key fails closed; server-generated database/file-list signatures and release-set publication are not implemented | yes (arbitrary Blob) |
 | **Hugging Face** | `huggingface_hub.hf_hub_download` | published model file `config.json` | **PASS** (exit 0) for the default-revision resolve download: the client sent exactly one `HEAD` then one `GET` on `/…/resolve/main/config.json`, both `200`, and the downloaded bytes were byte-identical; metadata, tree listing, commit and LFS write path are deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the
@@ -844,9 +850,11 @@ Slices:
    staging, `x86_64` and `any` `.PKGINFO` identity inspection, malformed-package matrix,
    staged package Digest computation, immutable package release-candidate retention,
    candidate identity conflict rejection,
-   the signing port and its default fail-closed
-   unavailable adapter now execute. No cryptographic signer, generated database/file list, immutable
-   complete release set or current-pointer switch exists. `XferCommand`, mirrors and delta
+   the signing port, an optional GnuPG-backed package signer and its default fail-closed
+   unavailable adapter now execute. Package signature verification uses an ephemeral external keyring;
+   missing key lookup returns typed `503`, and signing success alone returns `501` rather than false
+   publication. Generated metadata and metadata signatures, an immutable complete release set or
+   current-pointer switch are still absent. `XferCommand`, mirrors and delta
    packages remain deferred.
 
 ==== B.4.2.3 Hugging Face (`REQ-HF-001`, first slice delivered)
@@ -1165,9 +1173,9 @@ how the compatibility question was first framed and which part of it was wrong.
   current-pointer switch. The package-only boundary, `x86_64` and `any` identity inspection,
   malformed-package matrix,
   staged package Digest computation, immutable release-candidate retention, candidate identity
-  conflict rejection and their
-  default-unconfigured fail-closed error are implemented; cryptographic signing, complete generated release
-  content and the pointer remain absent. Candidate retention is not release publication. Chapter 11 R11 tracks delivery.
+  conflict rejection, the default-unconfigured fail-closed error and a GnuPG-backed package signer
+  whose detached signature is verified are implemented; generated-metadata signing, complete generated
+  release content and the pointer remain absent. Candidate retention is not release publication. Chapter 11 R11 tracks delivery.
 * `blocked`: operational deployment readiness. No Registry process or listener exists on this
   host, the packaged link:../../Dockerfile[Dockerfile] declares no volume and no health check, the
   default `registry.data-dir` is the relative path `registry-data` inside the image, and no

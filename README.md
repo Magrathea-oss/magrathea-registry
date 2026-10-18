@@ -8,8 +8,8 @@ Reactive + Java 21 with a database-free MVP. The code never names a package mana
 
 **MVP implementation started.** MVP scope: hosted Maven release and scheduled Maven
 SNAPSHOT behavior; hosted OCI is partially validated (`@partial`); proxy and group
-repositories are deferred. Gherkin status: ten requirements and 94 scenarios — 14
-`@implemented-and-validated`, 61 `@partial`, 18 `@not-implemented`, and 1 `@config-only`
+repositories are deferred. Gherkin status: ten requirements and 97 scenarios — 14
+`@implemented-and-validated`, 64 `@partial`, 18 `@not-implemented`, and 1 `@config-only`
 (see the requirements appendix for the declared/observed reconciliation and the compatibility appendix for
 repository-type qualification). The approved protocol roadmap after Docker is Pacman, Hugging
 Face, Git LFS and Maven (compatibility appendix §B.4.2); the Pacman database and file-listing
@@ -30,7 +30,13 @@ archives, oversized `.PKGINFO` entries and unsafe `.PKGINFO` identity fields are
 typed `422` and their submitted Digest. A valid inspected package is stored
 under its content Digest and recorded as an immutable package release candidate under
 `release-candidates/`. A subsequent failure then reports the candidate identifier while preserving
-existing references and removing only transient staging and inspection files. A second package
+existing references and removing only transient staging and inspection files. An optional GnuPG
+adapter streams package bytes from an external keyring and produces a detached signature verified
+by Cucumber; an ephemeral key rotation changes the reported key-generation fingerprint, a keyring
+inside `registry.data-dir` is rejected at startup, and missing-key failures return typed `503`
+without disclosing the key id. A successful
+package signature still yields `501 PUBLICATION_NOT_IMPLEMENTED` because generated metadata,
+complete release sets and current-pointer switching are not implemented. A second package
 with the same canonical identity and different bytes is rejected with `409 PACKAGE_CONFLICT`
 before any new content is persisted; the retained candidate is unchanged. The candidate is not
 a release set, signature, database, file list, Reference or current pointer; the three
@@ -59,7 +65,7 @@ The ARC42 architecture documentation is the central integrated narrative:
 - [Repository compatibility appendix](docs/arc42/appendix-compatibility.adoc) — repository-type
   compatibility survey, protocol macro-groups, real-client results, the approved protocol
   roadmap (§B.4.2) and qualification gaps.
-- Feature files: `features/*.feature` (10 files, 94 scenarios).
+- Feature files: `features/*.feature` (10 files, 97 scenarios).
 
 ## Build and run
 

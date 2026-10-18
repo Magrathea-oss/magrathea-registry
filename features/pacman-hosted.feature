@@ -200,6 +200,34 @@ Feature: Hosted Pacman repository publication and distribution
     And the rejected package-only publication leaves no staged content
 
   @non-functional-requirement @security @partial @REQ-PAC-001
+  Scenario: Refuse a GPG keyring inside the Registry data directory
+    Given Repository "pacman-releases" uses its default server signing policy
+    When the configured GPG keyring points inside registry.data-dir
+    Then the Registry refuses to start before accessing a key inside its data directory
+
+  @non-functional-requirement @security @partial @REQ-PAC-001
+  Scenario: Fail closed when the configured GPG key is unavailable
+    Given Repository "pacman-releases" is configured with a missing GPG signing key
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the rejected response reports release candidate "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+    And the signing failure response does not expose GPG key identifiers
+    And the rejected package-only publication leaves no staged content
+
+  @non-functional-requirement @security @partial @REQ-PAC-001
+  Scenario: Use the configured GPG authority before refusing incomplete publication
+    Given Repository "pacman-releases" uses an ephemeral GPG signing authority
+    When the signing authority signs the x86_64 package fixture as independent chunks
+    Then the detached package signature verifies with the exported public key
+    And the authority rotates and signs the same fixture with a new key generation
+    Then the rotated detached signature verifies with the exported public key
+    And the package signing key generation changes
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects the package-only publication with 501 and a typed incomplete-publication error
+    And the release candidate document is persisted under package digest "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+    And the rejected package-only publication leaves no staged content
+
+  @non-functional-requirement @security @partial @REQ-PAC-001
   Scenario: Reject package-only publication when no server signing authority is configured
     Given Repository "pacman-releases" uses its default server signing policy
     And Repository "pacman-releases" publishes the repository database "pacman-releases.db" for architecture "x86_64"

@@ -110,19 +110,29 @@ The delivered fail-closed precursor to ADR 013 runs as follows:
   leaves the candidate and legacy index intact. Cucumber scenarios exercise configured migration
   and the missing-mapping failure. A malformed archive or unsafe shape produces `422 PACKAGE_INVALID`
   before either store writes; no candidate is retained for invalid content.
-. The original staged cold stream is then offered to `PacmanPackageSigner`. The default deployment
-  wires `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.
+. The original staged cold stream is then offered to `PacmanPackageSigner`. With no explicit GPG
+  keyring and public key id, the default deployment wires `UnavailablePacmanPackageSigner`, which
+  returns a typed failure without signature bytes. When `registry.pacman.signing.gpg.home` and
+  `registry.pacman.signing.gpg.key-id` are configured, the filesystem adapter streams bounded
+  buffers to GnuPG, uses the external keyring, and returns only the public key id, its primary
+  fingerprint as key generation, and bounded detached-signature bytes. The composition root refuses
+  a keyring path inside `registry.data-dir`; GnuPG failure maps to the same typed signing failure
+  without returning its diagnostic output or key id. GnuPG processes have a configurable 15-minute
+  default deadline (`registry.pacman.signing.gpg.timeout`) to bound a stuck signer.
 . Asynchronous cleanup removes both transient files before the adapter answers
   `503 SIGNING_UNAVAILABLE` with the inspected public identity, Registry-computed package
   Digest and immutable release-candidate identifier, `422 PACKAGE_INVALID` for malformed
-  content or `409 PACKAGE_CONFLICT` for a retained identity with different bytes; existing
-  published references remain unchanged and no unsigned package or signature becomes visible.
+  content or `409 PACKAGE_CONFLICT` for a retained identity with different bytes; a successful GPG
+  package signature still ends in typed `501 PUBLICATION_NOT_IMPLEMENTED` until release generation
+  and pointer switching exist. Existing published references remain unchanged and no unsigned
+  package or signature becomes visible.
   The retained Blob and candidate document are not published through a Reference
   or distribution route.
 
-A configured signer is not yet supplied. If a future signer returns a signature before the
-remaining workflow exists, the service deliberately returns `501 PUBLICATION_NOT_IMPLEMENTED`
-rather than a false publication success. The remaining accepted runtime is:
+A configured GnuPG package signer now exists, but a successful signature does not publish a
+release: the service deliberately returns `501 PUBLICATION_NOT_IMPLEMENTED` rather than claim
+success while metadata generation, metadata signing, immutable release-set validation and the
+conditional pointer switch remain absent. The remaining accepted runtime is:
 
 . qualify remaining metadata architecture strings beyond the `x86_64` and `any` fixtures and
   candidate lifecycle behavior;
