@@ -8,8 +8,8 @@ Reactive + Java 21 with a database-free MVP. The code never names a package mana
 
 **MVP implementation started.** MVP scope: hosted Maven release and scheduled Maven
 SNAPSHOT behavior; hosted OCI is partially validated (`@partial`); proxy and group
-repositories are deferred. Gherkin status: ten requirements and 90 scenarios — 14
-`@implemented-and-validated`, 57 `@partial`, 18 `@not-implemented`, and 1 `@config-only`
+repositories are deferred. Gherkin status: ten requirements and 91 scenarios — 14
+`@implemented-and-validated`, 58 `@partial`, 18 `@not-implemented`, and 1 `@config-only`
 (see the requirements appendix for the declared/observed reconciliation and the compatibility appendix for
 repository-type qualification). The approved protocol roadmap after Docker is Pacman, Hugging
 Face, Git LFS and Maven (compatibility appendix §B.4.2); the Pacman database and file-listing
@@ -59,7 +59,7 @@ The ARC42 architecture documentation is the central integrated narrative:
 - [Repository compatibility appendix](docs/arc42/appendix-compatibility.adoc) — repository-type
   compatibility survey, protocol macro-groups, real-client results, the approved protocol
   roadmap (§B.4.2) and qualification gaps.
-- Feature files: `features/*.feature` (10 files, 90 scenarios).
+- Feature files: `features/*.feature` (10 files, 91 scenarios).
 
 ## Build and run
 

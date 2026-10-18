@@ -10,6 +10,7 @@ import dev.magrathea.registry.repositoryapplication.PacmanPackageInvalidExceptio
 import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidate;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateConflictException;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateReservation;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateStore;
 import dev.magrathea.registry.repositoryapplication.PacmanSigningUnavailableException;
 import dev.magrathea.registry.repositoryapplication.RepositorySigningPolicy;
@@ -110,24 +111,32 @@ public final class PacmanPublicationService {
                 .onErrorMap(PacmanPackageInvalidException.class,
                     failure -> new PacmanPackageInvalidException(
                         failure.getMessage(), digest, failure))
-                .flatMap(identity -> persistReleaseCandidate(stagingId, identity, digest)
+                .flatMap(identity -> Mono.usingWhen(
+                    releaseCandidateStore.reserve(identity),
+                    reservation -> persistReleaseCandidate(stagingId, identity, digest, reservation),
+                    PacmanReleaseCandidateReservation::release,
+                    (reservation, failure) -> reservation.release(),
+                    PacmanReleaseCandidateReservation::release)
                     .flatMap(candidate -> signInspectedPackage(repositoryId, stagingId, candidate))));
     }
 
     private Mono<PacmanReleaseCandidate> persistReleaseCandidate(String stagingId,
-            PacmanPackageIdentity identity, Digest packageDigest) {
-        return releaseCandidateStore.findPackage(identity)
+            PacmanPackageIdentity identity, Digest packageDigest,
+            PacmanReleaseCandidateReservation reservation) {
+        return reservation.findPackage()
             .flatMap(existing -> {
                 if (existing.packageDigest().equals(packageDigest)) {
                     return Mono.just(existing);
                 }
                 return Mono.error(new PacmanReleaseCandidateConflictException(existing, packageDigest));
             })
-            .switchIfEmpty(Mono.defer(() -> persistNewPackage(stagingId, identity, packageDigest)));
+            .switchIfEmpty(Mono.defer(() -> persistNewPackage(stagingId, identity,
+                packageDigest, reservation)));
     }
 
     private Mono<PacmanReleaseCandidate> persistNewPackage(String stagingId,
-            PacmanPackageIdentity identity, Digest packageDigest) {
+            PacmanPackageIdentity identity, Digest packageDigest,
+            PacmanReleaseCandidateReservation reservation) {
         return blobStore.storeStreamed(staging.content(stagingId))
             .flatMap(storedDigest -> {
                 if (!storedDigest.equals(packageDigest)) {
@@ -137,7 +146,7 @@ public final class PacmanPublicationService {
                 return Mono.fromCallable(() -> new PacmanReleaseCandidate(storedDigest, identity,
                     staging.size(stagingId)))
                     .subscribeOn(Schedulers.boundedElastic())
-                    .flatMap(releaseCandidateStore::record);
+                    .flatMap(reservation::record);
             });
     }
 

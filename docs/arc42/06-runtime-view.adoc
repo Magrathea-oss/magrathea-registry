@@ -95,15 +95,16 @@ The delivered fail-closed precursor to ADR 013 runs as follows:
   `422 PACKAGE_INVALID` with the already-computed package Digest; corrupt Zstd, truncated,
   oversized-`.PKGINFO` and unsafe-identity shapes are also rejected before any candidate is
   retained.
-. `PacmanReleaseCandidateStore.findPackage` checks the inspected canonical identity first. If a
-  candidate already exists with the same Digest, the application reuses it without writing new
-  content. If an existing candidate has the same identity but a different Digest, the request
-  fails with `409 PACKAGE_CONFLICT` before `BlobStore` or the candidate store writes the new
-  submission. Otherwise the inspected valid package is replayed from `uploads/` through
-  `BlobStore.storeStreamed`, which stores immutable package content at its Digest address, and
-  `PacmanReleaseCandidateStore` records the inspected identity, package size and candidate
-  identifier under `release-candidates/`. A malformed archive or unsafe shape produces
-  `422 PACKAGE_INVALID` before either store writes; no candidate is retained for invalid content.
+. `PacmanReleaseCandidateStore.reserve` acquires an exclusive per-identity reservation before
+  the lookup and holds it through Blob persistence and candidate recording. The filesystem adapter
+  uses a process-local gate plus a filesystem lock, so concurrent submissions in this process or
+  across cooperating processes cannot replace the identity index. An existing candidate with the
+  same Digest is reused without writing content; a different Digest fails with
+  `409 PACKAGE_CONFLICT` before the losing package is stored as a Blob. Otherwise the inspected
+  valid package is replayed from `uploads/` through `BlobStore.storeStreamed` and the reservation
+  records its identity, size and candidate identifier under `release-candidates/`. A malformed
+  archive or unsafe shape produces `422 PACKAGE_INVALID` before either store writes; no candidate
+  is retained for invalid content.
 . The original staged cold stream is then offered to `PacmanPackageSigner`. The default deployment
   wires `UnavailablePacmanPackageSigner`, which returns a typed failure without signature bytes.
 . Asynchronous cleanup removes both transient files before the adapter answers

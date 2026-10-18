@@ -13,25 +13,14 @@ import reactor.core.publisher.Mono;
 public interface PacmanReleaseCandidateStore {
 
     /**
-     * Finds the package candidate already retained for an inspected canonical identity.
+     * Acquires an exclusive reservation for an inspected canonical package identity.
      *
-     * @param identity the canonical package identity to look up
-     * @return a {@code Mono} resolving to the existing candidate, or completing empty (0..1)
-     *         when the identity has no retained candidate
+     * <p>The reservation must remain exclusive across candidate lookup, Blob persistence and
+     * candidate recording, so concurrent conflicting submissions cannot retain losing Blob
+     * content or replace the identity index.</p>
+     *
+     * @param identity the canonical package identity to reserve
+     * @return a reservation that must be released on success, failure or cancellation
      */
-    Mono<PacmanReleaseCandidate> findPackage(PacmanPackageIdentity identity);
-
-    /**
-     * Records one package release candidate idempotently.
-     *
-     * <p>Identical content resolves to the same candidate. The same canonical identity with a
-     * different Digest fails with {@link PacmanReleaseCandidateConflictException} and neither
-     * candidate is overwritten. A failed or cancelled stream must not be recorded; the caller
-     * supplies only content whose Digest has already been computed and whose package identity
-     * has been inspected.</p>
-     *
-     * @param candidate the immutable candidate to persist
-     * @return a {@code Mono} resolving to the persisted candidate (0..1)
-     */
-    Mono<PacmanReleaseCandidate> record(PacmanReleaseCandidate candidate);
+    Mono<PacmanReleaseCandidateReservation> reserve(PacmanPackageIdentity identity);
 }

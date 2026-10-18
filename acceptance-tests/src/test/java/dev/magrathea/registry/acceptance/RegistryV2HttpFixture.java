@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /** Test-only, scenario-owned real HTTP boundary. No production beans are replaced. */
 final class RegistryV2HttpFixture implements AutoCloseable {
@@ -107,6 +108,22 @@ final class RegistryV2HttpFixture implements AutoCloseable {
 
     HttpResponse<byte[]> request(String method, String path) throws Exception {
         return request(method, path, new byte[0]);
+    }
+
+    CompletableFuture<HttpResponse<byte[]>> requestAsync(String method, String path, byte[] body,
+            String... headers) {
+        URI uri = endpoint.resolve(path);
+        if (!endpoint.getAuthority().equals(uri.getAuthority())
+                || !endpoint.getScheme().equals(uri.getScheme())) {
+            throw new AssertionError("Request would leave the local Registry: " + uri);
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
+            .method(method, body.length == 0 ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofByteArray(body));
+        if (headers.length != 0) {
+            builder.headers(headers);
+        }
+        return client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
     /**

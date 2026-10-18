@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.*;
 
@@ -75,6 +77,8 @@ public class PacmanHostedSteps {
     private String packageOnlyName;
     private String publisherSelectedName;
     private byte[] packageOnlyBytes;
+    private List<HttpResponse<byte[]>> concurrentPackageResponses = List.of();
+    private List<byte[]> concurrentPackageBodies = List.of();
 
     @Given("Repository {string} uses its default server signing policy")
     public void repositoryUsesDefaultServerSigningPolicy(String repository) throws Exception {
@@ -89,6 +93,75 @@ public class PacmanHostedSteps {
         packageOnlyPublish = registry.request("POST",
             "/repository/" + repositoryId + "/packages", pacmanFixture("x86_64"),
             "Content-Type", "application/octet-stream");
+    }
+
+    @When("two publishers concurrently submit different package bytes for one Pacman identity")
+    public void concurrentlySubmitDifferentPackagesForOneIdentity() throws Exception {
+        byte[] pkginfo = bytes("pkgname = magrathea-pacman-race\npkgver = 1.0.0-1\narch = x86_64\n");
+        concurrentPackageBodies = List.of(
+            syntheticPacman(pkginfo, contentOfMiB(2, 0x1111L)),
+            syntheticPacman(pkginfo, contentOfMiB(2, 0x2222L)));
+        String route = "/repository/" + repositoryId + "/packages";
+        CompletableFuture<HttpResponse<byte[]>> first = registry.requestAsync("POST", route,
+            concurrentPackageBodies.get(0), "Content-Type", "application/octet-stream");
+        CompletableFuture<HttpResponse<byte[]>> second = registry.requestAsync("POST", route,
+            concurrentPackageBodies.get(1), "Content-Type", "application/octet-stream");
+        CompletableFuture.allOf(first, second).join();
+        concurrentPackageResponses = List.of(first.join(), second.join());
+    }
+
+    @Then("one submission reaches the signing-unavailable boundary and one is rejected as an identity conflict")
+    public void concurrentSubmissionsHaveOneWinnerAndOneConflict() {
+        long unavailable = concurrentPackageResponses.stream()
+            .filter(response -> response.statusCode() == 503).count();
+        long conflict = concurrentPackageResponses.stream()
+            .filter(response -> response.statusCode() == 409).count();
+        equal(1L, unavailable, "concurrent submissions reaching signer");
+        equal(1L, conflict, "concurrent identity conflicts");
+    }
+
+    @And("both concurrent responses identify the same retained release candidate")
+    public void bothConcurrentResponsesIdentifySameCandidate() throws Exception {
+        HttpResponse<byte[]> unavailable = concurrentPackageResponses.stream()
+            .filter(response -> response.statusCode() == 503).findFirst().orElseThrow();
+        HttpResponse<byte[]> conflict = concurrentPackageResponses.stream()
+            .filter(response -> response.statusCode() == 409).findFirst().orElseThrow();
+        String winnerCandidate = jsonField(new String(unavailable.body(), StandardCharsets.UTF_8),
+            "releaseCandidateId");
+        String conflictCandidate = jsonField(new String(conflict.body(), StandardCharsets.UTF_8),
+            "releaseCandidateId");
+        equal(winnerCandidate, conflictCandidate, "candidate reported by concurrent responses");
+        int conflictIndex = concurrentPackageResponses.indexOf(conflict);
+        equal(digest(concurrentPackageBodies.get(conflictIndex)),
+            jsonField(new String(conflict.body(), StandardCharsets.UTF_8), "packageDigest"),
+            "rejected concurrent package digest");
+    }
+
+    @And("the concurrently rejected package bytes are not retained as a Blob")
+    public void concurrentlyRejectedPackageIsNotRetainedAsBlob() throws Exception {
+        HttpResponse<byte[]> conflict = concurrentPackageResponses.stream()
+            .filter(response -> response.statusCode() == 409).findFirst().orElseThrow();
+        String rejectedDigest = jsonField(new String(conflict.body(), StandardCharsets.UTF_8),
+            "packageDigest").substring("sha256:".length());
+        Path rejectedBlob = registry.dataDirectory().resolve("blobs").resolve(rejectedDigest);
+        if (Files.exists(rejectedBlob)) {
+            throw new AssertionError("Conflicting concurrent package Blob was retained: " + rejectedBlob);
+        }
+        String winnerCandidate = jsonField(new String(conflict.body(), StandardCharsets.UTF_8),
+            "releaseCandidateId").substring("sha256:".length());
+        if (!Files.isRegularFile(registry.dataDirectory().resolve("blobs").resolve(winnerCandidate))) {
+            throw new AssertionError("Winning package Blob is absent: " + winnerCandidate);
+        }
+    }
+
+    @And("exactly one release candidate document is retained")
+    public void exactlyOneReleaseCandidateDocumentIsRetained() throws Exception {
+        Path candidates = registry.dataDirectory().resolve("release-candidates");
+        try (var files = Files.list(candidates)) {
+            equal(1L, files.filter(Files::isRegularFile)
+                .filter(path -> path.getFileName().toString().endsWith(".json")).count(),
+                "retained release candidate documents");
+        }
     }
 
     @When("a publisher submits the real Pacman fixture for architecture {string} with HTTP filename {string}")
@@ -430,14 +503,25 @@ public class PacmanHostedSteps {
     }
 
     private byte[] syntheticPacman(byte[] pkginfo) throws Exception {
+        return syntheticPacman(pkginfo, new byte[0]);
+    }
+
+    private byte[] syntheticPacman(byte[] pkginfo, byte[] payload) throws Exception {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try (ZstdCompressorOutputStream zstd = new ZstdCompressorOutputStream(output);
                 TarArchiveOutputStream tar = new TarArchiveOutputStream(zstd)) {
-            TarArchiveEntry entry = new TarArchiveEntry(".PKGINFO");
-            entry.setSize(pkginfo.length);
-            tar.putArchiveEntry(entry);
+            TarArchiveEntry metadata = new TarArchiveEntry(".PKGINFO");
+            metadata.setSize(pkginfo.length);
+            tar.putArchiveEntry(metadata);
             tar.write(pkginfo);
             tar.closeArchiveEntry();
+            if (payload.length > 0) {
+                TarArchiveEntry packageFile = new TarArchiveEntry("usr/share/magrathea/race-payload");
+                packageFile.setSize(payload.length);
+                tar.putArchiveEntry(packageFile);
+                tar.write(payload);
+                tar.closeArchiveEntry();
+            }
             tar.finish();
         }
         return output.toByteArray();
@@ -499,9 +583,12 @@ public class PacmanHostedSteps {
     }
 
     private byte[] contentOfMiB(int mib) {
+        return contentOfMiB(mib, 0x5EED_5EEDL);
+    }
+
+    private byte[] contentOfMiB(int mib, long seed) {
         byte[] content = new byte[mib * 1048576];
-        java.util.Random random = new java.util.Random(0x5EED_5EEDL);
-        random.nextBytes(content);
+        new java.util.Random(seed).nextBytes(content);
         return content;
     }
 

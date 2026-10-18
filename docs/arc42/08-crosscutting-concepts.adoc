@@ -22,7 +22,9 @@ This chapter captures concepts that cut across the bounded contexts.
   A generated malformed matrix covers corrupt Zstd, truncated archive, oversized `.PKGINFO` and
   unsafe `.PKGINFO` identity fields, each rejected with typed `422` and its submitted Digest.
   A canonical identity with a different package Digest is rejected with `409 PACKAGE_CONFLICT`
-  before the new content is persisted.
+  before the new content is persisted. A per-identity reservation spans lookup, Blob persistence
+  and candidate recording; a process-local gate and filesystem lock preserve this rule for concurrent
+  submissions, so the losing package Blob is not retained.
 * **Pacman release signing (fail-closed boundary implemented; signing absent)** — a concrete
   Repository carries effective mode `SERVER` when the profile omits `signing`, or `DISABLED` only
   when `signing.mode: disabled` is explicit. `PacmanPackageSigner` carries only staged content and

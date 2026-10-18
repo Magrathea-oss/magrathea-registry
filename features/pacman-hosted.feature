@@ -149,6 +149,16 @@ Feature: Hosted Pacman repository publication and distribution
     And neither the publisher-selected nor canonical package path is visible
     And the rejected package-only publication leaves no staged content
 
+  @functional-requirement @partial @REQ-PAC-001
+  Scenario: Concurrent package submissions preserve one candidate per canonical identity
+    Given Repository "pacman-releases" uses its default server signing policy
+    When two publishers concurrently submit different package bytes for one Pacman identity
+    Then one submission reaches the signing-unavailable boundary and one is rejected as an identity conflict
+    And both concurrent responses identify the same retained release candidate
+    And the concurrently rejected package bytes are not retained as a Blob
+    And exactly one release candidate document is retained
+    And the rejected package-only publication leaves no staged content
+
   @non-functional-requirement @security @partial @REQ-PAC-001
   Scenario: Reject package-only publication when no server signing authority is configured
     Given Repository "pacman-releases" uses its default server signing policy

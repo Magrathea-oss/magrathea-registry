@@ -6,17 +6,26 @@ import dev.magrathea.registry.domain.Digest;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageIdentity;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidate;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateConflictException;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateReservation;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateStore;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Filesystem adapter for immutable package release candidates (REQ-PAC-001, ADR 013).
@@ -30,6 +39,8 @@ import java.security.MessageDigest;
  */
 public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleaseCandidateStore {
 
+    private static final Map<Path, LocalReservationGate> LOCAL_GATES = new HashMap<>();
+
     private final Path root;
     private final Path identityRoot;
     private final ObjectMapper objectMapper;
@@ -41,20 +52,72 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
     }
 
     @Override
-    public Mono<PacmanReleaseCandidate> findPackage(PacmanPackageIdentity identity) {
-        return Mono.fromCallable(() -> findBlocking(identity))
-            .subscribeOn(Schedulers.boundedElastic())
-            .flatMap(Mono::justOrEmpty);
-    }
-
-    @Override
-    public Mono<PacmanReleaseCandidate> record(PacmanReleaseCandidate candidate) {
-        return Mono.fromCallable(() -> recordBlocking(candidate))
+    public Mono<PacmanReleaseCandidateReservation> reserve(PacmanPackageIdentity identity) {
+        return Mono.fromCallable(() -> reserveBlocking(identity))
             .subscribeOn(Schedulers.boundedElastic());
     }
 
-    private PacmanReleaseCandidate findBlocking(PacmanPackageIdentity identity) throws IOException {
+    private PacmanReleaseCandidateReservation reserveBlocking(PacmanPackageIdentity identity)
+            throws IOException {
         Files.createDirectories(identityRoot);
+        Path lockPath = identityRoot.resolve(identityKey(identity) + ".lock");
+        LocalReservationGate gate = retainLocalGate(lockPath);
+        boolean semaphoreAcquired = false;
+        FileChannel channel = null;
+        FileLock fileLock = null;
+        try {
+            gate.semaphore.acquire();
+            semaphoreAcquired = true;
+            channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            fileLock = channel.lock();
+            return new FilesystemReservation(identity, lockPath, gate, channel, fileLock);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            releaseLocalGate(lockPath, gate);
+            throw new IOException("interrupted while reserving Pacman package identity", interrupted);
+        } catch (IOException | RuntimeException failure) {
+            try {
+                if (fileLock != null) {
+                    fileLock.release();
+                }
+            } catch (IOException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            try {
+                if (channel != null) {
+                    channel.close();
+                }
+            } catch (IOException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            } finally {
+                if (semaphoreAcquired) {
+                    gate.semaphore.release();
+                }
+                releaseLocalGate(lockPath, gate);
+            }
+            throw failure;
+        }
+    }
+
+    private static LocalReservationGate retainLocalGate(Path lockPath) {
+        synchronized (LOCAL_GATES) {
+            LocalReservationGate gate = LOCAL_GATES.computeIfAbsent(lockPath,
+                ignored -> new LocalReservationGate());
+            gate.references++;
+            return gate;
+        }
+    }
+
+    private static void releaseLocalGate(Path lockPath, LocalReservationGate gate) {
+        synchronized (LOCAL_GATES) {
+            gate.references--;
+            if (gate.references == 0) {
+                LOCAL_GATES.remove(lockPath, gate);
+            }
+        }
+    }
+
+    private PacmanReleaseCandidate findBlocking(PacmanPackageIdentity identity) throws IOException {
         Path identityIndex = identityIndex(identity);
         if (!Files.exists(identityIndex)) {
             return null;
@@ -167,6 +230,85 @@ public final class FilesystemPacmanReleaseCandidateStore implements PacmanReleas
         document.put("architecture", candidate.packageIdentity().architecture());
         document.put("packageSize", candidate.packageSize());
         return document;
+    }
+
+    private final class FilesystemReservation implements PacmanReleaseCandidateReservation {
+        private final PacmanPackageIdentity identity;
+        private final Path lockPath;
+        private final LocalReservationGate gate;
+        private final FileChannel channel;
+        private final FileLock fileLock;
+        private final AtomicBoolean released = new AtomicBoolean();
+
+        private FilesystemReservation(PacmanPackageIdentity identity, Path lockPath,
+                LocalReservationGate gate, FileChannel channel, FileLock fileLock) {
+            this.identity = identity;
+            this.lockPath = lockPath;
+            this.gate = gate;
+            this.channel = channel;
+            this.fileLock = fileLock;
+        }
+
+        @Override
+        public Mono<PacmanReleaseCandidate> findPackage() {
+            if (released.get()) {
+                return Mono.error(new IllegalStateException("Pacman identity reservation is released"));
+            }
+            return Mono.fromCallable(() -> findBlocking(identity))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(Mono::justOrEmpty);
+        }
+
+        @Override
+        public Mono<PacmanReleaseCandidate> record(PacmanReleaseCandidate candidate) {
+            if (released.get()) {
+                return Mono.error(new IllegalStateException("Pacman identity reservation is released"));
+            }
+            if (!identity.equals(candidate.packageIdentity())) {
+                return Mono.error(new IllegalArgumentException(
+                    "release candidate identity differs from its reservation"));
+            }
+            return Mono.fromCallable(() -> recordBlocking(candidate))
+                .subscribeOn(Schedulers.boundedElastic());
+        }
+
+        @Override
+        public Mono<Void> release() {
+            return Mono.fromRunnable(this::releaseBlocking)
+                .subscribeOn(Schedulers.boundedElastic()).then();
+        }
+
+        private void releaseBlocking() {
+            if (!released.compareAndSet(false, true)) {
+                return;
+            }
+            IOException failure = null;
+            try {
+                fileLock.release();
+            } catch (IOException releaseFailure) {
+                failure = releaseFailure;
+            }
+            try {
+                channel.close();
+            } catch (IOException closeFailure) {
+                if (failure == null) {
+                    failure = closeFailure;
+                } else {
+                    failure.addSuppressed(closeFailure);
+                }
+            } finally {
+                gate.semaphore.release();
+                releaseLocalGate(lockPath, gate);
+            }
+            if (failure != null) {
+                throw new UncheckedIOException("failed to release Pacman identity reservation", failure);
+            }
+        }
+    }
+
+    private static final class LocalReservationGate {
+        private final Semaphore semaphore = new Semaphore(1);
+        private int references;
     }
 
     private void writeAtomically(Path target, byte[] content) throws IOException {
