@@ -8,6 +8,7 @@ import dev.magrathea.registry.api.adapter.ProfileCompilationController;
 import dev.magrathea.registry.api.adapter.RegistryV2Controller;
 import dev.magrathea.registry.api.adapter.RevisionResolveController;
 import dev.magrathea.registry.application.HostedArtifactService;
+import dev.magrathea.registry.application.PacmanDistributionService;
 import dev.magrathea.registry.application.PacmanPublicationService;
 import dev.magrathea.registry.application.ProfileCompilationService;
 import dev.magrathea.registry.application.RegistryV2Service;
@@ -138,7 +139,12 @@ public class RegistryCompositionRoot {
     }
 
     @Bean
-    DistributionMirrorController distributionMirrorController(HostedArtifactService service,
+    PacmanDistributionService pacmanDistributionService(HostedArtifactService hostedArtifactService) {
+        return new PacmanDistributionService(hostedArtifactService);
+    }
+
+    @Bean
+    DistributionMirrorController distributionMirrorController(PacmanDistributionService service,
             ObjectMapper json) {
         return new DistributionMirrorController(service, json);
     }

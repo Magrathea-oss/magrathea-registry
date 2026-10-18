@@ -47,6 +47,14 @@ Feature: Hosted Pacman repository publication and distribution
     And a request for a package that is not published returns 404
 
   @functional-requirement @partial @REQ-PAC-001
+  Scenario: Serve an architecture-any package from the client architecture directory
+    Given Repository "pacman-releases" publishes the package "magrathea-pacman-fixture-1.0.0-1-any.pkg.tar.zst" for architecture "any"
+    And Repository "pacman-releases" publishes the package signature "magrathea-pacman-fixture-1.0.0-1-any.pkg.tar.zst.sig" for architecture "any"
+    When a Pacman client downloads the package for architecture "x86_64"
+    Then the Registry serves the published package bytes unchanged
+    And the Registry serves the published package signature bytes unchanged
+
+  @functional-requirement @partial @REQ-PAC-001
   Scenario: Serve a byte range of a published repository database
     Given Repository "pacman-releases" publishes the repository database "pacman-releases.db" for architecture "x86_64"
     When a Pacman client resumes the repository database download for architecture "x86_64" from byte 10

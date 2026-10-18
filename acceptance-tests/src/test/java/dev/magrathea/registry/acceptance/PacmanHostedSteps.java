@@ -819,7 +819,8 @@ public class PacmanHostedSteps {
         repositoryId = repository;
         architecture = arch;
         publishedPackage = file;
-        packageBytes = bytes("magrathea-registry-pacman-package");
+        packageBytes = arch.equals("any") ? pacmanFixture("any")
+            : bytes("magrathea-registry-pacman-package");
         publish(file, packageBytes);
     }
 

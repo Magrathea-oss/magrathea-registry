@@ -95,9 +95,10 @@ through `BlobStore.storeStreamed`, then recorded through `PacmanReleaseCandidate
 Reference, signature, database, file list or current pointer. Real `makepkg 7.1.0` fixtures qualify
 the `x86_64` and `any` canonical identity mappings; other architecture strings remain unqualified. An
 isolated native Pacman 7.1 probe installs an `any` package when the repository exposes it under the
-client's `os/x86_64` directory, while `.PKGINFO` still derives canonical identity `os/any`. The
-generated release set must therefore expose a client-architecture alias without changing package
-identity; supported-architecture policy and alias publication remain unimplemented.
+client's `os/x86_64` directory, while `.PKGINFO` still derives canonical identity `os/any`. The distribution route now resolves package and signature requests beneath a client-architecture
+path back to that canonical reference without changing package identity. Generated repository indexes
+must still include `any` packages for each supported client architecture; that index-generation and
+supported-architecture policy remain unimplemented.
 
 ### Signing is enabled by default and explicitly optional
 

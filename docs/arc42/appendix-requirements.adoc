@@ -3,7 +3,7 @@
 *Status: STALE INVENTORY — declared as debt R9 in
 link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
 generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
-hold 10 files and 97 scenarios, with the status split 14 `@implemented-and-validated`, 64
+hold 10 files and 98 scenarios, with the status split 14 `@implemented-and-validated`, 65
 `@partial`, 18 `@not-implemented`, and 1 `@config-only`. Sections A.1 to A.5, the declarations
 in A.6, and the
 totals in A.7 still describe that earlier 36-scenario state, except the current additions
@@ -469,10 +469,12 @@ complete server-managed Pacman publication scenarios record accepted ADR 013 int
 Pacman 7.1 probe against a `repo-add`-generated fixture repository refreshed the signed database
 and file index and installed the signed package, but it did not exercise Registry publication.
 The same probe established that an `any` package must be placed under the client's `os/x86_64`
-repository directory to install, while its inspected canonical identity path remains `os/any`;
-the generated release set therefore needs a separate client-architecture alias and a bounded
-supported-architecture policy. The other scenarios stay `@partial` until documentation and
-independent review are complete.
+repository directory to install, while its inspected canonical identity path remains `os/any`.
+A new Cucumber scenario proves that the distribution route resolves both package and detached
+signature requests under a client-architecture path back to the canonical `os/any` references.
+Generated repository indexes still need to include `any` packages for each supported architecture;
+that supported-architecture policy remains unimplemented. The other scenarios stay `@partial` until
+documentation and independent review are complete.
 
 Five newer scenarios are not A.8 additions because they extend requirements that predate the
 reconciliation: `Resume a hosted artifact download by byte range` in
@@ -488,7 +490,7 @@ validate only the compiled effective `server` default and explicit `disabled` mo
 as one `@config-only` scenario in the banner and is not signing or publication evidence.
 
 The current BDD project analyzer reports 298 Java step definitions and no ambiguity. The installed
-`validate-bdd-documentation.py` exits 1 with 87 duplicate-ID findings because 97 scenarios intentionally
+`validate-bdd-documentation.py` exits 1 with 88 duplicate-ID findings because 98 scenarios intentionally
 reuse ten parent `@REQ-*` identifiers for behavior facets of the same requirement; it reports no missing
 feature paths, stale summary counts or mutable C4 descriptions. The repository convention in
 link:08-crosscutting-concepts.adoc[08-crosscutting-concepts.adoc] permits that reuse, so the validator's

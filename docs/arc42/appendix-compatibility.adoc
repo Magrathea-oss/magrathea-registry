@@ -271,9 +271,11 @@ repository, keyring or file was touched. A separate offline Pacman 7.1 run again
 fixture repository with signed `.db`, `.files` and package artifacts also passed database and file
 index refresh, file listing and package installation under `SigLevel = Required`; this probe did
 not use Registry routes. Running the `any` fixture from `os/x86_64` also installed successfully for
-an `x86_64` client. The Registry currently derives the candidate's canonical path as `os/any`, so
-the generated release set must provide a client-architecture alias without changing package
-identity; that alias and the supported-architecture policy remain unimplemented.
+an `x86_64` client. The Registry derives the candidate's canonical path as `os/any`; the distribution route now
+resolves package and signature requests under a client-architecture directory back to that canonical
+reference. Generated repository indexes still need to include `any` packages for each supported
+client architecture, and that index-generation and supported-architecture policy remain
+unimplemented.
 
 The third Pacman slice covers byte ranges and serving memory. A `curl` probe against the packaged
 executable JAR (build `91f96de78f43b6c8…`) resumed a published repository database from byte 10 and
@@ -699,7 +701,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
-| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed-package matrix, package Digest computation, immutable release-candidate retention, candidate identity conflict and GnuPG package-signature verification with an ephemeral key execute. Missing server key fails closed; server-generated database/file-list signatures and release-set publication are not implemented | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed-package matrix, package Digest computation, immutable release-candidate retention, candidate identity conflict, GnuPG package-signature verification with an ephemeral key and an in-process route alias for `any` package/signature files execute. The alias maps client-architecture requests to canonical `os/any` references. Missing server key fails closed; server-generated database/file-list signatures and release-set publication are not implemented | yes (arbitrary Blob) |
 | **Hugging Face** | `huggingface_hub.hf_hub_download` | published model file `config.json` | **PASS** (exit 0) for the default-revision resolve download: the client sent exactly one `HEAD` then one `GET` on `/…/resolve/main/config.json`, both `200`, and the downloaded bytes were byte-identical; metadata, tree listing, commit and LFS write path are deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the

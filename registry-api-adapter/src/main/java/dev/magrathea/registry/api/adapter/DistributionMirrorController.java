@@ -2,8 +2,8 @@ package dev.magrathea.registry.api.adapter;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.magrathea.registry.application.HostedArtifactService;
-import dev.magrathea.registry.application.HostedArtifactStreamMetadata;
+import dev.magrathea.registry.application.PacmanDistributionArtifact;
+import dev.magrathea.registry.application.PacmanDistributionService;
 import dev.magrathea.registry.application.RepositoryNotFoundException;
 import dev.magrathea.registry.application.UnsupportedRepositoryKindException;
 import dev.magrathea.registry.domain.NativePath;
@@ -31,8 +31,9 @@ import java.util.Objects;
  *
  * <p>Thin adapter following {@code extract -> delegate -> response}: it extracts
  * the repository id, the architecture and the file name from the URL, delegates
- * the read to the {@link HostedArtifactService} use case at the Native Path
- * {@code os/{arch}/{file}}, and returns the stored bytes unchanged. The read path
+ * path resolution to {@link PacmanDistributionService} and returns the stored bytes
+ * unchanged. An architecture-{@code any} package can be served from its canonical
+ * {@code os/any} reference through a client-architecture URL. The read path
  * performs no transformation, no digest computation and no document generation,
  * and the adapter holds no repository logic.</p>
  *
@@ -65,10 +66,10 @@ public final class DistributionMirrorController {
 
     private static final DataBufferFactory BUFFERS = DefaultDataBufferFactory.sharedInstance;
 
-    private final HostedArtifactService service;
+    private final PacmanDistributionService service;
     private final ObjectMapper json;
 
-    public DistributionMirrorController(HostedArtifactService service, ObjectMapper json) {
+    public DistributionMirrorController(PacmanDistributionService service, ObjectMapper json) {
         this.service = Objects.requireNonNull(service, "service");
         this.json = Objects.requireNonNull(json, "json");
     }
@@ -86,8 +87,8 @@ public final class DistributionMirrorController {
             @RequestHeader(value = "Range", required = false) String range) {
         return Mono.defer(() -> {
             NativePath nativePath = new NativePath(List.of("os", architecture, file));
-            return service.readStreamMetadata(repository, nativePath)
-                .flatMap(metadata -> serve(repository, nativePath, metadata, range))
+            return service.resolve(repository, nativePath)
+                .flatMap(artifact -> serve(repository, artifact, range))
                 .defaultIfEmpty(notFound("MODEL_FILE_NOT_FOUND",
                     "no published file at '" + nativePath + "'"))
                 .onErrorResume(RepositoryNotFoundException.class,
@@ -98,21 +99,21 @@ public final class DistributionMirrorController {
             e -> Mono.just(invalidPath(e.getMessage())));
     }
 
-    private Mono<ResponseEntity<Flux<DataBuffer>>> serve(String repository, NativePath nativePath,
-            HostedArtifactStreamMetadata metadata, String range) {
-        ByteRange requested = ByteRange.of(range, metadata.size());
+    private Mono<ResponseEntity<Flux<DataBuffer>>> serve(String repository,
+            PacmanDistributionArtifact artifact, String range) {
+        ByteRange requested = ByteRange.of(range, artifact.metadata().size());
         return Mono.just(switch (requested.outcome()) {
-            case PARTIAL -> stream(repository, nativePath, requested.start(), requested.length(),
+            case PARTIAL -> stream(repository, artifact, requested.start(), requested.length(),
                 contentHeaders(requested.length(), requested.contentRange()), HttpStatus.PARTIAL_CONTENT);
             case UNSATISFIABLE -> notSatisfiable(requested.unqualifiedTotal());
-            case FULL -> stream(repository, nativePath, 0L, requested.total(),
+            case FULL -> stream(repository, artifact, 0L, requested.total(),
                 contentHeaders(requested.total(), null), HttpStatus.OK);
         });
     }
 
-    private ResponseEntity<Flux<DataBuffer>> stream(String repository, NativePath nativePath, long offset,
-            long length, HttpHeaders headers, HttpStatus status) {
-        Flux<DataBuffer> body = service.readStream(repository, nativePath, offset, length)
+    private ResponseEntity<Flux<DataBuffer>> stream(String repository, PacmanDistributionArtifact artifact,
+            long offset, long length, HttpHeaders headers, HttpStatus status) {
+        Flux<DataBuffer> body = service.readStream(repository, artifact, offset, length)
             .map(DistributionMirrorController::wrap);
         return new ResponseEntity<Flux<DataBuffer>>(body, headers, status);
     }
