@@ -12,10 +12,12 @@ repositories are deferred. Gherkin status: ten requirements and 97 scenarios —
 `@implemented-and-validated`, 64 `@partial`, 18 `@not-implemented`, and 1 `@config-only`
 (see the requirements appendix for the declared/observed reconciliation and the compatibility appendix for
 repository-type qualification). The approved protocol roadmap after Docker is Pacman, Hugging
-Face, Git LFS and Maven (compatibility appendix §B.4.2); the Pacman database and file-listing
-refresh and the package download and install facets are validated so far, the Hugging Face
-default-revision resolve download facet is validated so far, and the remaining Hugging Face,
-Git LFS and Maven protocol work remains unvalidated. Explicit resource-intensive Cucumber
+Face, Git LFS and Maven (compatibility appendix §B.4.2). Pacman has prior native-client evidence
+for manually published metadata and immutable paths; server-managed publication remains incomplete.
+A separate offline Pacman 7.1 probe against a GPG-signed fixture repository generated with `repo-add`
+refreshed its database and file index and installed the package, but did not exercise Registry
+publication. The Hugging Face default-revision resolve download facet is validated so far, and the
+remaining Hugging Face, Git LFS and Maven protocol work remains unvalidated. Explicit resource-intensive Cucumber
 qualifications publish, commit, read and resume 1200 MiB content under a 64 MiB maximum heap on
 the hosted and Registry V2 paths; they are excluded from the ordinary build. ADR 013 accepts a
 server-managed Pacman publication workflow: package-only submission, generated immutable release
@@ -24,7 +26,9 @@ switch. Profile compilation carries the effective `server` default or explicit `
 The package-only route stages bounded content, computes the Registry SHA-256 package Digest from
 the staged bytes, reads `.PKGINFO` from real `.pkg.tar.zst`
 fixtures, and derives package identity and canonical Native Path for both `x86_64` and `any`
-without using the HTTP filename. A malformed archive is rejected with typed `422 PACKAGE_INVALID`
+without using the HTTP filename. Native Pacman confirmed that an `any` package is downloaded from
+the client's `os/x86_64` directory; the canonical `os/any` identity therefore needs an architecture
+alias in the future generated release set, which remains unimplemented. A malformed archive is rejected with typed `422 PACKAGE_INVALID`
 and its computed Digest without retaining candidate content. Corrupt Zstd frames, truncated
 archives, oversized `.PKGINFO` entries and unsafe `.PKGINFO` identity fields are also rejected with
 typed `422` and their submitted Digest. A valid inspected package is stored

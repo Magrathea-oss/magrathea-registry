@@ -267,7 +267,13 @@ exactly `{repo}.db`, `{repo}.db.sig`, the package file and its `{pkg}.pkg.tar.zs
 the canonical non-root pattern above, and the package probe ran as the mapped root of an
 unprivileged user namespace (`unshare -r --map-root-user`), with every write
 confined to throwaway directories (root, database path, cache, keyring and log); no system
-repository, keyring or file was touched.
+repository, keyring or file was touched. A separate offline Pacman 7.1 run against a `repo-add`
+fixture repository with signed `.db`, `.files` and package artifacts also passed database and file
+index refresh, file listing and package installation under `SigLevel = Required`; this probe did
+not use Registry routes. Running the `any` fixture from `os/x86_64` also installed successfully for
+an `x86_64` client. The Registry currently derives the candidate's canonical path as `os/any`, so
+the generated release set must provide a client-architecture alias without changing package
+identity; that alias and the supported-architecture policy remain unimplemented.
 
 The third Pacman slice covers byte ranges and serving memory. A `curl` probe against the packaged
 executable JAR (build `91f96de78f43b6c8…`) resumed a published repository database from byte 10 and

@@ -8,6 +8,7 @@ Feature: Hosted Pacman repository publication and distribution
 
   Rules:
   - A hosted Repository serves a published file at the distribution mirror layout {repository}/os/{arch}/{file}.
+  - A package whose inspected architecture is `any` keeps its canonical identity under `os/any` and is also reachable under each configured client architecture directory used by generated repository metadata.
   - A published file is served unchanged: the read path returns exactly the published bytes.
   - A byte range of a published file is served with 206 partial content and the exact requested bytes, so a client can resume a partially transferred file.
   - A hosted artifact is published from a streamed request body, so content larger than the in-memory request body limit is accepted without materializing it.

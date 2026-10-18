@@ -465,8 +465,14 @@ candidate indexes, configured legacy-index migration with fail-closed behavior w
 absent, GPG package signing with an ephemeral external keyring, missing-key failure without key-id
 disclosure, transient-file cleanup and absence of visible unsigned output. The three
 complete server-managed Pacman publication scenarios record accepted ADR 013 intent and remain
-`@not-implemented`; an accepted decision is not implementation evidence. The other scenarios stay
-`@partial` until documentation and independent review are complete.
+`@not-implemented`; an accepted decision is not implementation evidence. An isolated offline
+Pacman 7.1 probe against a `repo-add`-generated fixture repository refreshed the signed database
+and file index and installed the signed package, but it did not exercise Registry publication.
+The same probe established that an `any` package must be placed under the client's `os/x86_64`
+repository directory to install, while its inspected canonical identity path remains `os/any`;
+the generated release set therefore needs a separate client-architecture alias and a bounded
+supported-architecture policy. The other scenarios stay `@partial` until documentation and
+independent review are complete.
 
 Five newer scenarios are not A.8 additions because they extend requirements that predate the
 reconciliation: `Resume a hosted artifact download by byte range` in
