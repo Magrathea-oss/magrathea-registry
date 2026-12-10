@@ -38,7 +38,7 @@ publication that leaves a pending Reference invisible. Neither forbids staging o
   observable at a content address. A staging entry that survives termination is removed by the
   existing startup recovery pass, which already deletes `blob-*` temporary files.
 * Accepted content is bounded by an **explicitly configured upload capacity**
-  (`registry.upload.max-size`, default 4 GiB) enforced by the `HostedArtifactService` use case:
+  (`registry.upload.max-size`, default 16 GiB) enforced by the `HostedArtifactService` use case:
   a declared `Content-Length` above the capacity is rejected before a single byte is staged, and
   a stream with no declared length is rejected at the emission that crosses the capacity. Either
   rejection publishes nothing — no Blob is committed and no Reference is created — and surfaces
@@ -67,6 +67,8 @@ publication that leaves a pending Reference invisible. Neither forbids staging o
   the buffered nor the streamed write performs `fsync` or a parent-directory `fsync`, so the full
   atomic-publication wording of ADR 002 is not implemented today. This is recorded as a
   documentation gap in the compatibility appendix (B.7) instead of being claimed as satisfied.
-* The declared capacity is a policy number in configuration, not an inferred limit: the shipped
-  `application.properties` records it, and the acceptance scenario lowers the codec limit and the
-  capacity together so the streamed behavior and the rejection are both observable.
+* The declared capacity is a policy number in configuration, not an inferred filesystem limit:
+  the shipped `application.properties` records a 16 GiB default, and the acceptance scenario
+  lowers the codec limit and the capacity together so the streamed behavior and rejection are
+  both observable. The original 4 GiB default was raised after a 7.82 GB Pacman archive was
+  successfully published and served on `.161`; the bound remains finite and operator-configurable.

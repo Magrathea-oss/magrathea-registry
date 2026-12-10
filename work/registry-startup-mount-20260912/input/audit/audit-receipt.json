@@ -1,0 +1,8 @@
+{
+  "commit": "a67e0b02fa0366e7506e8d9c5d262265c09ad362",
+  "jarSha256": "7be301a3021597215763031f50109f35d53117df4c881dabba83dc81d5b58b1a",
+  "cleanSourceTree": true,
+  "auditReportSha256": "3eb704094337dcef1a699de52b45401e10bd2a1bfddceb2bfa504fc4d8d04f0f",
+  "runtimeEvidenceSha256": "251e99848f7108fd0b30499359cde7cb0141aaeee773b7fdc7cc42780a0f266f",
+  "mountEvidenceSha256": "0d88d4474c23c017040cbd07afcfd73038060f50543a6a7de3421f968782a8af"
+}

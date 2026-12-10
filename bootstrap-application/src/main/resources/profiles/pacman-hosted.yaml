@@ -4,3 +4,4 @@ repository-kind: hosted
 protocol:
   checksum-sidecar-suffix: .sha256
   metadata-suffix: .metadata
+  publication-mode: package-only

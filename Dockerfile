@@ -12,8 +12,15 @@ WORKDIR /workspace
 COPY . .
 RUN mvn --no-transfer-progress -q package -pl bootstrap-application -am -DskipTests
 
-# Stage 2: minimal JRE runtime.
-FROM eclipse-temurin:21-jre
+# Stage 2: Java 21 runtime plus the native tools required by server-managed
+# Pacman publication. The signer still requires an externally mounted keyring.
+FROM archlinux:base AS runtime
+RUN pacman -Syu --noconfirm jre21-openjdk-headless pacman-contrib gnupg \
+    && pacman -Scc --noconfirm \
+    && command -v java \
+    && command -v repo-add \
+    && command -v gpg \
+    && java --version 2>&1 | grep -q '21'
 WORKDIR /opt/magrathea-registry
 COPY --from=build /workspace/bootstrap-application/target/bootstrap-application-*-executable.jar /opt/magrathea-registry/application.jar
 EXPOSE 8080

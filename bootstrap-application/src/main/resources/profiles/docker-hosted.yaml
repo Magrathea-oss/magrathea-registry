@@ -4,3 +4,5 @@ repository-kind: hosted
 protocol:
   checksum-sidecar-suffix: .sha256
   metadata-suffix: .metadata
+  api-capabilities:
+    - registry-v2

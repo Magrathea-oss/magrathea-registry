@@ -1,6 +1,11 @@
 package dev.magrathea.registry.application;
 
 import dev.magrathea.registry.domain.NativePath;
+import dev.magrathea.registry.repositoryapplication.BlobStore;
+import dev.magrathea.registry.repositoryapplication.PacmanCurrentRelease;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseAsset;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseSet;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseSetStore;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -10,33 +15,51 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Resolves Pacman distribution paths while preserving package identity.
- *
- * <p>A package whose inspected {@code .PKGINFO} architecture is {@code any} has the
- * canonical stored path {@code os/any/<filename>}. Pacman clients request package
- * archives beneath their configured client architecture, so this use case falls back
- * from an absent {@code os/<client-arch>/<filename>} reference to the canonical
- * {@code os/any/<filename>} reference for an {@code -any.pkg.tar.zst} package and its
- * detached signature. Other paths are resolved without aliasing.</p>
+ * Resolves Pacman distribution paths against the current immutable release set, while preserving
+ * a transitional direct-reference path for repositories that have not yet published a release set.
  */
 public final class PacmanDistributionService {
 
     private static final String PACKAGE_SUFFIX = ".pkg.tar.zst";
     private final HostedArtifactService hostedArtifacts;
+    private final PacmanReleaseSetStore releaseSets;
+    private final BlobStore blobs;
 
-    public PacmanDistributionService(HostedArtifactService hostedArtifacts) {
+    public PacmanDistributionService(HostedArtifactService hostedArtifacts,
+            PacmanReleaseSetStore releaseSets, BlobStore blobs) {
         this.hostedArtifacts = Objects.requireNonNull(hostedArtifacts, "hostedArtifacts");
+        this.releaseSets = Objects.requireNonNull(releaseSets, "releaseSets");
+        this.blobs = Objects.requireNonNull(blobs, "blobs");
     }
 
-    /**
-     * Resolves the requested Pacman mirror path to the reference that supplies its bytes.
-     *
-     * @param repositoryId mounted Repository id
-     * @param requestedPath requested {@code os/{client-architecture}/{filename}} path
-     * @return the content metadata and canonical source path, or empty if neither path is published
-     */
+    /** Resolves a client mirror path, pinning this response to the one current release revision read. */
     public Mono<PacmanDistributionArtifact> resolve(String repositoryId, NativePath requestedPath) {
         Objects.requireNonNull(requestedPath, "requestedPath");
+        return hostedArtifacts.requireHostedRepository(repositoryId)
+            .then(releaseSets.current(repositoryId))
+            .flatMap(current -> current.map(release -> resolveFromRelease(release, requestedPath))
+                .orElseGet(() -> resolveHostedReference(repositoryId, requestedPath)));
+    }
+
+    /** Streams the immutable Blob selected during resolution, so a pointer switch cannot change a range mid-request. */
+    public Flux<ByteBuffer> readStream(String repositoryId,
+            PacmanDistributionArtifact artifact, long offset, long length) {
+        Objects.requireNonNull(repositoryId, "repositoryId");
+        Objects.requireNonNull(artifact, "artifact");
+        return blobs.readStream(artifact.metadata().digest(), offset, length);
+    }
+
+    private Mono<PacmanDistributionArtifact> resolveFromRelease(PacmanCurrentRelease current,
+            NativePath requestedPath) {
+        PacmanReleaseSet releaseSet = current.releaseSet();
+        NativePath canonical = anyPackagePath(requestedPath).orElse(requestedPath);
+        return releaseSet.assetAt(canonical)
+            .map(asset -> Mono.just(asArtifact(asset)))
+            .orElseGet(Mono::empty);
+    }
+
+    private Mono<PacmanDistributionArtifact> resolveHostedReference(String repositoryId,
+            NativePath requestedPath) {
         return hostedArtifacts.readStreamMetadata(repositoryId, requestedPath)
             .map(metadata -> new PacmanDistributionArtifact(requestedPath, metadata))
             .switchIfEmpty(Mono.defer(() -> anyPackagePath(requestedPath)
@@ -45,11 +68,9 @@ public final class PacmanDistributionService {
                 .orElseGet(Mono::empty)));
     }
 
-    /** Reads bytes from the resolved immutable source path. */
-    public Flux<ByteBuffer> readStream(String repositoryId,
-            PacmanDistributionArtifact artifact, long offset, long length) {
-        Objects.requireNonNull(artifact, "artifact");
-        return hostedArtifacts.readStream(repositoryId, artifact.sourcePath(), offset, length);
+    private PacmanDistributionArtifact asArtifact(PacmanReleaseAsset asset) {
+        return new PacmanDistributionArtifact(asset.path(),
+            new HostedArtifactStreamMetadata(asset.digest(), asset.size()));
     }
 
     private Optional<NativePath> anyPackagePath(NativePath requestedPath) {

@@ -1,0 +1,98 @@
+[
+  {
+    "kind": "archive-variant",
+    "source": "/home/paperboy/workspace/projects/magrathea/registry/bootstrap-application/target/bootstrap-application-0.1.0-SNAPSHOT-executable.jar",
+    "copy": "/tmp/magrathea-registry-audit-UoC2kL/configuration-audit.jar",
+    "sourceSha256": "7be301a3021597215763031f50109f35d53117df4c881dabba83dc81d5b58b1a",
+    "copySha256": "37d6c85620ee21e5f02cbfa608466440a3dcfe4174efcd0e6c6891657cd73148",
+    "changedExistingEntries": [],
+    "addedProfileConfigs": {
+      "audit-one": [
+        "audit-one",
+        "public-one",
+        "hosted"
+      ],
+      "audit-two": [
+        "audit-two",
+        "public-two",
+        "hosted"
+      ],
+      "collision-a": [
+        "audit-collision",
+        "collision-first",
+        "hosted"
+      ],
+      "collision-b": [
+        "audit-collision",
+        "collision-second",
+        "hosted"
+      ],
+      "missing-proxy-inputs": [
+        "audit-proxy",
+        "proxy-path",
+        "proxy"
+      ]
+    }
+  },
+  {
+    "kind": "startup",
+    "mountedLog": [
+      "2026-09-12T01:17:08.718+02:00  INFO 788772 --- [           main] d.m.r.b.BundledRepositoryComposer        : Mounted 30 repositories from bundled profiles: [oci-releases, cocoapods-releases, conan-releases, apt-get-releases, audit-one, cargo-releases, composer-releases, git-lfs-releases, go-modules-releases, gradle-releases, helm-charts-releases, huggingface-releases, audit-proxy, npm-releases, p2-releases, r-releases, rubygems-releases, terraform-releases, ansible-releases, conda-releases, nuget-releases, team-releases, yum-releases, docker-releases, pacman-releases, pypi-releases, audit-two, audit-collision, pub-flutter-releases, audit-collision]"
+    ]
+  },
+  {
+    "label": "first-via-id",
+    "path": "/v2/audit-one/sample/blobs/uploads/",
+    "status": 202,
+    "body": "",
+    "headers": {
+      "Location": "/v2/audit-one/sample/blobs/uploads/1959480e-7210-4184-8bae-821e422c1e2b",
+      "content-length": "0",
+      "connection": "close"
+    }
+  },
+  {
+    "label": "second-via-id",
+    "path": "/v2/audit-two/sample/blobs/uploads/",
+    "status": 202,
+    "body": "",
+    "headers": {
+      "Location": "/v2/audit-two/sample/blobs/uploads/9436b7b8-96f6-4915-bae3-2e8c63d50259",
+      "content-length": "0",
+      "connection": "close"
+    }
+  },
+  {
+    "label": "first-via-native-path",
+    "path": "/v2/public-one/sample/blobs/uploads/",
+    "status": 500,
+    "body": "{\"timestamp\":\"2026-09-11T23:17:09.081+00:00\",\"path\":\"/v2/public-one/sample/blobs/uploads/\",\"status\":500,\"error\":\"Internal Server Error\",\"requestId\":\"db77245c-3\"}",
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "161",
+      "connection": "close"
+    }
+  },
+  {
+    "label": "second-via-native-path",
+    "path": "/v2/public-two/sample/blobs/uploads/",
+    "status": 500,
+    "body": "{\"timestamp\":\"2026-09-11T23:17:09.115+00:00\",\"path\":\"/v2/public-two/sample/blobs/uploads/\",\"status\":500,\"error\":\"Internal Server Error\",\"requestId\":\"9b38d362-4\"}",
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "161",
+      "connection": "close"
+    }
+  },
+  {
+    "label": "proxy-mounted-without-dependencies",
+    "path": "/v2/audit-proxy/sample/blobs/uploads/",
+    "status": 500,
+    "body": "{\"timestamp\":\"2026-09-11T23:17:09.122+00:00\",\"path\":\"/v2/audit-proxy/sample/blobs/uploads/\",\"status\":500,\"error\":\"Internal Server Error\",\"requestId\":\"c1700359-5\"}",
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "162",
+      "connection": "close"
+    }
+  }
+]

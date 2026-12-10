@@ -14,7 +14,8 @@ import dev.magrathea.registry.repositoryapplication.RepositorySigningPolicy;
  * domain aggregate; a full Repository aggregate is a follow-up for {@code spec-driven}.
  * A Repository produced by compiling a Concrete Profile is mountable (REQ-PRO-001
  * scenario 2) and carries the {@link ProtocolBehavior} it selects from its bundled
- * abstract profile (REQ-MVN-001) and its effective {@link RepositorySigningPolicy}.
+ * abstract profile (REQ-MVN-001), including its executable API capabilities, and
+ * its effective {@link RepositorySigningPolicy}.
  * A proxy Repository carries its declared {@link Upstream} and {@link Cache}; hosted and group
  * Repositories carry {@code null} for both.</p>
  */

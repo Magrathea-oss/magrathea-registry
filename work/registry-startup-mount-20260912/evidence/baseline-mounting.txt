@@ -1,0 +1,188 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] Magrathea Registry                                                 [pom]
+[INFO] Magrathea Registry :: registry-domain                              [jar]
+[INFO] Magrathea Registry :: registry-repository-application              [jar]
+[INFO] Magrathea Registry :: registry-application                         [jar]
+[INFO] Magrathea Registry :: registry-infrastructure                      [jar]
+[INFO] Magrathea Registry :: registry-api-adapter                         [jar]
+[INFO] Magrathea Registry :: bootstrap-application                        [jar]
+[INFO] Magrathea Registry :: acceptance-tests                             [jar]
+[INFO] 
+[INFO] ----------< dev.magrathea.registry:magrathea-registry-parent >----------
+[INFO] Building Magrathea Registry 0.1.0-SNAPSHOT                         [1/8]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] ---------------< dev.magrathea.registry:registry-domain >---------------
+[INFO] Building Magrathea Registry :: registry-domain 0.1.0-SNAPSHOT      [2/8]
+[INFO]   from registry-domain/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.4.0:resources (default-resources) @ registry-domain ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-domain/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ registry-domain ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- javaspec:1.0.0-RC6:generate (generate-spec-support) @ registry-domain ---
+[INFO] javaspec: generated support for 10 specification(s) in /home/paperboy/workspace/projects/magrathea/registry/registry-domain/target/generated-sources/javaspec (support writes=0, prophecy writes=0).
+[INFO] 
+[INFO] --- resources:3.4.0:testResources (default-testResources) @ registry-domain ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-domain/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ registry-domain ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ registry-domain ---
+[INFO] 
+[INFO] -------< dev.magrathea.registry:registry-repository-application >-------
+[INFO] Building Magrathea Registry :: registry-repository-application 0.1.0-SNAPSHOT [3/8]
+[INFO]   from registry-repository-application/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.4.0:resources (default-resources) @ registry-repository-application ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-repository-application/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ registry-repository-application ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.4.0:testResources (default-testResources) @ registry-repository-application ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-repository-application/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ registry-repository-application ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ registry-repository-application ---
+[INFO] No tests to run.
+[INFO] 
+[INFO] ------------< dev.magrathea.registry:registry-application >-------------
+[INFO] Building Magrathea Registry :: registry-application 0.1.0-SNAPSHOT [4/8]
+[INFO]   from registry-application/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.4.0:resources (default-resources) @ registry-application ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-application/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ registry-application ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.4.0:testResources (default-testResources) @ registry-application ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-application/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ registry-application ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ registry-application ---
+[INFO] No tests to run.
+[INFO] 
+[INFO] -----------< dev.magrathea.registry:registry-infrastructure >-----------
+[INFO] Building Magrathea Registry :: registry-infrastructure 0.1.0-SNAPSHOT [5/8]
+[INFO]   from registry-infrastructure/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.4.0:resources (default-resources) @ registry-infrastructure ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-infrastructure/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ registry-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.4.0:testResources (default-testResources) @ registry-infrastructure ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-infrastructure/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ registry-infrastructure ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ registry-infrastructure ---
+[INFO] No tests to run.
+[INFO] 
+[INFO] ------------< dev.magrathea.registry:registry-api-adapter >-------------
+[INFO] Building Magrathea Registry :: registry-api-adapter 0.1.0-SNAPSHOT [6/8]
+[INFO]   from registry-api-adapter/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.4.0:resources (default-resources) @ registry-api-adapter ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-api-adapter/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ registry-api-adapter ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.4.0:testResources (default-testResources) @ registry-api-adapter ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/registry-api-adapter/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ registry-api-adapter ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ registry-api-adapter ---
+[INFO] No tests to run.
+[INFO] 
+[INFO] ------------< dev.magrathea.registry:bootstrap-application >------------
+[INFO] Building Magrathea Registry :: bootstrap-application 0.1.0-SNAPSHOT [7/8]
+[INFO]   from bootstrap-application/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.4.0:resources (default-resources) @ bootstrap-application ---
+[INFO] Copying 54 resources from src/main/resources to target/classes
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ bootstrap-application ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.4.0:testResources (default-testResources) @ bootstrap-application ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/bootstrap-application/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ bootstrap-application ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ bootstrap-application ---
+[INFO] No tests to run.
+[INFO] 
+[INFO] --------------< dev.magrathea.registry:acceptance-tests >---------------
+[INFO] Building Magrathea Registry :: acceptance-tests 0.1.0-SNAPSHOT     [8/8]
+[INFO]   from acceptance-tests/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.4.0:resources (default-resources) @ acceptance-tests ---
+[INFO] skip non existing resourceDirectory /home/paperboy/workspace/projects/magrathea/registry/acceptance-tests/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ acceptance-tests ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- resources:3.4.0:testResources (default-testResources) @ acceptance-tests ---
+[INFO] Copying 8 resources from ../features to target/test-classes
+[INFO] Copying 0 resource from src/test/resources to target/test-classes
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ acceptance-tests ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ acceptance-tests ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running dev.magrathea.registry.acceptance.RepositoryMountingCucumberIT
+[WARNING] Tests run: 6, Failures: 0, Errors: 0, Skipped: 2, Time elapsed: 0.226 s -- in dev.magrathea.registry.acceptance.RepositoryMountingCucumberIT
+[INFO] 
+[INFO] Results:
+[INFO] 
+[WARNING] Tests run: 6, Failures: 0, Errors: 0, Skipped: 2
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for Magrathea Registry 0.1.0-SNAPSHOT:
+[INFO] 
+[INFO] Magrathea Registry ................................. SUCCESS [  0.001 s]
+[INFO] Magrathea Registry :: registry-domain .............. SUCCESS [  0.397 s]
+[INFO] Magrathea Registry :: registry-repository-application SUCCESS [  0.014 s]
+[INFO] Magrathea Registry :: registry-application ......... SUCCESS [  0.010 s]
+[INFO] Magrathea Registry :: registry-infrastructure ...... SUCCESS [  0.073 s]
+[INFO] Magrathea Registry :: registry-api-adapter ......... SUCCESS [  0.018 s]
+[INFO] Magrathea Registry :: bootstrap-application ........ SUCCESS [  0.032 s]
+[INFO] Magrathea Registry :: acceptance-tests ............. SUCCESS [  0.571 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  1.256 s
+[INFO] Finished at: 2026-09-12T01:31:41+02:00
+[INFO] ------------------------------------------------------------------------

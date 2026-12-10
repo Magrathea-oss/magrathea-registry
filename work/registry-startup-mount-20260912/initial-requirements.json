@@ -1,0 +1,32 @@
+{
+  "baselineId": "MAGRT-REG-STARTUP-MOUNT-20260912",
+  "receiptVersion": 2,
+  "initialRevision": "a67e0b02fa0366e7506e8d9c5d262265c09ad362",
+  "sourceReceipt": {"path": "work/registry-startup-mount-20260912/input/initial-requirements-original.json", "sha256": "823003c4ece7635a0e133190af2da9013db18c7a6aad63a4d177ba4cef39ea46"},
+  "userIntent": "Continue remediation of the architectural and functional audit, preserving the profile-defined, package-manager-agnostic registry objective. Follow the active BDD workflow; do not turn remediation into a documentation project.",
+  "authorizations": ["User authorized proceeding after the audit", "User reiterated that the active workflow must be followed without a documentation detour", "User requires durable project-local requirements, receipts, evidence and progress; temporary storage is not an acceptable workflow foundation"],
+  "parentBaseline": {"path": "docs/baseline-v0.1-receipt.md", "sha256": "244f72bc4baf7fe324a61ca7160be061738cfb3f9018d167bd33a81c7f4641b7"},
+  "audit": {"path": "work/registry-startup-mount-20260912/input/audit/AUDIT.md", "sha256": "3eb704094337dcef1a699de52b45401e10bd2a1bfddceb2bfa504fc4d8d04f0f", "selectedFinding": "A4: production startup bypasses the validated mount boundary and accepts duplicate repository identifiers"},
+  "requirementId": "REQ-PRO-002",
+  "currentSlice": "Enforce duplicate Repository name rejection through the canonical mount boundary during actual bootstrap, before a usable registry is exposed.",
+  "acceptanceCriteria": [
+    {"id": "AC-STARTUP-01", "text": "Two bundled concrete profile documents declaring the same Repository identifier cause actual bootstrap startup to fail with a duplicate-mount diagnostic identifying that identifier; neither silent overwrite nor an accepted running registry is permitted."},
+    {"id": "AC-STARTUP-02", "text": "Startup composition invokes the canonical application mounting boundary rather than copying uniqueness or proxy domain policies into bootstrap or transport adapters."},
+    {"id": "AC-STARTUP-03", "text": "Existing hosted, proxy, duplicate-rejection and Maven acceptance behavior remains green. Valid bundled hosted startup remains usable; abstract profiles remain unmounted."},
+    {"id": "AC-STARTUP-04", "text": "A Cucumber regression executes the real bootstrap/configuration path, fails meaningfully before the production change, and passes afterward. A service-only assertion, mapped route, status-only smoke test or audit script alone does not close the slice."}
+  ],
+  "languageProfile": "JAVA",
+  "sourceLanguage": "JAVA",
+  "buildTool": "MAVEN",
+  "classification": "STORY_BDD",
+  "datasetMode": "NONE",
+  "qualityConstraints": ["Java 21 and existing Maven conventions", "No hand-written JUnit behavior tests", "Preserve reactive cardinality and domain purity; startup-boundary waiting is not request-chain blocking", "No new protocol controllers or technology-specific branches", "No database, new persistence pattern or new dependency", "Preserve existing tests and their assertions", "Fresh hash-bound Gherkin receipt, effective-glue inventory and meaningful RED before production edits", "Separate independent requirements-quality-reviewer PASS is required for closure", "Do not bypass any runtime tool guard", "Store all new workflow receipts, commands and verification evidence under work/registry-startup-mount-20260912; no new evidence in temporary directories"],
+  "sliceBudgets": {"activeScenarioCount": 1, "expandedCaseCountMax": 6, "newStepDefinitionCountMax": 4, "changedImplementationFileCountMax": 8},
+  "exclusionsForThisSlice": ["Public binding and profile protocol-engine implementation", "Compilation validation beyond what is necessary for startup duplicate mounting", "Group behavior", "Upload isolation, chunking, media type negotiation, manifest/tag lifecycle", "Cold-pull or full OCI conformance certification", "Broad documentation/matrix/wiki rewrite", "Dataset generation", "Committing or deploying changes"],
+  "documentationScope": "Only required bounded early architecture admission and post-slice status integration; reuse existing decisions, no new architecture design programme.",
+  "baselineEvidence": {
+    "testCompile": {"command": "JAVA_HOME=/usr/lib/jvm/java-21-openjdk PATH=/usr/lib/jvm/java-21-openjdk/bin:$PATH mvn -B -o test-compile", "exitCode": 0, "log": "work/registry-startup-mount-20260912/evidence/baseline-test-compile.txt", "sha256": "5fadd780f96bfe320535cc15720a8648247c2704444c8461b35888b5181bd0d0"},
+    "mounting": {"command": "JAVA_HOME=/usr/lib/jvm/java-21-openjdk PATH=/usr/lib/jvm/java-21-openjdk/bin:$PATH mvn -B -o -pl acceptance-tests -am test -Dtest=RepositoryMountingCucumberIT -Dsurefire.failIfNoSpecifiedTests=false", "exitCode": 0, "passed": 4, "skipped": 2, "log": "work/registry-startup-mount-20260912/evidence/baseline-mounting.txt", "sha256": "e9b0050a87436d37597adac9727c16a9a6f68259eaa187d1f4d84073beb2d346"}
+  },
+  "approvedChanges": [{"id": "CHANGE-001", "reason": "User requires restart-safe project-local workflow artifacts", "scope": "Evidence storage and resumability only; requirement intent and acceptance criteria unchanged", "migrationReceipt": "work/registry-startup-mount-20260912/evidence-relocation.json"}]
+}

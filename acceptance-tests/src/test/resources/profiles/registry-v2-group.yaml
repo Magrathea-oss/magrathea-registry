@@ -1,0 +1,6 @@
+id: registry-v2-group
+kind: concrete
+repository-kind: group
+native-path: registry-v2-group
+inherits:
+  - registry-v2-group-behavior

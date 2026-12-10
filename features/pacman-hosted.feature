@@ -27,9 +27,9 @@ Feature: Hosted Pacman repository publication and distribution
 
   @functional-requirement @partial @REQ-PAC-001
   Scenario: Serve a published repository database, its signature and its file listing
-    Given Repository "pacman-releases" publishes the repository database "pacman-releases.db" for architecture "x86_64"
-    And Repository "pacman-releases" publishes the detached signature "pacman-releases.db.sig" for architecture "x86_64"
-    And Repository "pacman-releases" publishes the file listing "pacman-releases.files" for architecture "x86_64"
+    Given Repository "pacman-transitional" publishes the repository database "pacman-transitional.db" for architecture "x86_64"
+    And Repository "pacman-transitional" publishes the detached signature "pacman-transitional.db.sig" for architecture "x86_64"
+    And Repository "pacman-transitional" publishes the file listing "pacman-transitional.files" for architecture "x86_64"
     When a Pacman client refreshes the repository database for architecture "x86_64"
     Then the Registry serves the published database bytes unchanged
     And the Registry serves the published detached signature bytes unchanged
@@ -38,9 +38,15 @@ Feature: Hosted Pacman repository publication and distribution
     And a Repository that is not mounted returns 404 instead of a server error
 
   @functional-requirement @partial @REQ-PAC-001
+  Scenario: Generate native database and file-list metadata for architecture-any packages
+    When the Registry generates Pacman metadata for an architecture-any package in Repository "pacman-releases"
+    Then the generated metadata for client architecture "x86_64" contains the architecture-any package and its file listing
+    And the generated metadata for client architecture "aarch64" contains the architecture-any package and its file listing
+
+  @functional-requirement @partial @REQ-PAC-001
   Scenario: Serve a published package and its detached signature
-    Given Repository "pacman-releases" publishes the package "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst" for architecture "x86_64"
-    And Repository "pacman-releases" publishes the package signature "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst.sig" for architecture "x86_64"
+    Given Repository "pacman-transitional" publishes the package "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst" for architecture "x86_64"
+    And Repository "pacman-transitional" publishes the package signature "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst.sig" for architecture "x86_64"
     When a Pacman client downloads the package for architecture "x86_64"
     Then the Registry serves the published package bytes unchanged
     And the Registry serves the published package signature bytes unchanged
@@ -48,15 +54,15 @@ Feature: Hosted Pacman repository publication and distribution
 
   @functional-requirement @partial @REQ-PAC-001
   Scenario: Serve an architecture-any package from the client architecture directory
-    Given Repository "pacman-releases" publishes the package "magrathea-pacman-fixture-1.0.0-1-any.pkg.tar.zst" for architecture "any"
-    And Repository "pacman-releases" publishes the package signature "magrathea-pacman-fixture-1.0.0-1-any.pkg.tar.zst.sig" for architecture "any"
+    Given Repository "pacman-transitional" publishes the package "magrathea-pacman-fixture-1.0.0-1-any.pkg.tar.zst" for architecture "any"
+    And Repository "pacman-transitional" publishes the package signature "magrathea-pacman-fixture-1.0.0-1-any.pkg.tar.zst.sig" for architecture "any"
     When a Pacman client downloads the package for architecture "x86_64"
     Then the Registry serves the published package bytes unchanged
     And the Registry serves the published package signature bytes unchanged
 
   @functional-requirement @partial @REQ-PAC-001
   Scenario: Serve a byte range of a published repository database
-    Given Repository "pacman-releases" publishes the repository database "pacman-releases.db" for architecture "x86_64"
+    Given Repository "pacman-transitional" publishes the repository database "pacman-transitional.db" for architecture "x86_64"
     When a Pacman client resumes the repository database download for architecture "x86_64" from byte 10
     Then the Registry serves the byte range from byte 10 with 206 partial content
     And the Registry reports the range as bytes 10-33 of the published database
@@ -68,7 +74,7 @@ Feature: Hosted Pacman repository publication and distribution
 
   @functional-requirement @partial @REQ-PAC-001
   Scenario: Publish a package beyond the in-memory body limit within a declared capacity limit
-    Given Repository "pacman-releases" accepts a streamed publication for architecture "x86_64"
+    Given Repository "pacman-transitional" accepts a streamed publication for architecture "x86_64"
     When a publisher publishes a 2 MiB package "magrathea-pacman-large-1.0.0-1-x86_64.pkg.tar.zst" for architecture "x86_64" through the hosted artifact route
     Then the Registry publishes the streamed package with the Registry-computed digest
     And the Registry serves the published package bytes unchanged
@@ -165,7 +171,14 @@ Feature: Hosted Pacman repository publication and distribution
     Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
     And the rejected response reports release candidate "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
     And the retained candidate identity index is rewritten in the legacy unscoped format
+    And a valid scoped replacement index exists beside the legacy index
     When the Registry restarts
+    Then the legacy Pacman identity index is migrated for Repository "pacman-releases"
+    And the retained candidate identity index is rewritten in the legacy unscoped format
+    And a corrupt scoped Pacman identity index is created beside the legacy index
+    When the Registry restarts with the corrupt scoped identity index
+    Then the Registry refuses migration and preserves both indexes and the candidate
+    When the corrupt scoped identity index is removed and the Registry restarts
     And a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
     Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
     And the rejected response reports release candidate "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
@@ -223,8 +236,8 @@ Feature: Hosted Pacman repository publication and distribution
     And the signing failure response does not expose GPG key identifiers
     And the rejected package-only publication leaves no staged content
 
-  @non-functional-requirement @security @partial @REQ-PAC-001
-  Scenario: Use the configured GPG authority before refusing incomplete publication
+  @non-functional-requirement @security @implemented-and-validated @REQ-PAC-001
+  Scenario: Publish a complete release with the default server signing policy
     Given Repository "pacman-releases" uses an ephemeral GPG signing authority
     When the signing authority signs the x86_64 package fixture as independent chunks
     Then the detached package signature verifies with the exported public key
@@ -232,23 +245,36 @@ Feature: Hosted Pacman repository publication and distribution
     Then the rotated detached signature verifies with the exported public key
     And the package signing key generation changes
     When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
-    Then the Registry rejects the package-only publication with 501 and a typed incomplete-publication error
+    Then the Registry publishes a complete signed release and serves all generated assets
+    And a stale current-release revision cannot replace the visible release
+    And an identical package retry leaves the current release revision unchanged
     And the release candidate document is persisted under package digest "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
     And the rejected package-only publication leaves no staged content
 
   @non-functional-requirement @security @partial @REQ-PAC-001
   Scenario: Reject package-only publication when no server signing authority is configured
     Given Repository "pacman-releases" uses its default server signing policy
-    And Repository "pacman-releases" publishes the repository database "pacman-releases.db" for architecture "x86_64"
     When a publisher submits only package "magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst" through the server-managed publication route
     Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
-    And the previously published repository database remains unchanged
+    And no previously published repository database exists
     And no unsigned package or detached signature from the rejected submission is visible
+    And the rejected package-only publication leaves no staged content
+
+  @non-functional-requirement @security @implemented-and-validated @REQ-PAC-001
+  Scenario: Require an explicit operation when the configured server key has rotated
+    Given Repository "pacman-releases" uses an ephemeral GPG signing authority
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete signed release and serves all generated assets
+    And the authority rotates and signs the same fixture with a new key generation
+    When the Registry restarts with the rotated signing authority
+    And a publisher submits a new package named "magrathea-next" through the server-managed publication route
+    Then the Registry rejects the publication because signing-generation change needs an explicit operation
+    And the current signed release remains unchanged and the rejected package is not visible
     And the rejected package-only publication leaves no staged content
 
   @non-functional-requirement @operational @large-qualification @partial @REQ-PAC-001
   Scenario: Qualify a 1200 MiB package on the streamed hosted route
-    Given Repository "pacman-releases" accepts a 1200 MiB qualification package for architecture "x86_64" under a 64 MiB maximum heap
+    Given Repository "pacman-transitional" accepts a 1200 MiB qualification package for architecture "x86_64" under a 64 MiB maximum heap
     When a publisher streams the qualification package "magrathea-rocm-scale-1200mib.pkg.tar.zst" through the hosted artifact route
     Then the Registry publishes the qualification package with its Registry-computed digest
     And the Registry serves the 1200 MiB qualification package bytes unchanged
@@ -257,37 +283,220 @@ Feature: Hosted Pacman repository publication and distribution
     Then the Registry still serves the qualification package range from byte 1073741824 unchanged
     And the qualification leaves no staged upload files
 
-  @functional-requirement @not-implemented @REQ-PAC-001
-  Scenario: Publish a package as a complete server-managed signed release by default
-    Given Repository "pacman-releases" omits a signing-policy override and has a current release
-    When a publisher submits only package "magrathea-server-managed-1.0.0-1-x86_64.pkg.tar.zst"
-    Then the Registry creates the package detached signature with the Repository package-signing authority
-    And the Registry generates and signs the database and file listing for a new immutable release set
-    And the Registry atomically makes the complete generated release current
-    And the previously current release remains visible until that switch succeeds
+  @non-functional-requirement @operational @large-qualification @partial @REQ-PAC-001
+  Scenario: Qualify a 1200 MiB package-only generated release under bounded memory
+    Given Pacman Repository "pacman-unsigned" accepts a 1200 MiB package-only qualification payload under a 64 MiB maximum heap
+    When a publisher streams the generated Pacman qualification package to the package-only route
+    Then the Registry publishes the generated Pacman release with its computed digest and inspected identity
+    And the Registry serves the generated Pacman package bytes unchanged
+    And the generated database and file listing index the large Pacman payload
+    And the Registry serves the generated Pacman package range from byte 1073741824 to the end unchanged
+    When the Registry restarts over the generated Pacman release qualification data
+    Then after restart the Registry serves the generated Pacman package range from byte 1073741824 unchanged
+    And the generated-release qualification leaves no transient package staging files
 
-  @functional-requirement @not-implemented @REQ-PAC-001
-  Scenario: Publish an unsigned server-managed release only when explicitly configured
-    Given Repository "pacman-unsigned" explicitly disables server signing and has a current release
-    When a publisher submits only package "magrathea-unsigned-1.0.0-1-x86_64.pkg.tar.zst"
-    Then the Registry generates the database and file listing for a new immutable release set
-    And the generated release contains no package, database or file-listing signature
-    And the Registry atomically makes the complete unsigned release current
+  @non-functional-requirement @operational @large-qualification @partial @REQ-PAC-001
+  Scenario: Qualify a signed package-only generated release under bounded memory
+    Given Pacman Repository "pacman-releases" accepts a 128 MiB signed package-only qualification payload under a 64 MiB maximum heap
+    When a publisher streams the generated Pacman qualification package to the package-only route
+    Then the Registry publishes the generated Pacman release with its computed digest and inspected identity
+    And the Registry serves the generated Pacman package bytes unchanged
+    And the generated database and file listing index the large Pacman payload
+    And the signed Pacman package and generated repository metadata signatures verify
+    And the Registry serves the generated Pacman package range from byte 104857600 to the end unchanged
+    When the Registry restarts over the generated Pacman release qualification data
+    Then after restart the Registry serves the generated Pacman package range from byte 104857600 unchanged
+    And the signed Pacman package and generated repository metadata signatures verify
+    And the generated-release qualification leaves no transient package staging files
 
-  @functional-requirement @partial @REQ-PAC-001
-  Scenario: Do not claim unsigned publication before complete release generation exists
+  @non-functional-requirement @operational @large-qualification @partial @REQ-PAC-001
+  Scenario: Qualify a signed 1200 MiB package-only generated release under bounded memory
+    Given Pacman Repository "pacman-releases" accepts a 1200 MiB signed package-only qualification payload under a 64 MiB maximum heap
+    When a publisher streams the generated Pacman qualification package to the package-only route
+    Then the Registry publishes the generated Pacman release with its computed digest and inspected identity
+    And the Registry serves the generated Pacman package bytes unchanged
+    And the generated database and file listing index the large Pacman payload
+    And the signed Pacman package and generated repository metadata signatures verify
+    And the Registry serves the generated Pacman package range from byte 1073741824 to the end unchanged
+    When the Registry restarts over the generated Pacman release qualification data
+    Then after restart the Registry serves the generated Pacman package range from byte 1073741824 unchanged
+    And the signed Pacman package and generated repository metadata signatures verify
+    And the generated-release qualification leaves no transient package staging files
+
+  @non-functional-requirement @operational @large-qualification @partial @REQ-PAC-001
+  Scenario: Qualify a signed 1536 MiB package-only generated release under bounded memory
+    Given Pacman Repository "pacman-releases" accepts a 1536 MiB signed package-only qualification payload under a 64 MiB maximum heap
+    When a publisher streams the generated Pacman qualification package to the package-only route
+    Then the Registry publishes the generated Pacman release with its computed digest and inspected identity
+    And the Registry serves the generated Pacman package bytes unchanged
+    And the generated database and file listing index the large Pacman payload
+    And the signed Pacman package and generated repository metadata signatures verify
+    And the Registry serves the generated Pacman package range from byte 1073741824 to the end unchanged
+    When the Registry restarts over the generated Pacman release qualification data
+    Then after restart the Registry serves the generated Pacman package range from byte 1073741824 unchanged
+    And the signed Pacman package and generated repository metadata signatures verify
+    And the generated-release qualification leaves no transient package staging files
+
+  @non-functional-requirement @operational @large-qualification @partial @REQ-PAC-001
+  Scenario: Reject an over-capacity package before generated-release staging
+    Given Pacman Repository "pacman-unsigned" rejects a 1200 MiB package-only qualification payload above an 1024 MiB capacity under a 64 MiB maximum heap
+    When a publisher attempts to stream the over-capacity Pacman qualification package
+    Then the generated-release route rejects the package with typed 413 before retaining or publishing it
+    And the generated-release qualification leaves no transient package staging files
+
+  @non-functional-requirement @operational @large-qualification @partial @REQ-PAC-001
+  Scenario: Reject an over-capacity package without Content-Length
+    Given Pacman Repository "pacman-unsigned" rejects a 16 MiB package-only qualification payload above an 8 MiB capacity under a 64 MiB maximum heap
+    When a publisher streams the over-capacity Pacman qualification package without Content-Length
+    Then the generated-release route rejects the package with typed 413 before retaining or publishing it
+    And the generated-release qualification leaves no transient package staging files
+
+  @non-functional-requirement @security @partial @REQ-PAC-001
+  Scenario: Reject package requests whose Content-Length does not match the body
+    Given Pacman Repository "pacman-unsigned" enforces an 8 MiB upload capacity
+    When a publisher sends an over-capacity package body with Content-Length 1 and then truncates a body whose declared Content-Length exceeds the capacity
+    Then neither mismatched Content-Length request retains a candidate or changes the current release
+
+  @functional-requirement @implemented-and-validated @REQ-PAC-001
+  Scenario: Publish a complete unsigned release only when explicitly configured
     Given Repository "pacman-unsigned" explicitly disables server signing
     When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
-    Then the Registry rejects the package-only publication with 501 and a typed incomplete-publication error
+    Then the Registry publishes a complete unsigned release and serves generated assets
+    And the unsigned release exposes no detached signature assets
     And the rejected package-only publication leaves no staged content
-    And no release candidate document is persisted under package digest "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
-    And neither the publisher-selected nor canonical package path is visible
 
-  @non-functional-requirement @security @not-implemented @REQ-PAC-001
-  Scenario: Keep the current release when the default signing authority is unavailable
-    Given Repository "pacman-releases" uses default server signing and has a current release
-    And its package-signing authority is unavailable
-    When a publisher submits only package "magrathea-signing-failure-1.0.0-1-x86_64.pkg.tar.zst"
-    Then the Registry rejects the publication with a typed signing-unavailable error
-    And the previously current release remains current
-    And no unsigned package or generated metadata from the rejected publication is visible
+  @non-functional-requirement @resilience @implemented-and-validated @REQ-PAC-001
+  Scenario: Do not expose a candidate when native metadata generation is unavailable
+    Given Repository "pacman-unsigned" explicitly disables signing and has no repo-add executable
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry rejects Pacman metadata generation with a typed 503 error
+    And the release candidate document is persisted under package digest "sha256:fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857"
+    And no previously published repository database exists
+    And no unsigned package or detached signature from the rejected submission is visible
+    And the rejected package-only publication leaves no staged content
+
+  @functional-requirement @implemented-and-validated @REQ-PAC-001
+  Scenario: Index an architecture-any package for every configured client architecture
+    Given Repository "pacman-unsigned" explicitly disables server signing and supports architectures "x86_64,aarch64"
+    When a publisher submits the real Pacman fixture for architecture "any" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete unsigned release and serves generated assets
+    And the any package is available under client architecture "aarch64" and its generated index
+    And the unsigned release exposes no detached signature assets
+
+  @functional-requirement @implemented-and-validated @REQ-PAC-001
+  Scenario: Resume a generated current-release database after Registry restart
+    Given Repository "pacman-unsigned" explicitly disables server signing
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete unsigned release and serves generated assets
+    When the current unsigned release database is downloaded with a byte range after restart
+    Then the Registry serves the byte range from byte 10 with 206 partial content
+    And the Registry reports the current-release range against the published database length
+    And the Registry serves the requested byte range bytes unchanged
+    And the current release package remains available after restart
+
+  @functional-requirement @implemented-and-validated @REQ-PAC-001
+  Scenario: Reject direct Native Path writes to a package-only Pacman Repository
+    Given Repository "pacman-releases" uses its default server signing policy
+    When a publisher attempts a direct Native Path write to "pacman-releases.db"
+    Then the Registry rejects direct Pacman publication with 403 and a typed Registry-owned-path error
+    And the current-release pointer remains inaccessible to hosted artifact reads
+
+  @non-functional-requirement @security @implemented-and-validated @REQ-PAC-001
+  Scenario: Preserve the current release when a later signing attempt fails after restart
+    Given Repository "pacman-releases" uses an ephemeral GPG signing authority
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete signed release and serves all generated assets
+    When the Registry restarts without its configured GPG signing authority
+    And a publisher submits a new package named "magrathea-next" through the server-managed publication route
+    Then the Registry rejects the package-only publication with 503 and a typed signing-unavailable error
+    And the current signed release remains unchanged and the rejected package is not visible
+    And the rejected package-only publication leaves no staged content
+
+  @non-functional-requirement @consistency @partial @REQ-PAC-001
+  Scenario: Concurrent server-managed publications keep the current release complete
+    Given Repository "pacman-releases" uses an ephemeral GPG signing authority
+    When two publishers concurrently submit packages with different Pacman identities
+    Then the concurrent publication result is one complete release with every accepted package and both retained candidates
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Retain the previous immutable release and assets after publication
+    Given Repository "pacman-releases" uses an ephemeral GPG signing authority
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete signed release and serves all generated assets
+    When a publisher submits a new package named "magrathea-next" through the server-managed publication route
+    Then the Registry publishes a new complete release and retains the previous generation and its assets for rollback
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Fail closed when the current immutable release document is corrupt
+    Given Repository "pacman-unsigned" explicitly disables server signing
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete unsigned release and serves generated assets
+    When the current immutable release document is corrupted and the Registry restarts
+    Then distribution reads fail closed with typed 503 and the candidate remains retained
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Cancel an incomplete package-only upload and clean its staging
+    Given Repository "pacman-releases" uses its default server signing policy
+    When a publisher cancels a package-only request after the Registry has staged request bytes
+    Then cancellation removes the staged upload without retaining a candidate or changing the current release
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Cancel publication during native metadata generation and recover its workspace
+    Given Repository "pacman-unsigned" explicitly disables server signing
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete unsigned release and serves generated assets
+    When the Registry restarts with a pausing repo-add executable
+    And a publisher cancels a new package publication after native metadata generation starts
+    Then cancellation terminates repo-add, removes the metadata workspace, retains the candidate, and preserves the current release
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Cancel publication while generated metadata is being stored as an immutable Blob
+    Given Repository "pacman-unsigned" has a current release and a controlled large metadata generator
+    When a publisher cancels publication while a generated metadata Blob is being staged
+    Then cancellation removes partial metadata storage and workspace, retains the candidate, and preserves the current release
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Cancel package-only publication while GPG signing is active
+    Given Repository "pacman-releases" uses an ephemeral GPG authority with a controllable signing process
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete signed release and serves all generated assets
+    When a publisher cancels package publication while the GPG signer is active
+    Then cancellation terminates the GPG signer, retains the candidate, and preserves the current release
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Cancel package-only publication while generated metadata is being signed
+    Given Repository "pacman-releases" uses an ephemeral GPG authority with a controllable signing process
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete signed release and serves all generated assets
+    When a publisher cancels package publication while generated metadata signing is active
+    Then cancellation terminates the GPG signer, retains the candidate, and preserves the current release
+
+  @non-functional-requirement @consistency @partial @REQ-PAC-001
+  Scenario: Cancel publication while the atomic current-pointer switch is staged
+    Given Repository "pacman-unsigned" explicitly disables server signing
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete unsigned release and serves generated assets
+    When a publisher cancels a new release while the current-pointer switch is waiting for its commit claim
+    Then cancellation removes the uncommitted pointer staging, retains the candidate, and preserves the current release
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Recover an uncommitted current-pointer reference session after Registry restart
+    Given Repository "pacman-unsigned" explicitly disables server signing
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete unsigned release and serves generated assets
+    When the Registry restarts with an uncommitted current-pointer reference session
+    Then startup recovery removes the uncommitted pointer session and stale claim while preserving the current release
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Startup recovery does not remove another live Registry instance's staging
+    Given Repository "pacman-unsigned" explicitly disables server signing
+    When another Registry instance starts while staged Blob, reference and Upload Session files exist
+    Then its startup recovery preserves all staging owned by the active instance
+
+  @non-functional-requirement @resilience @partial @REQ-PAC-001
+  Scenario: Recover a partial immutable Blob write after Registry restart
+    Given Repository "pacman-unsigned" explicitly disables server signing
+    When a publisher submits the real Pacman fixture for architecture "x86_64" with HTTP filename "publisher-choice.pkg.tar.zst"
+    Then the Registry publishes a complete unsigned release and serves generated assets
+    When a partial streamed Blob temporary file remains before Registry restart
+    Then startup recovery removes the partial Blob temporary file and preserves the current release

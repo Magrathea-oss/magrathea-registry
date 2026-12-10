@@ -18,6 +18,7 @@ public class RegistryV2VersionSteps {
     private final List<HttpResponse<byte[]>> responses = new ArrayList<>();
     private HttpResponse<byte[]> catalog;
     private final List<HttpResponse<byte[]>> catalogPages = new ArrayList<>();
+    private HttpResponse<byte[]> repositoryResponse;
 
     @Given("the Registry V2 API has mounted Repository {string}")
     public void runningRegistry(String repositoryId) throws Exception {
@@ -46,14 +47,15 @@ public class RegistryV2VersionSteps {
         catalog = registry.request("GET", "/v2/_catalog");
     }
 
-    @Then("the catalog lists mounted Repositories only, once each, in lexical order")
+    @Then("the catalog lists only Repositories declaring the Registry V2 capability")
     public void catalogRepositories() throws Exception {
         status(catalog, 200);
         List<String> listed = listedRepositories(catalog);
         equal(false, listed.isEmpty(), "non-empty catalog");
         equal(listed.size(), Set.copyOf(listed).size(), "each Repository listed once");
         equal(listed.stream().sorted().toList(), listed, "lexical Repository order");
-        equal(true, listed.contains("docker-releases"), "catalog includes the mounted Repository");
+        equal(List.of("docker-releases", "oci-releases"), listed,
+            "catalog includes only hosted Repositories with Registry V2 capability");
         for (String repository : listed) {
             registry.requireMounted(repository);
         }
@@ -76,6 +78,19 @@ public class RegistryV2VersionSteps {
         equal(false, next.getFirst().equals(listed.getFirst()), "continuation advances the catalog");
         status(registry.request("GET", "/v2/_catalog?n=0"), 400);
         status(registry.request("GET", "/v2/_catalog?n=1001"), 400);
+    }
+
+    @When("a client sends {string} to Registry V2 path {string}")
+    public void requestRepositoryOperation(String method, String path) throws Exception {
+        repositoryResponse = registry.request(method, "/v2/" + path);
+    }
+
+    @Then("the Registry responds {int} with Docker error code {string}")
+    public void repositoryError(int expectedStatus, String expectedCode) throws Exception {
+        status(repositoryResponse, expectedStatus);
+        var errors = new ObjectMapper().readTree(repositoryResponse.body()).path("errors");
+        equal(1, errors.size(), "Docker protocol error count");
+        equal(expectedCode, errors.get(0).path("code").asText(), "Docker protocol error code");
     }
 
     private List<String> listedRepositories(HttpResponse<byte[]> response) throws Exception {

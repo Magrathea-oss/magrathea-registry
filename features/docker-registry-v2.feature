@@ -7,7 +7,7 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
   So that a real docker push and docker pull work against hosted OCI repositories
 
   Rules:
-  - The Registry exposes the Docker Registry V2 API under the /v2/ base path for mounted hosted Repositories.
+  - The Registry exposes the Docker Registry V2 API under the /v2/ base path for hosted Repositories whose compiled profile declares the `registry-v2` API capability.
   - A Docker name maps to a hosted Repository: the first segment is the Repository name and the remainder is the image path within the Repository.
   - A Blob is immutable and Digest-addressed; the Registry computes the Digest from the content and never trusts a client-supplied one.
   - A Manifest is stored by image path and referenced by a Tag or Digest ref.
@@ -21,16 +21,34 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
   - Blob and Manifest reads return the Registry-computed content digest header and 404 when the address is absent.
   - A Blob read answers a partial Range request with 206, the exact requested span and the stored total in Content-Range; an unsatisfiable range answers 416 with that total, and a malformed range is ignored in favour of the whole Blob.
   - Tags list returns the Tags stored for the image path.
-  - The Registry catalog lists the mounted Repositories, paged with a bounded continuation.
+  - The Registry catalog lists only hosted Repositories with the `registry-v2` API capability, paged with a bounded continuation.
   - A Manifest reference may be removed by Tag or Digest address; the stored content stays addressable through any other reference.
   - A Blob address may be removed for one Repository image scope; the content-addressed bytes stay readable through any other scope that published them.
-  - A Manifest document is validated against the descriptors it declares: image descriptors must be published Blobs, index descriptors must be published Manifests, and a declared descriptor size must match the stored content length.
+  - A Manifest document is validated against its descriptors: image descriptors must be published Blobs, index descriptors must be published Manifests, declared sizes must match stored content lengths, and an index child media type must match the persisted child Manifest type.
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Ping the Registry V2 API version
     Given the Registry V2 API has mounted Repository "docker-releases"
     When a client checks both Registry V2 API base paths
     Then both API base paths advertise version "registry/2.0"
+
+  @functional-requirement @partial @REQ-OCI-001
+  Scenario Outline: Return a typed unknown-name error when a Docker name is not available
+    Given the Registry V2 API has mounted Repository "docker-releases"
+    When a client sends "<Method>" to Registry V2 path "<Path>"
+    Then the Registry responds 404 with Docker error code "NAME_UNKNOWN"
+
+    Examples:
+      | Method | Path                                                                                                    |
+      | GET    | missing-releases/image/blobs/sha256:0000000000000000000000000000000000000000000000000000000000000000 |
+      | GET    | missing-releases/image/tags/list                                                                        |
+      | POST   | missing-releases/image/blobs/uploads                                                                    |
+      | DELETE | missing-releases/image/manifests/latest                                                                 |
+      | GET    | registry-v2-group/image/blobs/sha256:0000000000000000000000000000000000000000000000000000000000000000 |
+      | GET    | team-releases/image/blobs/sha256:0000000000000000000000000000000000000000000000000000000000000000 |
+      | GET    | registry-v2-group/image/tags/list                                                                        |
+      | POST   | registry-v2-group/image/blobs/uploads                                                                    |
+      | DELETE | registry-v2-group/image/manifests/latest                                                                 |
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Upload a blob through the Registry V2 upload session
@@ -53,6 +71,12 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     When a client abandons that Upload Session after appending a chunk and a second Upload Session is started
     Then the Registry reclaims the staged bytes of the abandoned Upload Session
     And the abandoned Upload Session is unavailable to GET PATCH PUT and DELETE while its content stays unpublished
+
+  @non-functional-requirement @resilience @partial @REQ-OCI-001
+  Scenario: A sibling Registry does not reclaim a chunk while its body is in flight
+    Given an Upload Session for image "docker-releases/real-image" uses an immediate idle timeout
+    When a different Registry starts an Upload Session cleanup while a chunk body is in flight
+    Then the in-flight chunk completes and its Upload Session remains resumable
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Append a chunk beyond the in-memory body limit within a declared capacity
@@ -273,7 +297,7 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     Then the Registry publishes the exact Manifest by Tag and computed Digest
 
   @functional-requirement @consistency @partial @REQ-OCI-001
-  Scenario Outline: Reject an index Manifest whose child descriptor is unpublished or mis-sized
+  Scenario Outline: Reject an index Manifest with an unpublished, mis-sized or incompatible child descriptor
     Given an OCI Manifest with a stored config Blob for image "docker-releases/real-image"
     And that Manifest is also published at tag "1.0.0"
     When a client publishes an index Manifest whose child descriptor is <Descriptor> at ref "latest"
@@ -283,7 +307,31 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
       | Descriptor  |
       | unpublished |
       | mis-sized   |
-      | malformed   |
+      | malformed           |
+      | media-type-mismatch |
+      | invalid-media-type  |
+
+  @functional-requirement @security @partial @REQ-OCI-001
+  Scenario: Bound stored Manifest reads when an oversized document bypasses the V2 upload route
+    Given a Manifest document bound of 1 MiB for image "docker-releases/real-image"
+    When a client publishes an oversized Manifest through the hosted Native Path route
+    Then generic hosted publication may store it but Registry V2 rejects oversized GET and HEAD with typed 413
+
+  @functional-requirement @consistency @partial @REQ-OCI-001
+  Scenario Outline: Reject malformed Manifest document shapes
+    Given Registry V2 image "docker-releases/real-image" is ready for Manifest validation
+    When a client publishes malformed Manifest shape <Shape> at ref "latest"
+    Then the Registry rejects the Manifest as invalid without publishing any reference
+
+    Examples:
+      | Shape                |
+      | empty                |
+      | missing-schema       |
+      | missing-descriptors  |
+      | non-text-digest     |
+      | non-array-layers    |
+      | overflow-schema-version |
+      | trailing-json      |
 
   @functional-requirement @partial @REQ-OCI-001
   Scenario: Publish an index Manifest that references a published child Manifest
@@ -374,10 +422,10 @@ Feature: Docker Registry V2 protocol for hosted OCI repositories
     Then the Registry identifies the image and returns only Tags "1.0.0" and "latest"
 
   @functional-requirement @partial @REQ-OCI-001
-  Scenario: List the mounted Repositories in the catalog
+  Scenario: List only Docker and OCI Repositories in the Registry V2 catalog
     Given the Registry V2 API has mounted Repository "docker-releases"
     When a client lists the Registry catalog
-    Then the catalog lists mounted Repositories only, once each, in lexical order
+    Then the catalog lists only Repositories declaring the Registry V2 capability
     And the catalog pages with a bounded continuation
 
   @functional-requirement @partial @REQ-OCI-001

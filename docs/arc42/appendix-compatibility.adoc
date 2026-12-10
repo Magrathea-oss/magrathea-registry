@@ -11,9 +11,9 @@ catalogue. Both appendices are registered in the documentation index.
 
 The survey groups the requirements of every repository in the candidate list and checks them
 against what the registry already provides. The kernel never names a package manager (Maven,
-Docker, Git LFS, and so on): the repository type is declared **in the YAML profile**, not in
-code. Code exposes only `repository-kind` (hosted, proxy or group) plus a generic protocol
-(checksum sidecar and metadata suffix) carried by the profile.
+Docker, Git LFS, and so on): repository type is declared **in the YAML profile**, not in code.
+Compiled `ProtocolBehavior` carries generic document suffixes, hosted publication mode and API
+capabilities; protocol-specific layouts and metadata generation remain adapter behavior.
 
 Verification level matters, because the two levels below are distinct and were once conflated:
 
@@ -26,16 +26,15 @@ Verification level matters, because the two levels below are distinct and were o
 The compatibility tables in B.3 describe level 1. They must not be read as protocol
 qualification.
 
-== B.2 Current verification of implemented protocol facets (2026-09-14)
+== B.2 Current verification of implemented protocol facets (2026-10-21)
 
 *Status: `@partial`, not complete native qualification.*
 
-The living requirements are in link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] (`REQ-OCI-001`). All six
-original scenario identities execute, together with isolation, retry, cancellation, range,
-concurrency, representation, restart and conditional-update examples: **69 ordinary expanded
-V2 cases pass**. Two explicit resource-intensive 1200 MiB qualifications pass in their dedicated
-runner, for **71 expanded V2 cases** in all. Their status remains `@partial`; independent reviews
-are deferred until the end.
+The living requirements are in link:../../features/docker-registry-v2.feature[docker-registry-v2.feature]
+(`REQ-OCI-001`). The current focused runner executes **91 expanded V2 cases**: 89 ordinary cases
+pass; the two resource-intensive cases are skipped by that runner. The explicit 1200 MiB
+qualifications passed in their dedicated runner before the latest changes; they were not rerun in
+this increment. Their status remains `@partial`; independent reviews are deferred until the end.
 
 Validated application and HTTP behavior:
 
@@ -45,7 +44,7 @@ Validated application and HTTP behavior:
   PATCH chunk body are both streamed and staged on disk, the committed Digest is computed by
   streaming the staged content, and the staged resource is stored by streaming, so neither an
   accumulated session nor a monolithic upload needs a request-memory copy; accepted content is
-  bounded by the declared upload capacity `registry.upload.max-size` (default 4 GiB) rather
+  bounded by the declared upload capacity `registry.upload.max-size` (default 16 GiB) rather
   than by the codec limit
   (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010] and
   link:../adr/adr-011-streamed-upload-session-chunk-append.md[ADR 011], B.2.6).
@@ -67,8 +66,10 @@ Validated application and HTTP behavior:
   bytes past the declared capacity discards the session and answers `413 PAYLOAD_TOO_LARGE`
   without publishing anything. Staged bytes of an abandoned session are reclaimed when a new
   session starts after `registry.upload.session-idle-timeout` (default 15 minutes) has passed
-  without touching them, and the staging directory is emptied when the store is constructed,
-  because sessions do not survive a restart; a session whose staged bytes are gone answers
+  without touching them. Startup cleanup runs only while the corresponding exclusive OS lock is
+  held; a Registry that starts beside another live instance does not remove its staging, and the
+  process-lifetime shared lock is released when that instance closes or terminates. Sessions do
+  not survive a restart; a session whose staged bytes are gone answers
   `404` to `GET`, `PATCH`, `PUT` and `DELETE` (B.2.6).
 * A session is owned by one in-flight streamed write at a time. A chunk append claims the session
   the way a commit does, so a request that arrives while the claim is held answers `409` with the
@@ -79,9 +80,12 @@ Validated application and HTTP behavior:
   4 MiB) at the point its body arrives, so the route cannot be made to hold an arbitrary number
   of bytes: the emission that crosses the bound releases its buffer and cancels the rest of the
   request, and the rejection answers `413 PAYLOAD_TOO_LARGE` as the Registry's own error
-  document with nothing published. Below the bound the document is still materialized and
-  validated as a whole, because the published Digest is computed over the exact bytes and the
-  declared descriptors are resolved against the published references
+  document with nothing published. GET and HEAD first resolve the stored representation's size
+  and return the same typed `413` above the configured bound, before materializing its bytes; this
+  protects V2 reads even if a generic hosted Native Path write placed a large document under a
+  Manifest address. Below the bound the document is still materialized and validated as a whole,
+  because the published Digest is computed over the exact bytes and the declared descriptors are
+  resolved against the published references
   (link:../adr/adr-012-bounded-manifest-request-document.md[ADR 012], B.2.6).
 * Cross-repository Blob mount (`POST ...?mount=<digest>&from=<name>`) reuses a Digest the
   source Docker name publishes and adds only a repository/image-scoped reference for the
@@ -100,7 +104,10 @@ Validated application and HTTP behavior:
   length. Visibility is resolved through the published references before any content is stored
   or published; a rejected Manifest returns `400 MANIFEST_INVALID` and leaves no Tag, Digest or
   media-type reference behind, and a malformed descriptor Digest or a document that is not valid
-  JSON is rejected the same way. A document that declares no descriptor is accepted unchanged.
+  JSON is rejected the same way. A document that declares no descriptor is accepted unchanged. For index children, descriptor media
+  types are normalized and compared with the persisted child Manifest media type before parent
+  publication; a mismatch is rejected without publishing the parent. Legacy child Manifests without
+  a persisted media-type reference retain compatibility and cannot be cross-checked.
 * Conditional Tag updates, stale or conflicting update rejection without publishing the
   rejected Digest alias, current-revision identical publication, and retained earlier Digest
   references. This is current-state CAS, not event sourcing.
@@ -120,10 +127,14 @@ Validated application and HTTP behavior:
   any other Repository or image scope that published the same Digest keeps serving the same
   bytes. An absent address returns `404` with `BLOB_UNKNOWN` and removes nothing, and a
   malformed Digest address is rejected with `400` and `INVALID_PATH`.
-* `GET /v2/_catalog` lists the mounted Repositories, once each, in lexical order, with the
-  same bounded page size and a continuation `Link`. The catalog reflects the mounted
-  Repository set, not only repositories that already hold content, and it reads no
-  persistence store.
+* `GET /v2/_catalog` lists hosted Repositories whose compiled profile declares the
+  `registry-v2` API capability, once each, in lexical order, with the same bounded page size and
+  a continuation `Link`. The catalog includes capable Repositories with or without content and
+  reads no persistence store.
+* Registry V2 maps an unmounted Repository, a mounted non-hosted Repository, or a hosted Repository
+  without the API capability to the Distribution `NAME_UNKNOWN` error with `404`, rather than
+  leaking an internal server error or disclosing unsupported Repository names. Real HTTP cases
+  cover Blob, Tag, upload start and Manifest-delete routes for each category.
 * `GET /v2/{name}/blobs/{digest}` serves the stored Blob as a reactive `Flux<DataBuffer>` stream
   backed by a chunked Blob read, so the stored content is never materialized as a byte array on
   the serving path, and the response carries the stored content length together with the
@@ -163,7 +174,7 @@ Validated application and HTTP behavior:
 * `PUT /repository/{repo}/{*path}` publishes a hosted artifact from a streamed request body: the
   content is staged on disk and addressed by the Digest computed from the streamed bytes, so an
   accepted publication is bounded by the declared upload capacity `registry.upload.max-size`
-  (default 4 GiB) rather than by the in-memory request body size the buffered route needed, and an
+  (default 16 GiB) rather than by the in-memory request body size the buffered route needed, and an
   over-capacity publication answers `413` with the typed `PAYLOAD_TOO_LARGE` document and
   publishes nothing. A publication beyond the in-memory body limit was verified at 2 MiB with a
   1 MB codec limit, and a 120 MiB publication completed under a `-Xmx64m` maximum heap (B.2.2).
@@ -199,11 +210,15 @@ Validated application and HTTP behavior:
   revision are fixed in the route rather than carried by the compiled profile, because
   profile-carried protocol selection is still unimplemented (B.7).
 
-Full Java 21 offline `mvn -q -B -o verify` exits `0`: **10 JavaSpec + 105 Cucumber**, with eight
-filtered or deferred scenarios skipped and zero dropped reactive or reference-count errors after
-the R14 fix. Passing test totals are distinct from the feature status inventory: ten requirements,
-87 scenarios, 14 `@implemented-and-validated`, 54 `@partial`, 18 `@not-implemented`, and
-1 `@config-only`.
+The current offline `mvn -B -o verify` exits `0`: **10 JavaSpec + 160 Cucumber test cases**, with
+eleven skipped and zero failures or errors. The build targets Java 21 (`--release 21`) and ran on a
+Java 25.0.3 host. The focused Pacman and Registry V2 runners execute 47 and 91 cases respectively; the
+native Pacman probe was rerun after the filesystem changes. The large Pacman runner evidence below is
+historical and was not repeated. Passing test totals include expanded Examples tables and are distinct from the Gherkin
+scenario-declaration inventory: 10 parent requirement IDs, 125 declarations, 22
+`@implemented-and-validated`, 87 `@partial`, 15 `@not-implemented`, and 1 `@config-only`
+(appendix A.9). The current Story BDD analyzer finds 376 unique expressions across eight runners
+with no ambiguity; the documentation validator still reports 116 repeated parent requirement IDs.
 
 === B.2.1 Native Docker evidence (bounded, supplementary)
 
@@ -227,13 +242,26 @@ descriptor sizes were validated: a native `docker push` still succeeds, so Docke
 config and layer sizes match the stored content lengths, and the mount probe still reuses both
 mounted Digests with no Blob bytes uploaded for the target image.
 
-The tested executable SHA-256 is
-`f7cbb4b034acc92ca12f96289cdee651d69f5cae5a6cae529e54cc7a85b749df`. Raw diagnostic commands
+After descriptor-media-type validation, typed unknown-name handling and compiled API-capability
+enforcement, a fresh loopback-only probe used Docker client **29.8.2** and daemon **29.7.2** against
+the newly packaged executable. Docker pushed and pulled a scratch image through `docker-releases`,
+then pushed and pulled the same image through `oci-releases`; the second push reported the layer
+mounted from `docker-releases`, retained the same Manifest Digest, and both pulls returned identical
+marker bytes. The Registry process and temporary Docker image tags were removed. No external or live
+repository was used. Raw output is under
+`acceptance-tests/target/native-docker-oci-wv5a5c9L/`; the target artifacts are disposable evidence.
+
+The executable used in the latest probe has SHA-256
+`821491f8c4c216ca9c74a6e96e139446cf4a5790191dc766aa92b238e57dbea6`. Raw diagnostic commands
 and output are under `acceptance-tests/target/native-v2-lifecycle-cguc2rg_/` and
 `acceptance-tests/target/native-v2-mount-x9x3rf_h/`; the supplementary probes are
 link:../../acceptance-tests/target/native-v2-lifecycle.py[native-v2-lifecycle.py] and link:../../acceptance-tests/target/native-v2-mount.py[native-v2-mount.py].
-Those target artifacts are build-disposable, not workflow receipts, training episodes, or a
-permanent native Cucumber validation mode.
+Those target artifacts are build-disposable, not workflow receipts or training episodes. A
+repeatable loopback-only probe is available at
+link:../../acceptance-tests/scripts/native-docker-oci-push-pull.sh[native-docker-oci-push-pull.sh]. Run
+it with `bash acceptance-tests/scripts/native-docker-oci-push-pull.sh`; it requires the Docker
+daemon to already trust loopback HTTP registries and does not alter daemon settings. It supplements
+the Cucumber scenarios but is not CI-integrated.
 
 === B.2.2 Native Pacman evidence (bounded, supplementary)
 
@@ -276,11 +304,9 @@ and fetched the file listing, `pacman -Fl` listed the package files, and `pacman
 installed the signed package under `SigLevel = Required`. Pacman requested the package and detached
 signature beneath `os/x86_64`; independent GETs confirmed those alias responses were byte-identical
 to the canonical `os/any` package and signature. All Registry data, the client keyring, cache and
-installation root were temporary and removed. This qualifies distribution of manually generated
-artifacts, not server-generated metadata or release publication. The distribution route now maps package and signature requests from client
-architectures to canonical `os/any`; generated repository indexes still need to include `any`
-packages for each supported client architecture, and that index-generation and supported-architecture
-policy remain unimplemented.
+installation root were temporary and removed. This historical probe qualifies distribution of manually generated artifacts only. The current
+server-generated release flow and configured architecture-index behavior are qualified separately
+below; the Pacman executable remains an x86_64 binary, though the current probe also uses `Architecture = aarch64`.
 
 The third Pacman slice covers byte ranges and serving memory. A `curl` probe against the packaged
 executable JAR (build `91f96de78f43b6c8…`) resumed a published repository database from byte 10 and
@@ -339,14 +365,14 @@ already published at registry Native Path 'os/x86_64/pacman-releases.db'`), whil
 re-publication returns `201`; this was re-verified against executable JAR build
 `3b1e8d8866312b34…`, where the earlier publication remained the stored content (`200` with
 `Content-Length: 21`, and `Range: bytes=5-` answered `206` with `Content-Range: bytes 5-20/21`)
-and `Range: bytes=100-` answered `416` with `Content-Range: bytes */21`. The current Registry
-therefore cannot update a rolling repository database at the same address, and no repository-wide
-transaction or pointer switch publishes a multi-file set atomically. ADR 013 now selects the
-replacement model: package-only submission, server-generated immutable release sets, default
-package and metadata signing with an explicit Repository-level opt-out, and one conditional
-current-pointer switch. Profile compilation parses `signing.mode`, defaults an omitted concrete
-policy to `server`, carries explicit `disabled`, and exposes the effective mode. Fourteen in-process
-Cucumber slices exercise the package-only precursor. The tracked 15,077-byte
+and `Range: bytes=100-` answered `416` with `Content-Range: bytes */21`. At the time of these direct-write probes, the Registry could not update a rolling repository
+database at the same address. ADR 013 selected the replacement model: package-only submission,
+server-generated immutable release sets, default package and metadata signing with an explicit
+Repository-level opt-out, and one conditional current-pointer switch. That model is now implemented.
+Profile compilation parses `signing.mode`, defaults an omitted concrete policy to `server`, carries
+explicit `disabled`, and exposes the effective mode. Twenty-eight Pacman Cucumber scenarios now
+cover candidate handling and release publication; the current split and run results are recorded in
+link:appendix-requirements.adoc[appendix-requirements.adoc] A.9. The tracked 15,077-byte
 link:../../acceptance-tests/src/test/resources/pacman/magrathea-pacman-fixture-1.0.0-1-x86_64.pkg.tar.zst[`x86_64` `makepkg 7.1.0` fixture]
 from the linked link:../../acceptance-tests/src/test/resources/pacman/PKGBUILD[PKGBUILD]
 (SHA-256 `fc51ae30174cf2c41fd63a53fe3360293d6263c5e55ed0b1f7e7b1589fc8b857`) and the tracked
@@ -388,16 +414,15 @@ proves identical package identities with different bytes can be retained indepen
 repeat conflict in the original Repository still returns `409`. The identity indexes include the
 Repository id; package Blobs remain globally content-addressed. A restart scenario proves a configured legacy Repository mapping writes the scoped identity index
 before removing the legacy index; a companion scenario proves that an unset mapping refuses startup
-while preserving both legacy index and candidate document. Migration races between application
-processes remain unqualified. A Cucumber scenario creates an ephemeral GPG key outside the Registry
+while preserving both legacy index and candidate document. A native probe started two Registry processes concurrently with six legacy indexes; all six were
+migrated with candidate documents and Blobs preserved, across three consecutive runs. Migration
+interruption/corruption recovery remains unqualified. A Cucumber scenario creates an ephemeral GPG key outside the Registry
 data directory, signs the real fixture as three independent buffers, exports only the public key, and
 verifies the detached signature in a fresh keyring. A second ephemeral key produces a distinct
-reported key-generation fingerprint for the same package. A real package-only request using that configured
-GPG authority still returns `501 PUBLICATION_NOT_IMPLEMENTED`; a separately configured missing key
-returns typed `503 SIGNING_UNAVAILABLE` without disclosing its key id and leaves staging empty. A
-separate startup scenario refuses a keyring path inside `registry.data-dir` before creating key files.
-This qualifies package signing and fail-closed key lookup, not metadata signatures, Pacman client trust or
-release publication (chapter 11, R11).
+reported key-generation fingerprint for the same package. That GnuPG boundary evidence predates the generated-release workflow. Current Cucumber scenarios
+verify package and metadata signing, complete signed and unsigned release publication, metadata
+failure preservation and signing-generation conflict. The native generated-release probe below
+provides Pacman client trust and installation evidence.
 
 The tested executable SHA-256 is
 `ba3d1623529bb0476b8c6c185fa07c5efdfe71bbd39baebae6683d1a38f2aaef`; the executable JAR is rebuilt
@@ -414,6 +439,65 @@ link:../../acceptance-tests/target/native-pacman-range.py[native-pacman-range.py
 link:../../acceptance-tests/target/native-pacman-streaming.py[native-pacman-streaming.py]. Those
 target artifacts are build-disposable, not workflow receipts, training episodes, or a permanent
 native Cucumber validation mode.
+
+The repeatable link:../../acceptance-tests/scripts/native-pacman-generated-release.sh[native Pacman generated-release probe]
+ran on 2026-10-18 against the packaged JAR with SHA-256
+`6bce66cc777f99e54a752d83a57867384c363b4252af969f1f3869db122ea6f4` and Pacman 7.1.0. It
+published the tracked `any` package through the Registry package-only endpoint (HTTP `201`), then
+fetched and compared package bytes, package signature, database, database signature, file-list
+archive and file-list signature. A ranged database request returned `206` with the exact requested
+bytes. After restarting the Registry over the same data directory, Pacman refreshed the signed
+database (`-Syy`), fetched and verified the file-list database (`-Fy`), listed package files (`-Fl`)
+and installed the package into a temporary root (`-S`) with `SigLevel = Required`. The package and
+signature were requested under `os/x86_64` and matched the canonical `os/any` assets. A second
+Pacman client configured as `Architecture = aarch64` also refreshed, listed and installed the same
+`any` package through the configured `os/aarch64` alias; the Pacman executable itself ran on x86_64.
+For a cross-generation test, a serialized proxy returned the old database and published a new
+release before forwarding the database-signature request. Pacman rejected the mismatched signature
+and aborted synchronization. This demonstrates fail-closed behavior, not a session-wide snapshot;
+clients must retry after a mismatch. A separate crash injection stopped the Registry after
+`repo-add` emitted metadata and before the pointer switch. Restart served the byte-identical old
+database, kept the interrupted package unpublished and removed the abandoned workspace. Two
+Registry processes then shared the same data directory and paused after `repo-add` until both had
+captured the previous revision. Releasing the barrier produced one successful publication and one
+typed `409`; both candidate documents and package Blobs remained, while Pacman's refreshed database
+listed only the winning package. At the time of the 2026-10-18 probe, the reference store reserved wall-clock/sequence ids with
+exclusive `CREATE_NEW` staging directories. On 2026-10-19, the same native probe was rerun against
+the current packaged JAR (SHA-256
+`baba39847ad2666bd1b84a3c1a512e50ab623b1cd19f33c34d661aac00ff98ba`) and Pacman 7.1.0 after the
+monotonic commit-sequence and process-lifetime OS-lock changes. The current run passed and exercised
+the two-process publication race, package-identity race and six-index legacy migration once. Earlier
+three-consecutive-run evidence predates those changes and is not repeated here as current evidence. A second native
+race submits distinct 2 MiB packages with the same `.PKGINFO` identity through separate Registry
+processes; one receives `201`, the other receives `409 PACKAGE_CONFLICT`, and the losing candidate
+and Blob are absent while the winning package remains served after restart. The same probe then
+started two Registry processes concurrently with six legacy unscoped identity indexes; all six became
+Repository-scoped while their candidate documents and Blobs remained intact. Three consecutive probe
+invocations passed the pointer-switch, identity-reservation and legacy-migration races. The probe used an ephemeral signing key, bound the
+services to `127.0.0.1`, isolated all Pacman state and removed temporary directories on exit. Separately, the
+explicit `PacmanLargeQualificationCucumber` runner passed a package-only generated-release scenario
+under a 64 MiB maximum Java heap. The package had a 1200 MiB uncompressed payload and a measured
+compressed archive size of 1,258,321,557 bytes; explicit unsigned mode was asserted. The Registry
+retained its candidate and Blob, generated a database and file list indexing the `.PKGINFO` identity
+and payload path, served the exact package bytes, and returned the same 184,579,733-byte deep range
+before and after restart. The test confirmed that upload, inspection and metadata-generation staging
+were cleaned. The same runner passes a signed qualification with a 128 MiB uncompressed payload and
+134,222,357-byte archive under a 64 MiB heap; it verifies the package, database and file-list
+signatures, exact package bytes, generated metadata, deep ranges before and after restart, and staging
+cleanup. The same runner also passes a signed generated release with a 1200 MiB uncompressed
+payload and 1,258,321,557-byte archive under a 64 MiB heap; package, database and file-list signatures
+verify, exact bytes are served, and deep ranges pass before and after restart. A separate scenario
+sends the unsigned 1,258,321,557-byte archive against a configured 1024 MiB limit and verifies typed
+`413` before staging, candidate, Blob or distribution-path creation. A chunked 16 MiB request without
+`Content-Length` is rejected with typed `413` against an 8 MiB limit. Two Cucumber scenarios cancel
+publication while package and generated-metadata GPG signing are each paused after the candidate is
+retained; they verify signer termination, candidate retention, no visible package/signature, clean
+staging and an unchanged current release. A controlled large-metadata Cucumber scenario cancels while a generated metadata Blob is being written: the partial `blob-*.tmp`, request staging and workspace are removed, the candidate remains, and the existing pointer and database are unchanged. It uses sparse test metadata and qualifies cancellation cleanup, not native archive validity or reclamation of a Blob committed before cancellation. A Cucumber migration-corruption probe places a malformed
+scoped index beside a legacy index; startup fails closed while preserving both indexes and the
+candidate, and migration succeeds after the corrupt replacement is removed. Restart from a state with
+both valid scoped and legacy indexes also completes migration, modeling interruption after the scoped
+replacement is committed but before the old index is deleted. Direct process-stop injection during
+migration and repair of a corrupt legacy index remain unqualified. Cancellation after pointer-reference staging preserves the old release, and a restart from a constructed uncommitted pointer session removes that session and its orphan claim. A separate Cucumber scenario reconstructs a partial `blobs/blob-*.tmp` file and restarts the Registry; startup removes the temporary file while preserving the current revision, database, package and candidate. This qualifies recovery from the persisted state, not process-stop injection during the actual Blob write. A separate Cucumber case corrupts the current immutable release-set Blob, restarts the Registry, and verifies package, database and file-list reads return typed `503 PUBLICATION_UNAVAILABLE` while the candidate remains retained; repair and reclamation are not qualified. A separate loopback-only `.161` test with an explicit 10 GiB capacity published and byte-identically served the actual 7,820,346,553-byte `rocm-llvm-debug` archive and generated its database and file list; this qualifies unsigned package-only publication beyond 1200 MiB, but not native Pacman installation, restart of that large release or the newly raised 16 GiB default. Signed publication above 1536 MiB, a stable client error response for underreported Content-Length, remaining crash cut points, reclamation of any metadata Blob completed before cancellation, explicit rollback or garbage collection remain open.
 
 === B.2.3 Native Hugging Face evidence (bounded, supplementary)
 
@@ -580,7 +664,12 @@ numbers. No probe script is claimed for this behavior: the assertion lives in th
 specification, and the recorded measurement is a pre-fix contrast rather than a validation
 mode.
 
-A later buffer-ownership slice made cancellation cleanliness observable instead of relying on the
+The current working tree also adds a Native Path bypass regression (2 MiB hosted write under a
+1 MiB V2 bound, with GET and HEAD expected to fail before byte-array materialization), malformed
+Manifest-shape cases for empty documents, missing schema/descriptors, non-text Digests, invalid
+layers shape, overflowing schema versions and trailing JSON tokens, and a two-instance test that
+starts stale-session cleanup while an upload body is in flight. Those additions have not yet been
+executed against the current build. A later buffer-ownership slice made cancellation cleanliness observable instead of relying on the
 `413` alone. Its honest RED captured two dropped
 `IllegalReferenceCountException: refCnt: 0, decrement: 1` errors from the still-arriving scenario:
 the controller manually released the crossing buffer and Reactor Netty released the same inbound
@@ -602,13 +691,14 @@ defect.
 | `inherits` (concrete profile inherits abstract) | `ProfileDocument` | implemented |
 | Generic protocol: `checksum-sidecar-suffix` plus `metadata-suffix` | `ProtocolBehavior` (carried by the profile) | implemented |
 | Concrete Repository signing policy: omitted -> `server`; `signing.mode: disabled` -> `disabled` | `RepositorySigningPolicy` carried by the compiled `Repository` | configuration-only |
-| Pacman package identity from `.PKGINFO` | `PacmanPackageInspector`, `FilesystemPacmanPackageInspector`, `PacmanPackageIdentity`; Apache Commons Compress plus zstd-jni | partial: `x86_64` and `any` fixtures qualified; large packages and full release publication unqualified |
+| Pacman package identity from `.PKGINFO` | `PacmanPackageInspector`, `FilesystemPacmanPackageInspector`, `PacmanPackageIdentity`; Apache Commons Compress plus zstd-jni | partial: `x86_64` and `any` fixtures qualified; package architecture strings and large inspection payloads beyond those fixtures remain unqualified |
 | Pacman package Digest from staged bytes | `DigestCalculator`, `Sha256Digest` consumed by `PacmanPublicationService` | partial: computed from staged bytes, reported before signing, and persisted through `BlobStore` as immutable package content |
 | Pacman package release candidate retention | `BlobStore`, `PacmanReleaseCandidateStore`, `FilesystemPacmanReleaseCandidateStore` consumed by `PacmanPublicationService` | partial: inspected valid package is retained under `release-candidates/`, survives restart, reuses the same candidate and rejects same-identity different-Digest conflict; not a release set or current pointer |
 | Pacman package candidate identity conflict | `PacmanReleaseCandidateStore`, `PacmanReleaseCandidateReservation`, `FilesystemPacmanReleaseCandidateStore`, `PacmanReleaseCandidateConflictException`, `PacmanPackageConflictError`, `PacmanPublicationController` | partial: Repository-scoped filesystem reservation spans lookup, Blob persistence and candidate recording; concurrent differing content in one Repository yields exactly one retained candidate and rejects the losing Digest before its Blob is stored, while different Repositories retain independent identity indexes |
-| Pacman legacy candidate-index migration | `FilesystemPacmanReleaseCandidateStore`, `registry.pacman.legacy-candidate-repository-id` | partial: startup migrates legacy unscoped identity indexes to an explicitly configured Repository id, replacing each before deleting the legacy index; without mapping startup fails closed and preserves data; concurrent migration across processes unqualified |
-| Malformed Pacman package rejection | `FilesystemPacmanPackageInspector`, `PacmanPackageInvalidException`, `PacmanPackageInvalidError`, `PacmanPublicationController` | partial: archive-without-`.PKGINFO`, corrupt Zstd, truncated archive, oversized `.PKGINFO` and unsafe identity fields return typed `422` with the submitted Digest and retain no candidate; multi-megabyte malformed payload and full release publication unqualified |
-| Pacman package signing boundary | `PacmanPackageSigner`, `GpgPacmanPackageSigner`, `UnavailablePacmanPackageSigner`, `PacmanDetachedSignature` | partial: GnuPG streams package content and returns a detached signature whose verification passes with the exported public key; a second key reports a distinct generation fingerprint; missing key fails typed and exposes no key id; keyrings under `registry.data-dir` are rejected before creation; signature success still returns `501` until release generation and switching are implemented |
+| Pacman legacy candidate-index migration | `FilesystemPacmanReleaseCandidateStore`, `registry.pacman.legacy-candidate-repository-id` | partial: startup migrates legacy unscoped identity indexes to an explicitly configured Repository id, replacing each before deleting the legacy index; without mapping startup fails closed and preserves data; a six-index migration race under concurrent Registry startup is qualified in three native runs; restart from both valid scoped and legacy indexes models interruption after the scoped replacement is committed but before the legacy index is deleted and completes migration; a corrupt scoped replacement beside a legacy index causes fail-closed startup with both indexes and the candidate preserved, and migration succeeds after removing the invalid replacement; direct process-stop injection during migration and repair of a corrupt legacy index remain open |
+| Malformed Pacman package rejection | `FilesystemPacmanPackageInspector`, `PacmanPackageInvalidException`, `PacmanPackageInvalidError`, `PacmanPublicationController` | partial: archive-without-`.PKGINFO`, corrupt Zstd, truncated archive, oversized `.PKGINFO` and unsafe identity fields return typed `422` with the submitted Digest and retain no candidate; larger malformed payloads remain unqualified |
+| Pacman package and metadata signing | `PacmanSigningAuthority`, `GpgPacmanSigningAuthority`, `UnavailablePacmanSigningAuthority`, `PacmanDetachedSignature` | implemented for tested release fixtures: package and generated database/file-list signatures pass Cucumber and Pacman 7.1 verification; missing-key failure is typed, key ids and diagnostics are not disclosed, and keyrings under `registry.data-dir` are rejected; release-wide re-signing remains unimplemented |
+| Pacman generated release publication | `PacmanPublicationService`, `RepoAddPacmanRepositoryMetadataGenerator`, `FilesystemPacmanReleaseSetStore`, `PacmanCurrentRelease` | `@implemented-not-e2e-validated`: Cucumber covers signed/unsigned release creation, metadata generation, CAS switching, same-process publication races, failure preservation, previous-set retention, incomplete-ingestion cancellation cleanup, package and generated-metadata signing cancellation with signer termination, cancellation during `repo-add` with workspace recovery, cancellation during pointer-reference staging, cancellation while generated metadata is being stored as a Blob, restart recovery from an uncommitted pointer session with an orphan claim, and restart/range reads; the separate large qualifications publish an unsigned generated release with a 1200 MiB uncompressed payload (1,258,321,557 archive bytes) and signed generated releases with 128 MiB, 1200 MiB and 1536 MiB payloads under a 64 MiB heap; the 1536 MiB scenario also has a 256 MiB direct-memory bound and a 1,610,651,157-byte archive; they verify metadata, exact bytes and restart ranges, while all signed cases verify package, database and file-list signatures; a companion large case sends the unsigned archive against 1024 MiB capacity and verifies typed `413` before staging, candidate, Blob or distribution-path creation; a chunked HTTP/1.1 request with no `Content-Length` streams 16 MiB against an 8 MiB capacity and receives typed `413` before retention; mismatched-length requests verify fail-closed no-retention, with a connection close and no HTTP response for an underreported length and typed `413` for a declared over-capacity length; Pacman 7.1 verifies and installs a small Registry-generated signed release through `x86_64` and configured `aarch64` aliases, rejects a cross-generation signature mismatch, survives one pre-pointer crash/recovery probe and verifies one barrier-controlled cross-process pointer-switch race, one cross-process package-identity reservation race and one six-index legacy-migration race, each repeated successfully across three probe invocations; remaining crash points, process-stop injection during legacy-index migration and repair of corrupt legacy indexes, reclamation of metadata Blobs completed before cancellation, rollback and GC remain open. Separately, an isolated `.161` run with an explicit 10 GiB cap published and returned the exact bytes of one 7,820,346,553-byte unsigned archive and generated its database and file-list metadata; this does not qualify the new 16 GiB default, large-release restart or native installation. Signed publication above 1536 MiB remains open; a stable client error response for underreported Content-Length also remains open |
 | Compilation: abstract to `VALIDATED_ABSTRACT`, concrete to `INSTANTIATED_REPOSITORY` | `ProfileCompilationService` | implemented |
 | Immutable artifact storage (content-addressed Blob) under a Native Path | `HostedArtifactService`, `FilesystemBlobStore`, `FilesystemReferenceStore` | implemented |
 | Checksum sidecar and metadata generation (port adapter) | `ChecksumSidecarGenerator`, `AlevelMetadataGenerator` | implemented |
@@ -706,7 +796,7 @@ JAR, port 18082, 25 repositories mounted):
 | **PyPI** | `pip install` (virtual environment) | `six` | **FAIL**: no version could be found, because no `/simple/` API is exposed | yes (arbitrary Blob) |
 | **RubyGems** | `gem install --source` | `rake` | **FAIL against the registry**: `specs.4.8.gz` returned `404`. A successful install was **not** registry evidence: it fell back to rubygems.org | yes (arbitrary Blob) |
 | **Git LFS** | `git lfs push` | LFS object `big.bin` | **FAIL**: `fatal: repository not found`, because git smart HTTP is not exposed | yes (arbitrary Blob) |
-| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database built with `repo-add` from a `makepkg` package, signed | **PASS** (exit 0) for database and file-listing refresh and for package download and install with database and package signature verification under `SigLevel = Required`; policy, `x86_64` and `any` identity inspection, malformed-package matrix, package Digest computation, immutable release-candidate retention, candidate identity conflict, GnuPG package-signature verification with an ephemeral key execute. A fresh Pacman 7.1 run against the packaged JAR verified signed database/file-list refresh and package installation through the `any` package/signature alias, which maps client-architecture requests to canonical `os/any` references. The uploaded metadata was generated outside the Registry. Missing server key fails closed; server-generated database/file-list signatures and release-set publication are not implemented | yes (arbitrary Blob) |
+| **Pacman** | `pacman -Sy` plus `pacman -Fy`, then `pacman -S` | fixture database and package generated by the Registry publication workflow and signed | **PASS** (exit 0) for signed database and file-list refresh, package listing and installation under `SigLevel = Required`; package, metadata, candidate, release-set and pointer behaviors are Cucumber-tested. Pacman 7.1 also installed a Registry-generated signed `any` package after Registry restart through both `os/x86_64` and an `Architecture = aarch64` client alias; package/signature bytes matched canonical `os/any`. A database/signature generation mismatch was rejected, one pre-pointer process crash preserved the old release and recovered the workspace, and three consecutive native-probe invocations passed the barrier-controlled two-process pointer-switch race, the cross-process identity-reservation race and the six-index legacy-migration race. The latter retained one candidate and Blob and rejected the other package with `409 PACKAGE_CONFLICT`. A chunked 16 MiB request without `Content-Length` was also rejected with typed `413` against an 8 MiB capacity before retention. A mismatched-length Cucumber probe confirms that an over-capacity body declared as one byte is connection-closed without a response and retains no package data; a one-byte body declared over capacity receives typed `413`. Cucumber also cancels publication after current-pointer reference staging and verifies the old release remains current and the uncommitted session is removed. Another Cucumber scenario cancels during generated metadata Blob storage and verifies partial temp, request staging and workspace cleanup with candidate retention and the old release intact. Remaining crash cut points, process-stop injection during legacy-index migration and repair of corrupt legacy indexes, reclamation of metadata Blobs completed before cancellation, explicit rollback and garbage collection remain unqualified. One separate `.161` run published and byte-identically served a 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated database and file-list metadata; the new 16 GiB default, large-release restart and native installation are not qualified by that run. Signed publication above 1536 MiB, a stable client error response for underreported Content-Length and an actual aarch64 host/binary remain unqualified | yes (arbitrary Blob) |
 | **Hugging Face** | `huggingface_hub.hf_hub_download` | published model file `config.json` | **PASS** (exit 0) for the default-revision resolve download: the client sent exactly one `HEAD` then one `GET` on `/…/resolve/main/config.json`, both `200`, and the downloaded bytes were byte-identical; metadata, tree listing, commit and LFS write path are deferred | yes (arbitrary Blob) |
 
 The earlier compatibility matrix was wrong because it equated generic blob storage with the
@@ -733,18 +823,19 @@ real protocol a client speaks. The two levels are distinct, as stated in B.1:
 * **PyPI**: `@partial` — Blob storage works; the simple API is `@absent`.
 * **RubyGems**: `@partial` — Blob storage works; the index is `@absent`.
 * **Git LFS**: `@partial` — Blob storage works; git smart HTTP is `@absent`.
-* **Pacman**: `@partial` — Blob storage works and the distribution mirror layout serves the
-  repository database, its file listing, a package and its detached signature; a real `pacman -Sy`
-  database refresh, a real `pacman -Fy` file-listing refresh and a real `pacman -S` install with
-  database and package signature verification under `SigLevel = Required` pass (B.2.2). The route
-  serves the stored bytes as a chunked stream and answers a `Range` request with `206 Partial
-  Content`, so a byte-range resume works and a 96 MiB file is served by a 64 MB heap (B.2.2).
-  The effective default `server` or explicit `disabled` policy compiles; the package-only route
-  derives `x86_64` and `any` identity from `.PKGINFO`, persists an inspected valid package as an
-  immutable release candidate, rejects same-identity different-Digest content and fails closed
-  through the unconfigured signing port.
-  Package and metadata signing remains
-  `@not-implemented`. `XferCommand`, mirrors and delta
+* **Pacman**: `@partial` — the distribution mirror serves databases, file lists, packages and
+  signatures; real Pacman 7.1 refresh, file listing and signed install pass after Registry restart
+  (B.2.2), including an `any` package through `os/x86_64` and a client configured for
+  `aarch64`. Same-process publication races and previous immutable-set retention are Cucumber-tested.
+  One crash after metadata generation but before the pointer switch preserves the old release and
+  recovers the abandoned workspace. One barrier-controlled race between two Registry processes
+  yields one complete winner and retains both candidates. A Cucumber cancellation case removes
+  bytes staged by an incomplete package request before candidate creation. A controlled
+  request-straddling probe fails closed on the database/signature mismatch; no session-wide snapshot
+  exists, so clients must retry. Cucumber also cancels after current-pointer reference staging and verifies the uncommitted session is removed while the previous release remains current. Cancellation during generated metadata Blob storage also removes its partial Blob temp and workspace while retaining the candidate and previous release. Other crash cut points, process-stop injection during legacy-index migration and repair of corrupt legacy indexes,
+  reclamation of metadata Blobs completed before cancellation, explicit rollback and
+  garbage collection remain unqualified. One separate `.161` run published and byte-identically served a 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated database and file-list metadata; the new 16 GiB default, large-release restart and native installation are not qualified by that run. Signed publication above 1536 MiB, a stable client error response for underreported Content-Length and an
+  actual aarch64 host/binary remain unqualified. `XferCommand`, mirrors and delta
   packages are `@absent` or unvalidated.
 * **Hugging Face**: `@partial` — Blob storage works and the revision resolve layout serves a
   published model file for the default revision with the Registry-computed digest as the `ETag`,
@@ -788,7 +879,7 @@ at the HTTP level are necessary but never sufficient.
   publication route and both Registry V2 upload bodies are now streamed: publication stages
   the request body on disk keyed by the streamed Digest and serving answers `Range` requests, so
   neither path needs the object to fit in memory, and accepted content is bounded by the declared
-  upload capacity `registry.upload.max-size` (default 4 GiB) instead of by request memory (B.2.2,
+  upload capacity `registry.upload.max-size` (default 16 GiB) instead of by request memory (B.2.2,
   B.2.6, link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009],
   link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010] and
   link:../adr/adr-011-streamed-upload-session-chunk-append.md[ADR 011]). Explicit Cucumber
@@ -858,17 +949,24 @@ Slices:
    attempted address. A native capacity probe published 120 MiB under a `-Xmx64m` heap and
    rejected a 2 MiB publication against a 1 MiB capacity (evidence in B.2.2, decision recorded in
    link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]).
-5. Partially delivered precursor: ADR 013 replaces external construction of a Pacman set with a
-   package-only server command. Policy compilation, the package-only streamed boundary, bounded
-   staging, `x86_64` and `any` `.PKGINFO` identity inspection, malformed-package matrix,
-   staged package Digest computation, immutable package release-candidate retention,
-   candidate identity conflict rejection,
-   the signing port, an optional GnuPG-backed package signer and its default fail-closed
-   unavailable adapter now execute. Package signature verification uses an ephemeral external keyring;
-   missing key lookup returns typed `503`, and signing success alone returns `501` rather than false
-   publication. Generated metadata and metadata signatures, an immutable complete release set or
-   current-pointer switch are still absent. `XferCommand`, mirrors and delta
-   packages remain deferred.
+5. Implemented core with incomplete lifecycle qualification: ADR 013 replaces external metadata
+   construction with a package-only server command. The workflow derives identity from `.PKGINFO`,
+   retains the immutable candidate, applies default `SERVER` or explicit `DISABLED`, generates
+   database and file-list archives through `repo-add`, signs package and metadata content when
+   configured, stores immutable release assets and switches the current pointer conditionally.
+   Cucumber verifies signed and unsigned publication, `any` indexing for configured architectures,
+   idempotency, stale-revision rejection, metadata/signing failure preservation, incomplete-request
+   cancellation cleanup, cancellation during `repo-add` with workspace recovery, and restart/range reads. The native probe in B.2.2 proves Pacman 7.1 database and file-list refresh, signatures,
+   file listing and installation of a Registry-generated signed `any` package after Registry
+   restart. Qualification remains limited to small fixtures and Pacman 7.1 running on x86_64 with
+   `Architecture = x86_64` and `Architecture = aarch64`. One pre-pointer crash/recovery point,
+   same-process and a barrier-controlled cross-process publication race repeated successfully three
+times, and previous-set retention
+   are qualified. Other crash points, process-stop injection during legacy-index migration and repair of corrupt legacy indexes, cancellation after current-pointer reference staging is covered; cancellation during generated metadata Blob storage removes the partial temporary Blob and workspace, while reclamation of any completed metadata Blob, explicit rollback and garbage collection remain open. One separate `.161` run published and byte-identically served a 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated database and file-list metadata; the new 16 GiB default, large-release restart and native installation are not qualified by that run. Signed publication above 1536 MiB, a stable client error response for underreported Content-Length and larger signed packages remain open. Request-generation
+   straddling fails closed on signature mismatch but
+   has no session snapshot; clients must retry. Explicit release-wide re-signing is also open.
+   `XferCommand`,
+   mirrors and delta packages remain deferred.
 
 ==== B.4.2.3 Hugging Face (`REQ-HF-001`, first slice delivered)
 
@@ -974,19 +1072,21 @@ Slices:
 
 ==== B.4.2.6 What this roadmap does not claim
 
-None of the four technologies is validated as a whole. `REQ-PAC-001` now exists in a feature file
-(`features/pacman-hosted.feature`) with five `@partial` scenarios and three `@not-implemented`
-server-managed publication scenarios. The bounded native evidence in B.2.2 covers database and
-file-listing refresh, package download and install, streaming, range and 1200 MiB qualification;
-it does not cover server-generated metadata, server signing or an atomic release-set switch. `REQ-HF-001` now exists in a feature file
-(`features/huggingface-hosted.feature`) with one `@partial` scenario and the bounded native
-evidence in B.2.3 — its default-revision resolve download facet, not the metadata document, the
-tree listing, revision resolution beyond the default revision, or the commit and LFS write path.
-`REQ-LFS-001` remains planned and enters the catalogue only when its feature file is created.
-Cucumber scenarios alone never promote a technology: until a native probe passes and documentation
-plus independent review are complete, every technology keeps its current status (`@partial` for
-the Blob-storage level, `@absent` for the unimplemented protocol facets), and B.4.1 records only
-the facets that passed a native probe.
+None of the four technologies is validated as a whole. `REQ-PAC-001` has 46 scenarios in
+`features/pacman-hosted.feature`: 8 declare `@implemented-and-validated` and 38 remain `@partial`
+(A.9). The native evidence in B.2.2 now covers Registry-generated database and file-list metadata,
+package and metadata signatures, refresh, file listing, and `any` package installation with Pacman
+7.1 through `x86_64` and configured `aarch64` aliases after restart. The separate generated-release qualifications cover an unsigned 1200 MiB release and signed 128 MiB, 1200 MiB and 1536 MiB releases under a 64 MiB heap; all signed cases verify package and generated-metadata signatures plus restart ranges. The 1536 MiB case is bounded by a 256 MiB direct-memory cap and has a 1,610,651,157-byte archive. One 1024 MiB declared-capacity rejection is also covered. A chunked 16 MiB package request without `Content-Length` returns typed `413` against an 8 MiB capacity before retention. A mismatched-length Cucumber probe confirms that an over-capacity body declared as one byte is connection-closed without a response and retains no package data; a one-byte body declared over capacity receives typed `413`. Separately, an isolated `.161` run published and byte-identically served one 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated database and file-list metadata; the new 16 GiB default, large-release restart and native installation are not qualified by that run. Signed publication above 1536 MiB remains open; a stable client error response for underreported Content-Length also remains open. One crash point, same-process publication and a controlled cross-process publication race repeated
+successfully in three native-probe invocations, previous-set retention, and fail-closed request straddling are
+qualified; incomplete-ingestion cancellation and cancellation during native metadata generation
+are also covered. Cancellation after current-pointer reference staging removes the uncommitted reference session and preserves the prior release. A corrupt scoped replacement beside a legacy index fails closed without deleting the legacy index or candidate, and migration succeeds after the corrupt replacement is removed. Other crash cut points, process-stop injection during migration and repair of corrupt legacy indexes, reclamation of any completed metadata Blob after cancellation, explicit rollback, garbage
+collection and an actual aarch64 host/binary remain open. `REQ-HF-001` has two
+`@partial` scenarios and the bounded native evidence in B.2.3 covers its default-revision resolve
+download, not the metadata document, tree listing, revision resolution beyond the default revision,
+or commit and LFS write path. `REQ-LFS-001` remains planned and enters the catalogue only when its
+feature file is created. Native probes validate only the executed client facets; B.4.1 keeps each
+technology's broader status partial until its remaining protocol and lifecycle requirements are
+qualified.
 
 == B.5 Protocol macro-groups: one shared specification, per-technology details
 
@@ -1092,7 +1192,7 @@ how the compatibility question was first framed and which part of it was wrong.
   scheduled (B.4.2.1). The
   hosted publication route now streams the request body into an on-disk staging entry keyed by the
   streamed Digest and publishes it by atomic move, so accepted content is bounded by the declared
-  upload capacity (`registry.upload.max-size`, default 4 GiB) rather than by request memory: a
+  upload capacity (`registry.upload.max-size`, default 16 GiB) rather than by request memory: a
   1200 MiB publication completes under a `-Xmx64m` heap, and a 2 MiB publication against a 1 MiB
   capacity is rejected with `413 PAYLOAD_TOO_LARGE` without publishing anything (B.2.2,
   link:../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[ADR 009]). The distribution
@@ -1125,20 +1225,24 @@ how the compatibility question was first framed and which part of it was wrong.
   Graceful restart and the exercised concurrency cases are not proof of those properties; the
   existing reference history scan and CAS write and recovery implementation retain unqualified
   durability and resource behavior.
-* `actionable`: remaining Manifest and descriptor validation, broader media-type and
-  multi-platform native cases, Manifest removal cascades and content garbage collection, and a
-  permanent native-client validation mode. Image Manifest `config` and `layers` descriptors,
-  index Manifest `manifests` descriptors and declared descriptor sizes are validated against the
-  published references and the stored content lengths; a declared descriptor media type is still
-  not validated against the stored media type. Manifest and Blob removal delete the addressed
+* `actionable`: Blob descriptor media-type persistence, broader media-type and multi-platform
+  native cases, Manifest removal cascades and content garbage collection, and CI integration for
+  native-client validation. Image Manifest `config` and `layers` descriptors, index Manifest
+  `manifests` descriptors, declared sizes and index-child media types are validated against the
+  published references, stored content lengths and persisted child Manifest media types. Blob
+  descriptors still cannot be cross-checked against stored media types because Blob upload does
+  not persist one. Manifest and Blob removal delete the addressed
   Tag, Digest or Blob address only; Blob content, media-type records and other references are
-  retained, so no content is reclaimed and no garbage collection exists. The catalog lists
-  mounted Repositories rather than only repositories that hold content. Legacy Manifest
+  retained, so no content is reclaimed and no garbage collection exists. The catalog lists only
+  Repositories that declare the Registry V2 capability, whether or not they already hold content.
+  Legacy Manifest
   references without a persisted media type retain the previous generic JSON default, not
   inferred native qualification.
-* `actionable`: profile capability enforcement and contractual binding and listener composition.
-  The V2 facade still checks hosted kind rather than protocol capability; YAML cannot supply
-  missing executable protocol behavior. The distribution mirror route fixes the Pacman layout
+* `actionable`: remaining profile capability enforcement and contractual binding and listener
+  composition. Registry V2 now requires the compiled `registry-v2` API capability declared by the
+  abstract `docker-hosted` and `oci-hosted` profiles; other hosted profiles return `NAME_UNKNOWN`
+  on V2 routes. This prevents generic hosted repositories from being exposed as Docker registries,
+  but does not supply missing executable behavior to other protocols. The distribution mirror route fixes the Pacman layout
   `os/{arch}/{file}` in the adapter rather than in the compiled profile, and the revision resolve
   route fixes the Hugging Face layout `{owner}/{model}/files/{path}` and the accepted revision
   `main` in the adapter the same way, so any hosted Repository that publishes a file under those
@@ -1154,18 +1258,12 @@ how the compatibility question was first framed and which part of it was wrong.
   revision, commit and LFS write path are `@absent` or unvalidated. Byte-range resume is now
   delivered on every read route that serves stored content — the distribution mirror layout, the
   hosted artifact address, the revision resolve layout and the Registry V2 Blob address — each
-  streamed and verified at 96 MiB under a `-Xmx64m` maximum heap (B.2.4, B.2.5).
+  streamed and verified at 96 MiB under a `-Xmx64m` maximum heap (B.2.4, B.2.5). Registry V2
+  maps unmounted and unsupported-kind Repository errors to the Distribution `NAME_UNKNOWN` response
+  instead of leaking a server error (B.2).
 * `actionable`: the mount performs no authorization and no repository-relationship check, which
   the Distribution specification leaves to access control; that is deferred with the rest of
-  authentication. Only the hosted-kind check applies.
-* `actionable`: a Registry V2 request for an unmounted Repository or for a Repository of
-  another kind returns `500` instead of a typed protocol error. The V2 handlers map only
-  `IllegalArgumentException`; `RepositoryNotFoundException` and
-  `UnsupportedRepositoryKindException` stay unmapped on the V2 routes, so the hosted-kind check
-  that guards Manifest, Tag, catalog and removal operations surfaces as a server error. This is
-  the defect class already recorded by the earlier audit, and it predates the catalog and
-  Manifest-removal routes. The distribution mirror route maps both exceptions to `404`, so the
-  defect is fixed on that route only.
+  authentication. The route checks hosted kind and Registry V2 capability only.
 * `stale`: the ARC42 runtime chapter and this appendix needed reconciliation. Chapter 6 has been
   realigned for the startup, range and mount increments; the remaining reconciliation is
   tracked in chapter 11 (R8).
@@ -1177,18 +1275,16 @@ how the compatibility question was first framed and which part of it was wrong.
   mismatch is recorded here rather than claimed as satisfied, and the durability matrices above
   remain a separate open gap.
 
-* `blocked`: Pacman go-live claims. A published reference cannot yet be replaced at the same
-  Native Path, so a rolling repository database cannot be republished at its own URL: a second
-  publication of different bytes is rejected with `409 REFERENCE_EXISTS` and an identical
-  re-publication returns `201` (B.2.2). ADR 013 resolves the design choice in favor of a
-  package-only server command, generated immutable release sets, default package and metadata
-  signing with an explicit Repository-level opt-out, fail-closed signer errors and one conditional
-  current-pointer switch. The package-only boundary, `x86_64` and `any` identity inspection,
-  malformed-package matrix,
-  staged package Digest computation, immutable release-candidate retention, candidate identity
-  conflict rejection, the default-unconfigured fail-closed error and a GnuPG-backed package signer
-  whose detached signature is verified are implemented; generated-metadata signing, complete generated
-  release content and the pointer remain absent. Candidate retention is not release publication. Chapter 11 R11 tracks delivery.
+* `blocked`: Pacman go-live claims. The ADR 013 package-only workflow now generates native
+  database and file-list metadata, signs packages and metadata by default, stores complete immutable
+  release sets and conditionally switches the current pointer. Cucumber covers signed/unsigned
+  publication, failure preservation and cancellation after current-pointer reference staging;
+  Pacman 7.1 verified and installed a Registry-generated signed release after restart (B.2.2). Other release-level crash cut points, process-stop injection during legacy-index migration and repair of corrupt legacy indexes, reclamation of completed metadata Blobs after cancellation, explicit rollback and garbage collection remain unqualified. One separate `.161` run published and byte-identically served a 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated database and file-list metadata; the new 16 GiB default, large-release restart and native installation are not qualified by that run. Signed publication above 1536 MiB, a stable client error response for underreported Content-Length and an actual aarch64 host/binary remain
+  unqualified. Pointer-reference cancellation and startup recovery from constructed uncommitted pointer state are covered. One pre-pointer crash point,
+  same-process publication, a controlled cross-process pointer-switch race, and a cross-process
+  identity-reservation race repeated successfully three times, previous-set asset retention and
+  fail-closed request straddling are qualified; candidate retention and those probes do not replace
+  the remaining lifecycle matrix. Chapter 11 R11 tracks it.
 * `blocked`: operational deployment readiness. No Registry process or listener exists on this
   host, the packaged link:../../Dockerfile[Dockerfile] declares no volume and no health check, the
   default `registry.data-dir` is the relative path `registry-data` inside the image, and no
@@ -1201,30 +1297,44 @@ how the compatibility question was first framed and which part of it was wrong.
   in B.2 are unauthenticated. Authentication stays outside the v0.1 scope (B.4.2.1); an
   operational deployment needs it first, together with authorized access to the server-managed
   Pacman publication command and its package and metadata signing authorities (B.4.2.2).
-* `actionable`: qualification beyond the completed 1200 MiB bracket. The local package cache
-  holds `python-pytorch-opt-rocm` at 1.1 GiB in two versions and `rocm-llvm` between 1.1 GiB and
-  1.4 GiB, and an external review reported debug-symbol packages near 7.3 GiB that were not
-  verified on this host. A 1258291200-byte (1200 MiB) publication, whole read and deep range now
-  pass before and after restart under a `-Xmx64m` maximum heap (B.2.2), closing the stated
-  1.1 GiB-or-larger qualification at that size. Qualification beyond 1200 MiB, including the
-  7.3 GiB report, is not claimed. The new package-only inspection path is qualified only with its
-  15,077-byte `x86_64`, 15,037-byte `any`, 15,138-byte conflict fixture, 196-byte malformed
-  fixture and four generated malformed shapes (corrupt Zstd, truncated, oversized `.PKGINFO` and
-  unsafe identity) and currently uses a temporary second compressed copy plus a retained immutable
-  package copy; the 1200 MiB hosted evidence does not transfer to it.
+* `actionable`: further qualification beyond the completed Pacman size brackets. The local package
+  cache holds `python-pytorch-opt-rocm` at 1.1 GiB in two versions and `rocm-llvm` between 1.1 GiB
+  and 1.4 GiB. An isolated loopback unsigned Registry on `.161` accepted the actual
+  7,820,346,553-byte `rocm-llvm-debug` archive through package-only publication under an explicit
+  10 GiB capacity, returned byte-identical content and generated `.db` and `.files` metadata. This
+  qualifies one archive beyond 1200 MiB, not the 16 GiB default, a large-release restart or native
+  Pacman installation. The streamed hosted and Registry V2 paths pass at 1200 MiB under a
+  `-Xmx64m` maximum heap (B.2.4–B.2.6). A separate package-only qualification also passes with a
+  1200 MiB uncompressed Pacman payload (1,258,321,557 archive bytes) through generated-release
+  publication in explicit unsigned mode; candidate/Blob retention, generated database and file-list
+  content, byte-identical serving, deep ranges before and after restart, and staging cleanup are
+  asserted. Signed generated releases pass at 128 MiB and 1200 MiB under a 64 MiB heap, and at
+  1536 MiB under a 64 MiB heap with a 256 MiB direct-memory cap; all verify package/database/file-list
+  signatures and restart ranges. The 1200 MiB archive is 1,258,321,557 bytes and the 1536 MiB archive
+  is 1,610,651,157 bytes. Signed publication above 1536 MiB and a stable client error response for underreported Content-Length remain open. The
+  underreported over-capacity case closes without an HTTP response and retains no package data; the
+  over-capacity declared length with a truncated body receives typed `413`. Malformed-package
+  coverage remains limited to its 15,077-byte `x86_64`, 15,037-byte
+  `any`, 15,138-byte conflict fixture, 196-byte malformed fixture and four generated malformed
+  shapes (corrupt Zstd, truncated archive, oversized `.PKGINFO` and unsafe identity). The inspector
+  uses a temporary second compressed copy plus a retained immutable package copy, so storage
+  amplification at large sizes remains a consideration.
 
 This work does not establish full Maven, Pacman, Git LFS or Hugging Face native support. For
 Pacman the database and file-listing refresh, the package download and install facets and the
 byte-range resume facet are validated by native probes. The default server-side policy, explicit
-opt-out, `x86_64` and `any` identity inspection, malformed-package matrix,
-staged package Digest computation, immutable release-candidate retention, candidate identity
-conflict rejection and
-fail-closed unconfigured port boundary execute, but
-cryptographic package and metadata signing, generated metadata and the atomic
-release-set switch remain unimplemented; `XferCommand`, mirrors and delta packages are absent or
-unvalidated, and the current served facets remain scoped to a single publication per Native Path
-(R11). For Hugging Face the default-revision resolve download facet is
-validated; the metadata document, the tree listing, revision resolution beyond the default
-revision, the commit and LFS write path and byte-range resume are absent or unvalidated. The
-historical tables and protocol groupings in B.3 and B.5
-must not be used to promote any of those technologies to supported status.
+opt-out, `x86_64` and `any` identity inspection, malformed-package matrix, staged package Digest,
+immutable candidate retention, identity-conflict rejection, fail-closed signing, generated native
+metadata, signed and unsigned publication and the atomic release-set switch execute. Pacman remains
+`@partial` because other crash cut points, process-stop injection during legacy-index migration and repair of corrupt legacy indexes, cancellation
+reclamation of completed metadata Blobs after cancellation, explicit rollback, garbage collection, unsigned publication above
+1200 MiB, signed publication above 1536 MiB, a stable client error response for underreported Content-Length,
+and an actual aarch64 host/binary are not qualified
+(R11). Request straddling fails closed on signature mismatch but provides no session snapshot, so
+clients must retry. Previous immutable-set asset retention is tested; a garbage-collection policy is
+not. `XferCommand`,
+mirrors and delta packages are absent or unvalidated. For Hugging Face the default-revision resolve
+download facet is validated; the metadata document, tree listing, revision resolution beyond the
+default revision, commit and LFS write path and byte-range resume are absent or unvalidated. The
+historical tables and protocol groupings in B.3 and B.5 must not be used to promote any technology
+to full support.

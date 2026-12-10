@@ -7,7 +7,12 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.web.reactive.context.ReactiveWebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -26,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 /** Test-only, scenario-owned real HTTP boundary. No production beans are replaced. */
 final class RegistryV2HttpFixture implements AutoCloseable {
     private ConfigurableApplicationContext context;
+    private final List<ConfigurableApplicationContext> siblingContexts = new ArrayList<>();
     private HttpClient client;
     private Path dataDirectory;
     private URI endpoint;
@@ -82,6 +88,34 @@ final class RegistryV2HttpFixture implements AutoCloseable {
         startApplication();
     }
 
+    /** Starts another real Registry application context over the same live data directory. */
+    void startSiblingInstance() {
+        SpringApplication application = new SpringApplication(MagratheaRegistryApplication.class);
+        application.setWebApplicationType(WebApplicationType.REACTIVE);
+        application.setRegisterShutdownHook(false);
+        List<String> arguments = new ArrayList<>(List.of(
+            "--server.address=127.0.0.1", "--server.port=0",
+            "--registry.data-dir=" + dataDirectory, "--spring.main.banner-mode=off",
+            "--logging.level.root=ERROR"));
+        arguments.addAll(extraProperties);
+        ConfigurableApplicationContext sibling = application.run(arguments.toArray(String[]::new));
+        siblingContexts.add(sibling);
+    }
+
+    HttpResponse<byte[]> requestSibling(String method, String path, byte[] body, String... headers)
+            throws Exception {
+        ConfigurableApplicationContext sibling = siblingContexts.getLast();
+        int port = ((ReactiveWebServerApplicationContext) sibling).getWebServer().getPort();
+        URI uri = URI.create("http://127.0.0.1:" + port + "/").resolve(path);
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10))
+            .method(method, body.length == 0 ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofByteArray(body));
+        if (headers.length != 0) {
+            builder.headers(headers);
+        }
+        return HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
     private void startApplication() {
         SpringApplication application = new SpringApplication(MagratheaRegistryApplication.class);
         application.setWebApplicationType(WebApplicationType.REACTIVE);
@@ -134,6 +168,21 @@ final class RegistryV2HttpFixture implements AutoCloseable {
         return client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
+    CompletableFuture<HttpResponse<byte[]>> requestAsync(String method, String path,
+            HttpRequest.BodyPublisher body, String... headers) {
+        URI uri = endpoint.resolve(path);
+        if (!endpoint.getAuthority().equals(uri.getAuthority())
+                || !endpoint.getScheme().equals(uri.getScheme())) {
+            throw new AssertionError("Request would leave the local Registry: " + uri);
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
+            .method(method, body);
+        if (headers.length != 0) {
+            builder.headers(headers);
+        }
+        return client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
     /**
      * Sends a file-backed request body without reading it into the test JVM heap. This is
      * execution infrastructure for explicit large-content Cucumber qualifications; ordinary
@@ -164,6 +213,82 @@ final class RegistryV2HttpFixture implements AutoCloseable {
         }
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(timeout)
             .method(method, HttpRequest.BodyPublishers.ofFile(body));
+        if (headers.length != 0) {
+            builder.headers(headers);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    RawHttpResponse requestWithDeclaredContentLength(String method, String path, byte[] body,
+            long declaredLength, Duration timeout) throws IOException {
+        URI uri = endpoint.resolve(path);
+        if (!endpoint.getAuthority().equals(uri.getAuthority())
+                || !endpoint.getScheme().equals(uri.getScheme())) {
+            throw new AssertionError("Request would leave the local Registry: " + uri);
+        }
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("127.0.0.1", endpoint.getPort()),
+                Math.toIntExact(timeout.toMillis()));
+            socket.setSoTimeout(Math.toIntExact(timeout.toMillis()));
+            String headers = method + " " + uri.getRawPath() + " HTTP/1.1\r\n"
+                + "Host: " + uri.getAuthority() + "\r\n"
+                + "Content-Type: application/octet-stream\r\n"
+                + "Content-Length: " + declaredLength + "\r\n"
+                + "Connection: close\r\n\r\n";
+            OutputStream request = socket.getOutputStream();
+            request.write(headers.getBytes(StandardCharsets.US_ASCII));
+            IOException writeFailure = null;
+            try {
+                request.write(body);
+                request.flush();
+            } catch (SocketException disconnected) {
+                writeFailure = disconnected;
+            }
+            try {
+                socket.shutdownOutput();
+            } catch (SocketException disconnected) {
+                if (writeFailure == null) {
+                    writeFailure = disconnected;
+                }
+            }
+            ByteArrayOutputStream response = new ByteArrayOutputStream();
+            try {
+                socket.getInputStream().transferTo(response);
+            } catch (SocketException reset) {
+                if (response.size() == 0 && writeFailure == null) {
+                    throw reset;
+                }
+            }
+            String statusLine = new String(response.toByteArray(), StandardCharsets.ISO_8859_1)
+                .lines().findFirst().orElse("");
+            String[] parts = statusLine.split(" ");
+            int status = parts.length >= 2 && parts[0].startsWith("HTTP/")
+                ? Integer.parseInt(parts[1]) : 0;
+            return new RawHttpResponse(status, statusLine);
+        }
+    }
+
+    record RawHttpResponse(int statusCode, String statusLine) { }
+
+    HttpResponse<byte[]> requestWithoutContentLength(String method, String path, Path body,
+            Duration timeout, String... headers) throws Exception {
+        URI uri = endpoint.resolve(path);
+        if (!endpoint.getAuthority().equals(uri.getAuthority())
+                || !endpoint.getScheme().equals(uri.getScheme())) {
+            throw new AssertionError("Request would leave the local Registry: " + uri);
+        }
+        HttpRequest.BodyPublisher publisher = HttpRequest.BodyPublishers.ofInputStream(() -> {
+            try {
+                return Files.newInputStream(body);
+            } catch (IOException failure) {
+                throw new java.io.UncheckedIOException(failure);
+            }
+        });
+        if (publisher.contentLength() != -1L) {
+            throw new AssertionError("Chunked qualification publisher unexpectedly declared a body length");
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(timeout)
+            .version(HttpClient.Version.HTTP_1_1).method(method, publisher);
         if (headers.length != 0) {
             builder.headers(headers);
         }
@@ -234,9 +359,16 @@ final class RegistryV2HttpFixture implements AutoCloseable {
                 client = null;
             }
         } finally {
-            if (context != null) {
-                context.close();
-                context = null;
+            try {
+                for (int index = siblingContexts.size() - 1; index >= 0; index--) {
+                    siblingContexts.get(index).close();
+                }
+                siblingContexts.clear();
+            } finally {
+                if (context != null) {
+                    context.close();
+                    context = null;
+                }
             }
         }
     }

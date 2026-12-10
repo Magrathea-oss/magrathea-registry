@@ -51,6 +51,12 @@ public class RegistryV2ManifestSteps {
     private final List<Throwable> droppedErrors = new CopyOnWriteArrayList<>();
     private boolean observingDroppedErrors;
 
+    @Given("Registry V2 image {string} is ready for Manifest validation")
+    public void registryV2ImageReady(String image) throws Exception {
+        registry.start();
+        name = image;
+    }
+
     @Given("an OCI Manifest with a stored config Blob for image {string}")
     public void manifestWithConfig(String image) throws Exception {
         registry.start();
@@ -112,6 +118,51 @@ public class RegistryV2ManifestSteps {
         String shell = base.substring(0, base.length() - 1) + ",\"annotations\":{\"padding\":\"";
         String padding = "x".repeat(Math.max(0, totalBytes - shell.length() - 3));
         return bytes(shell + padding + "\"}}");
+    }
+
+    @When("a client publishes an oversized Manifest through the hosted Native Path route")
+    public void publishOversizedManifestThroughHostedPath() throws Exception {
+        manifest = documentOf(2 * 1048576);
+        manifestDigest = digest(manifest);
+        publication = registry.request("PUT",
+            "/repository/docker-releases/real-image/manifests/latest", manifest,
+            "Content-Type", OCI_MANIFEST);
+    }
+
+    @Then("generic hosted publication may store it but Registry V2 rejects oversized GET and HEAD with typed 413")
+    public void rejectOversizedManifestReads() throws Exception {
+        status(publication, 201);
+        HttpResponse<byte[]> get = registry.request("GET", manifestPath("latest"));
+        status(get, 413);
+        equal("PAYLOAD_TOO_LARGE", new ObjectMapper().readTree(get.body()).path("error").asText(),
+            "oversized stored Manifest GET error");
+        status(registry.request("HEAD", manifestPath("latest")), 413);
+    }
+
+    @When("a client publishes malformed Manifest shape {word} at ref {string}")
+    public void publishMalformedManifest(String shape, String reference) throws Exception {
+        String body = switch (shape) {
+            case "empty" -> "";
+            case "missing-schema" -> "{\"mediaType\":\"" + OCI_MANIFEST
+                + "\",\"config\":{\"digest\":\"sha256:" + "0".repeat(64)
+                + "\",\"size\":0},\"layers\":[]}";
+            case "missing-descriptors" -> "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_MANIFEST + "\"}";
+            case "non-text-digest" -> "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_MANIFEST
+                + "\",\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\","
+                + "\"digest\":7,\"size\":0},\"layers\":[]}";
+            case "non-array-layers" -> "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_MANIFEST
+                + "\",\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\","
+                + "\"digest\":\"sha256:" + "0".repeat(64) + "\",\"size\":0},\"layers\":{}}";
+            case "overflow-schema-version" -> "{\"schemaVersion\":4294967298,\"mediaType\":\""
+                + OCI_INDEX + "\",\"manifests\":[]}";
+            case "trailing-json" -> "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_INDEX
+                + "\",\"manifests\":[]} trailing";
+            default -> throw new AssertionError("Unsupported malformed Manifest shape " + shape);
+        };
+        manifest = bytes(body);
+        manifestDigest = digest(manifest);
+        ref = reference;
+        publication = registry.request("PUT", manifestPath(ref), manifest, "Content-Type", OCI_MANIFEST);
     }
 
     @When("a client publishes a valid padded Manifest document of {int} MiB")
@@ -585,15 +636,20 @@ public class RegistryV2ManifestSteps {
         ref = reference;
         childDigest = manifestDigest;
         long declaredSize = manifest.length;
+        String childMediaType = OCI_MANIFEST;
         if (descriptor.equals("unpublished")) {
             childDigest = digest(bytes("unpublished-child-manifest"));
         } else if (descriptor.equals("mis-sized")) {
             declaredSize = manifest.length + 1L;
+        } else if (descriptor.equals("media-type-mismatch")) {
+            childMediaType = "application/vnd.docker.distribution.manifest.v2+json";
+        } else if (descriptor.equals("invalid-media-type")) {
+            childMediaType = "not a media type";
         } else if (!descriptor.equals("malformed")) {
             throw new AssertionError("Unsupported child descriptor " + descriptor);
         }
         indexManifest = bytes(indexDocument(descriptor.equals("malformed")
-            ? "sha256:not-a-digest" : childDigest, declaredSize));
+            ? "sha256:not-a-digest" : childDigest, declaredSize, childMediaType));
         manifestDigest = digest(indexManifest);
         publication = registry.request("PUT", manifestPath(ref), indexManifest, "Content-Type", OCI_INDEX);
     }
@@ -627,8 +683,12 @@ public class RegistryV2ManifestSteps {
     }
 
     private String indexDocument(String childDigest, long childSize) {
+        return indexDocument(childDigest, childSize, OCI_MANIFEST);
+    }
+
+    private String indexDocument(String childDigest, long childSize, String childMediaType) {
         return "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_INDEX + "\",\"manifests\":["
-            + "{\"mediaType\":\"" + OCI_MANIFEST + "\",\"digest\":\"" + childDigest
+            + "{\"mediaType\":\"" + childMediaType + "\",\"digest\":\"" + childDigest
             + "\",\"size\":" + childSize + ",\"platform\":{\"architecture\":\"amd64\",\"os\":\"linux\"}}]}";
     }
 

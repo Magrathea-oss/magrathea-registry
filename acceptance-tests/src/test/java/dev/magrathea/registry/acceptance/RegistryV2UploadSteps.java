@@ -7,11 +7,19 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Flow;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -33,6 +41,10 @@ public class RegistryV2UploadSteps {
     private String attemptedDigest;
     private HttpResponse<byte[]> inspection;
     private final List<HttpResponse<byte[]>> concurrentCommits = new ArrayList<>();
+    private CountDownLatch activeBodyRelease;
+    private CompletableFuture<HttpResponse<byte[]>> activePatch;
+    private String activeUploadId;
+    private byte[] activeChunk;
 
     @Given("an Upload Session for image {string} contains chunk {string}")
     public void uploadWithChunk(String image, String chunk) throws Exception {
@@ -143,6 +155,119 @@ public class RegistryV2UploadSteps {
         if (names.contains(abandonedUpload + ".staged")) {
             throw new AssertionError("The abandoned Upload Session still holds staged bytes: " + names);
         }
+    }
+
+    @Given("an Upload Session for image {string} uses an immediate idle timeout")
+    public void uploadSessionWithImmediateIdleTimeout(String image) throws Exception {
+        name = image;
+        registry.withProperty("registry.upload.session-idle-timeout", "0ms");
+        registry.start();
+        started = registry.request("POST", "/v2/" + name + "/blobs/uploads/");
+        status(started, 202);
+        location = header(started, "Location");
+        activeUploadId = location.substring(location.lastIndexOf('/') + 1);
+        activeChunk = bytes("in-flight-session-content");
+    }
+
+    @When("a different Registry starts an Upload Session cleanup while a chunk body is in flight")
+    public void siblingCleanupDuringActiveChunk() throws Exception {
+        activeBodyRelease = new CountDownLatch(1);
+        activePatch = registry.requestAsync("PATCH", location,
+            heldBodyPublisher(activeChunk, activeBodyRelease),
+            "Content-Type", "application/octet-stream");
+
+        java.nio.file.Path staged = registry.dataDirectory().resolve("uploads")
+            .resolve(activeUploadId + ".staged");
+        if (!awaitStageLock(staged, Duration.ofSeconds(5))) {
+            throw new AssertionError("The in-flight chunk did not hold the staged-file lease");
+        }
+        registry.startSiblingInstance();
+        HttpResponse<byte[]> siblingStart = registry.requestSibling("POST",
+            "/v2/" + name + "/blobs/uploads/", new byte[0]);
+        status(siblingStart, 202);
+        if (!java.nio.file.Files.isRegularFile(staged)) {
+            throw new AssertionError("A sibling Registry reclaimed the staged file during its active write");
+        }
+
+        activeBodyRelease.countDown();
+        patched = activePatch.get(10, TimeUnit.SECONDS);
+    }
+
+    @Then("the in-flight chunk completes and its Upload Session remains resumable")
+    public void activeChunkSurvivesSiblingCleanup() throws Exception {
+        status(patched, 202);
+        HttpResponse<byte[]> offset = registry.request("GET", location);
+        status(offset, 204);
+        equal("0-" + (activeChunk.length - 1L), header(offset, "Range"), "active Upload Session range");
+    }
+
+    private HttpRequest.BodyPublisher heldBodyPublisher(byte[] content, CountDownLatch release) {
+        return new HttpRequest.BodyPublisher() {
+            @Override
+            public long contentLength() {
+                return -1L;
+            }
+
+            @Override
+            public void subscribe(Flow.Subscriber<? super java.nio.ByteBuffer> subscriber) {
+                subscriber.onSubscribe(new Flow.Subscription() {
+                    private boolean emitted;
+                    private volatile boolean cancelled;
+
+                    @Override
+                    public void request(long count) {
+                        if (cancelled || emitted || count <= 0) {
+                            return;
+                        }
+                        emitted = true;
+                        subscriber.onNext(java.nio.ByteBuffer.wrap(content.clone()));
+                        CompletableFuture.runAsync(() -> {
+                            try {
+                                release.await();
+                                if (!cancelled) {
+                                    subscriber.onComplete();
+                                }
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                if (!cancelled) {
+                                    subscriber.onError(interrupted);
+                                }
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void cancel() {
+                        cancelled = true;
+                        release.countDown();
+                    }
+                });
+            }
+        };
+    }
+
+    private boolean awaitStageLock(java.nio.file.Path staged, Duration timeout) throws Exception {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (java.nio.file.Files.isRegularFile(staged)) {
+                try (FileChannel channel = FileChannel.open(staged,
+                        StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+                    try {
+                        FileLock lock = channel.tryLock();
+                        if (lock == null) {
+                            return true;
+                        }
+                        lock.release();
+                    } catch (OverlappingFileLockException active) {
+                        return true;
+                    }
+                } catch (java.nio.file.NoSuchFileException absent) {
+                    // The HTTP request has not yet created its staging file.
+                }
+            }
+            Thread.sleep(5L);
+        }
+        return false;
     }
 
     @And("the abandoned Upload Session is unavailable to GET PATCH PUT and DELETE while its content stays unpublished")
@@ -454,6 +579,12 @@ public class RegistryV2UploadSteps {
 
     @After
     public void cleanup() throws Exception {
-        registry.close();
+        try {
+            if (activeBodyRelease != null) {
+                activeBodyRelease.countDown();
+            }
+        } finally {
+            registry.close();
+        }
     }
 }

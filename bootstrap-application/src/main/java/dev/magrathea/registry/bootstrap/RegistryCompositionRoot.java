@@ -17,21 +17,25 @@ import dev.magrathea.registry.application.RepositoryRegistry;
 import dev.magrathea.registry.infrastructure.FilesystemBlobStore;
 import dev.magrathea.registry.infrastructure.FilesystemPacmanPackageInspector;
 import dev.magrathea.registry.infrastructure.FilesystemPacmanReleaseCandidateStore;
+import dev.magrathea.registry.infrastructure.FilesystemPacmanReleaseSetStore;
 import dev.magrathea.registry.infrastructure.FilesystemReferenceStore;
-import dev.magrathea.registry.infrastructure.GpgPacmanPackageSigner;
+import dev.magrathea.registry.infrastructure.GpgPacmanSigningAuthority;
+import dev.magrathea.registry.infrastructure.RepoAddPacmanRepositoryMetadataGenerator;
 import dev.magrathea.registry.infrastructure.FilesystemUploadStaging;
 import dev.magrathea.registry.infrastructure.JacksonAlevelMetadataGenerator;
 import dev.magrathea.registry.infrastructure.Sha256ChecksumSidecarGenerator;
 import dev.magrathea.registry.infrastructure.Sha256Digest;
 import dev.magrathea.registry.infrastructure.SnakeYamlProfileParser;
-import dev.magrathea.registry.infrastructure.UnavailablePacmanPackageSigner;
+import dev.magrathea.registry.infrastructure.UnavailablePacmanSigningAuthority;
 import dev.magrathea.registry.repositoryapplication.AlevelMetadataGenerator;
 import dev.magrathea.registry.repositoryapplication.BlobStore;
 import dev.magrathea.registry.repositoryapplication.ChecksumSidecarGenerator;
 import dev.magrathea.registry.repositoryapplication.DigestCalculator;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageInspector;
-import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
+import dev.magrathea.registry.repositoryapplication.PacmanSigningAuthority;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateStore;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseSetStore;
+import dev.magrathea.registry.repositoryapplication.PacmanRepositoryMetadataGenerator;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ReferenceStore;
 import dev.magrathea.registry.repositoryapplication.UploadStaging;
@@ -43,6 +47,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Composition root wiring for the Magrathea Registry Spring Boot application.
@@ -72,12 +78,12 @@ public class RegistryCompositionRoot {
         return new Sha256Digest();
     }
 
-    @Bean
+    @Bean(destroyMethod = "close")
     BlobStore blobStore(@Value("${registry.data-dir:registry-data}") String dataDir) {
         return new FilesystemBlobStore(Path.of(dataDir));
     }
 
-    @Bean
+    @Bean(destroyMethod = "close")
     ReferenceStore referenceStore(@Value("${registry.data-dir:registry-data}") String dataDir) {
         return new FilesystemReferenceStore(Path.of(dataDir));
     }
@@ -122,7 +128,7 @@ public class RegistryCompositionRoot {
             RepositoryRegistry registry, BlobStore blobStore, ReferenceStore referenceStore,
             DigestCalculator digestCalculator, ChecksumSidecarGenerator sidecarGenerator,
             AlevelMetadataGenerator metadataGenerator,
-            @Value("${registry.upload.max-size:4294967296}") long maxUploadSize) {
+            @Value("${registry.upload.max-size:17179869184}") long maxUploadSize) {
         return new HostedArtifactService(registry, blobStore, referenceStore,
             digestCalculator, sidecarGenerator, metadataGenerator, maxUploadSize);
     }
@@ -139,8 +145,9 @@ public class RegistryCompositionRoot {
     }
 
     @Bean
-    PacmanDistributionService pacmanDistributionService(HostedArtifactService hostedArtifactService) {
-        return new PacmanDistributionService(hostedArtifactService);
+    PacmanDistributionService pacmanDistributionService(HostedArtifactService hostedArtifactService,
+            PacmanReleaseSetStore releaseSets, BlobStore blobs) {
+        return new PacmanDistributionService(hostedArtifactService, releaseSets, blobs);
     }
 
     @Bean
@@ -161,14 +168,34 @@ public class RegistryCompositionRoot {
     }
 
     @Bean
-    PacmanPackageSigner pacmanPackageSigner(
+    PacmanReleaseSetStore pacmanReleaseSetStore(BlobStore blobs, ReferenceStore references,
+            DigestCalculator digests, ObjectMapper json,
+            @Value("${registry.pacman.release-set.max-document-bytes:16777216}") int maximumDocumentBytes) {
+        return new FilesystemPacmanReleaseSetStore(blobs, references, digests, json, maximumDocumentBytes);
+    }
+
+    @Bean
+    PacmanRepositoryMetadataGenerator pacmanRepositoryMetadataGenerator(
+            DigestCalculator digestCalculator,
+            @Value("${registry.data-dir:registry-data}") String dataDir,
+            @Value("${registry.pacman.repo-add.executable:repo-add}") String executable,
+            @Value("${registry.pacman.metadata.max-package-count:10000}") int maximumPackageCount,
+            @Value("${registry.pacman.metadata.max-input-bytes:17179869184}") long maximumInputBytes,
+            @Value("${registry.pacman.metadata.max-document-bytes:268435456}") long maximumMetadataBytes,
+            @Value("${registry.pacman.metadata.timeout:PT15M}") Duration processTimeout) {
+        return new RepoAddPacmanRepositoryMetadataGenerator(Path.of(dataDir), executable,
+            maximumPackageCount, maximumInputBytes, maximumMetadataBytes, processTimeout, digestCalculator);
+    }
+
+    @Bean
+    PacmanSigningAuthority pacmanSigningAuthority(
             @Value("${registry.pacman.signing.gpg.executable:gpg}") String executable,
             @Value("${registry.pacman.signing.gpg.home:}") String home,
             @Value("${registry.pacman.signing.gpg.key-id:}") String keyId,
             @Value("${registry.pacman.signing.gpg.timeout:PT15M}") Duration signingTimeout,
             @Value("${registry.data-dir:registry-data}") String dataDir) {
         if (home.isBlank() || keyId.isBlank()) {
-            return new UnavailablePacmanPackageSigner();
+            return new UnavailablePacmanSigningAuthority();
         }
         Path dataRoot = Path.of(dataDir).toAbsolutePath().normalize();
         Path keyring = Path.of(home).toAbsolutePath().normalize();
@@ -183,7 +210,14 @@ public class RegistryCompositionRoot {
         } catch (IOException failure) {
             throw new IllegalArgumentException("configured GPG keyring path cannot be validated", failure);
         }
-        return new GpgPacmanPackageSigner(executable, keyring, keyId, signingTimeout);
+        return new GpgPacmanSigningAuthority(executable, keyring, keyId, signingTimeout);
+    }
+
+    private List<String> parseSupportedArchitectures(String configured) {
+        if (configured == null) {
+            throw new IllegalArgumentException("supported Pacman architectures must be configured");
+        }
+        return Arrays.stream(configured.split(",", -1)).map(String::trim).toList();
     }
 
     private Path resolveWithExistingAncestor(Path path) throws IOException {
@@ -208,10 +242,13 @@ public class RegistryCompositionRoot {
     PacmanPublicationService pacmanPublicationService(
             RepositoryRegistry registry, UploadStaging staging, PacmanPackageInspector inspector,
             DigestCalculator digestCalculator, BlobStore blobStore,
-            PacmanReleaseCandidateStore releaseCandidateStore, PacmanPackageSigner signer,
-            @Value("${registry.upload.max-size:4294967296}") long maxUploadSize) {
+            PacmanReleaseCandidateStore releaseCandidateStore, PacmanSigningAuthority signer,
+            PacmanRepositoryMetadataGenerator metadataGenerator, PacmanReleaseSetStore releaseSetStore,
+            @Value("${registry.pacman.supported-architectures:x86_64}") String supportedArchitectures,
+            @Value("${registry.upload.max-size:17179869184}") long maxUploadSize) {
         return new PacmanPublicationService(registry, staging, inspector, digestCalculator,
-            blobStore, releaseCandidateStore, signer, maxUploadSize);
+            blobStore, releaseCandidateStore, signer, metadataGenerator, releaseSetStore,
+            parseSupportedArchitectures(supportedArchitectures), maxUploadSize);
     }
 
     @Bean
@@ -223,12 +260,12 @@ public class RegistryCompositionRoot {
     RegistryV2Service registryV2Service(RepositoryRegistry registry, BlobStore blobStore,
             ReferenceStore referenceStore, DigestCalculator digestCalculator,
             RegistryV2UploadSessionStore sessionStore,
-            @Value("${registry.upload.max-size:4294967296}") long maxUploadSize) {
+            @Value("${registry.upload.max-size:17179869184}") long maxUploadSize) {
         return new RegistryV2Service(registry, blobStore, referenceStore, digestCalculator, sessionStore,
             maxUploadSize);
     }
 
-    @Bean
+    @Bean(destroyMethod = "close")
     UploadStaging uploadStaging(@Value("${registry.data-dir:registry-data}") String dataDir) {
         return new FilesystemUploadStaging(Path.of(dataDir));
     }

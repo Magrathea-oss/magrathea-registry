@@ -62,27 +62,26 @@ C3 as components are implemented.
 Key container-level flows: `registry-api-adapter` -> `registry-application` ->
 `registry-repository-application` -> `registry-domain`; `registry-application` ->
 `registry-infrastructure`; `registry-infrastructure` -> CAS Blob Store / Durable Reference
-Store / Transient Upload and Inspection Staging / Immutable Package Release Candidate Store.
+Store / Transient Upload, Inspection and Metadata Staging / Immutable Package Release Candidate Store /
+Immutable Pacman Release Set Store.
 
-The implementation-informed Pacman failure path crosses these concrete building blocks:
-`PacmanPublicationController` -> `PacmanPublicationService` -> `UploadStaging`,
-`PacmanPackageInspector`, `BlobStore`, `PacmanReleaseCandidateStore` and `PacmanPackageSigner`.
-`FilesystemUploadStaging` provides bounded
-replayable content; `FilesystemPacmanPackageInspector` reads `.PKGINFO` through Apache Commons
-Compress and zstd-jni and returns the immutable protocol document `PacmanPackageIdentity`;
-`FilesystemBlobStore` stores an inspected package at its Digest address;
-`FilesystemPacmanReleaseCandidateStore` records the immutable package candidate and rejects a
-canonical identity conflict with a typed failure;
-`UnavailablePacmanPackageSigner` is the fail-closed default adapter when no GPG key is configured;
-`GpgPacmanPackageSigner` streams package bytes to GnuPG with a keyring outside `registry.data-dir`
-and returns only public key identity, fingerprint and detached-signature bytes. Its signature is
-verified by an isolated Cucumber scenario, and missing-key errors remain typed and fail-closed.
-Candidate retention is not release publication: metadata signing/generation, a complete immutable
-release-set store and a current-pointer store do not exist yet.
+The implementation-informed Pacman publication flow crosses these concrete building blocks:
+`PacmanPublicationController` -> `PacmanPublicationService` -> upload staging, package inspection,
+`BlobStore`, `PacmanReleaseCandidateStore`, `PacmanSigningAuthority`,
+`PacmanRepositoryMetadataGenerator` and `PacmanReleaseSetStore`. The filesystem inspector derives
+`PacmanPackageIdentity` from `.PKGINFO`; the candidate store enforces Repository-scoped identity
+conflicts; the GnuPG authority signs packages and generated metadata; and the `repo-add` adapter
+creates database and file-list archives from staged package content. The release-set store persists
+an immutable document and conditionally changes the current-release pointer after all assets are
+stored. The default unconfigured signing authority fails closed. Cucumber and a Pacman 7.1 probe
+validate small signed and unsigned releases, signatures, restart/range reads and failure
+preservation. Cross-process races, release-level crash recovery, cancellation, rollback, retention,
+garbage collection and large-package publication remain unqualified.
 
 == 5.4 Status notes
 
-C2 containers are **planned** (architecture intent). C3 components are **planned** except
-`SnapshotVersion`, which is **implementation-informed** (javaspec slice exists; sealed raw
-trajectory captured and dataset episode `0004` recorded as `CURATED_SFT`). C4 code
+C2 containers are **planned** (architecture intent). C3 components are **planned** except `SnapshotVersion`, which is **implementation-informed**
+(javaspec slice exists; sealed raw trajectory captured and dataset episode `0004` recorded as
+`CURATED_SFT`), and the Pacman publication flow, which is implementation-informed with incomplete
+lifecycle qualification (ADR 013 and chapter 6.5). C4 code
 diagrams are omitted; code is the diagram unless extra detail adds value.

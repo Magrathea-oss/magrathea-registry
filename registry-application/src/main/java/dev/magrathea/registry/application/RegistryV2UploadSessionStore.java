@@ -33,6 +33,7 @@ public final class RegistryV2UploadSessionStore {
     private final UploadStaging staging;
     private final Duration idleTimeout;
     private final Map<String, State> sessions = new ConcurrentHashMap<>();
+    private final Object lifecycleMonitor = new Object();
 
     public RegistryV2UploadSessionStore(UploadStaging staging, Duration idleTimeout) {
         this.staging = Objects.requireNonNull(staging, "staging");
@@ -71,11 +72,17 @@ public final class RegistryV2UploadSessionStore {
      */
     public Mono<String> start(String repositoryId, String imagePath) {
         return Mono.fromCallable(() -> {
-            staging.sweep(idleTimeout);
-            String id = UUID.randomUUID().toString();
-            staging.create(id);
-            sessions.put(id, new State(repositoryId, imagePath, 0L, false));
-            return id;
+            synchronized (lifecycleMonitor) {
+                var claimed = sessions.entrySet().stream()
+                    .filter(entry -> entry.getValue().claimed)
+                    .map(Map.Entry::getKey)
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                staging.sweep(idleTimeout, claimed).forEach(sessions::remove);
+                String id = UUID.randomUUID().toString();
+                staging.create(id);
+                sessions.put(id, new State(repositoryId, imagePath, 0L, false));
+                return id;
+            }
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
@@ -108,12 +115,16 @@ public final class RegistryV2UploadSessionStore {
      * its length is only known once the request body has been read.
      */
     public Mono<Commit> beginCommit(String repositoryId, String imagePath, String id, ChunkRange range) {
-        return Mono.fromCallable(() -> sessions.compute(id, (key, state) -> {
-            requireOpen(state, repositoryId, imagePath);
-            long offset = stagedSize(id);
-            requireOpeningRange(offset, range);
-            return new State(repositoryId, imagePath, offset, true);
-        }))
+        return Mono.fromCallable(() -> {
+            synchronized (lifecycleMonitor) {
+                return sessions.compute(id, (key, state) -> {
+                    requireOpen(state, repositoryId, imagePath);
+                    long offset = stagedSize(id);
+                    requireOpeningRange(offset, range);
+                    return new State(repositoryId, imagePath, offset, true);
+                });
+            }
+        })
             .map(claimed -> new Commit(id, claimed))
             .subscribeOn(Schedulers.boundedElastic())
             .onErrorResume(StagedUploadNotFoundException.class,
@@ -128,12 +139,16 @@ public final class RegistryV2UploadSessionStore {
      */
     public Mono<ChunkAppend> beginChunk(String repositoryId, String imagePath, String id,
             ChunkRange range) {
-        return Mono.fromCallable(() -> sessions.compute(id, (key, state) -> {
-            requireOpen(state, repositoryId, imagePath);
-            long offset = stagedSize(id);
-            requireOpeningRange(offset, range);
-            return new State(repositoryId, imagePath, offset, true);
-        }))
+        return Mono.fromCallable(() -> {
+            synchronized (lifecycleMonitor) {
+                return sessions.compute(id, (key, state) -> {
+                    requireOpen(state, repositoryId, imagePath);
+                    long offset = stagedSize(id);
+                    requireOpeningRange(offset, range);
+                    return new State(repositoryId, imagePath, offset, true);
+                });
+            }
+        })
             .map(claimed -> new ChunkAppend(id, claimed))
             .subscribeOn(Schedulers.boundedElastic())
             .onErrorResume(StagedUploadNotFoundException.class,

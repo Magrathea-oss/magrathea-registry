@@ -1,13 +1,16 @@
 package dev.magrathea.registry.api.adapter;
 
 import dev.magrathea.registry.application.ArtifactTooLargeException;
-import dev.magrathea.registry.application.PacmanPublicationNotImplementedException;
+import dev.magrathea.registry.application.PacmanPublicationConflictException;
 import dev.magrathea.registry.application.PacmanPublicationService;
+import dev.magrathea.registry.application.PacmanSigningGenerationChangedException;
 import dev.magrathea.registry.application.PacmanPublicationSigningUnavailableException;
 import dev.magrathea.registry.application.RepositoryNotFoundException;
 import dev.magrathea.registry.application.UnsupportedRepositoryKindException;
+import dev.magrathea.registry.repositoryapplication.PacmanMetadataGenerationUnavailableException;
 import dev.magrathea.registry.repositoryapplication.PacmanPackageInvalidException;
 import dev.magrathea.registry.repositoryapplication.PacmanReleaseCandidateConflictException;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseSetStoreException;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
@@ -42,11 +45,8 @@ public final class PacmanPublicationController {
     }
 
     /**
-     * Accepts package content without a client-selected Native Path. The current slice
-     * computes the package Digest, derives canonical identity from valid archive metadata and
-     * reports malformed content with typed `422` or unavailable signing with typed `503`, always
-     * including the public package Digest. It cannot return
-     * success until the complete release-set workflow exists.
+     * Accepts package content without a client-selected Native Path and returns success only
+     * after a complete generated release set becomes current through its expected-revision switch.
      */
     @PostMapping("/repository/{repo}/packages")
     public Mono<ResponseEntity<Object>> publishPackage(
@@ -74,8 +74,17 @@ public final class PacmanPublicationController {
             .onErrorResume(UnsupportedRepositoryKindException.class,
                 failure -> error(HttpStatus.CONFLICT, "UNSUPPORTED_REPOSITORY_KIND",
                     failure.getMessage()))
-            .onErrorResume(PacmanPublicationNotImplementedException.class,
-                failure -> error(HttpStatus.NOT_IMPLEMENTED, "PUBLICATION_NOT_IMPLEMENTED",
+            .onErrorResume(PacmanMetadataGenerationUnavailableException.class,
+                failure -> error(HttpStatus.SERVICE_UNAVAILABLE, "METADATA_GENERATION_UNAVAILABLE",
+                    failure.getMessage()))
+            .onErrorResume(PacmanReleaseSetStoreException.class,
+                failure -> error(HttpStatus.SERVICE_UNAVAILABLE, "PUBLICATION_UNAVAILABLE",
+                    failure.getMessage()))
+            .onErrorResume(PacmanSigningGenerationChangedException.class,
+                failure -> error(HttpStatus.CONFLICT, "SIGNING_GENERATION_CHANGED",
+                    failure.getMessage()))
+            .onErrorResume(PacmanPublicationConflictException.class,
+                failure -> error(HttpStatus.CONFLICT, "PUBLICATION_CONFLICT",
                     failure.getMessage()));
     }
 

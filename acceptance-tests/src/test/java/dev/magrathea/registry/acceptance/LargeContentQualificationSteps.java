@@ -1,27 +1,37 @@
 package dev.magrathea.registry.acceptance;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.luben.zstd.ZstdOutputStream;
 import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Random;
+import java.util.concurrent.TimeUnit;
 
 import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.equal;
 import static dev.magrathea.registry.acceptance.RegistryV2HttpFixture.header;
@@ -57,6 +67,8 @@ public final class LargeContentQualificationSteps {
     private Path workDirectory;
     private Path source;
     private String expectedDigest;
+    private Path signingHome;
+    private String signingFingerprint;
     private HttpResponse<byte[]> publication;
     private HttpResponse<byte[]> firstChunk;
     private HttpResponse<byte[]> secondChunk;
@@ -71,6 +83,185 @@ public final class LargeContentQualificationSteps {
         architecture = arch;
         prepareQualification(mebibytes, maximumHeapMebibytes,
             "pacman-hosted-" + mebibytes + "mib.txt");
+    }
+
+    @Given("Pacman Repository {string} accepts a {int} MiB package-only qualification payload under a {int} MiB maximum heap")
+    public void acceptsPackageOnlyQualification(String repository, int mebibytes,
+            int maximumHeapMebibytes) throws Exception {
+        repositoryId = repository;
+        architecture = "x86_64";
+        preparePacmanPackageQualification(mebibytes, maximumHeapMebibytes);
+        registry.requireSigningMode(repositoryId, "disabled");
+    }
+
+    @Given("Pacman Repository {string} accepts a {int} MiB signed package-only qualification payload under a {int} MiB maximum heap")
+    public void acceptsSignedPackageOnlyQualification(String repository, int mebibytes,
+            int maximumHeapMebibytes) throws Exception {
+        repositoryId = repository;
+        architecture = "x86_64";
+        createLargeQualificationSigningAuthority();
+        preparePacmanPackageQualification(mebibytes, maximumHeapMebibytes, 2 * 1024,
+            "pacman-generated-signed-release-" + mebibytes + "mib.txt");
+        registry.requireSigningMode(repositoryId, "server");
+    }
+
+    @Given("Pacman Repository {string} rejects a {int} MiB package-only qualification payload above an {int} MiB capacity under a {int} MiB maximum heap")
+    public void preparesOverCapacityPacmanQualification(String repository, int mebibytes,
+            int capacityMebibytes, int maximumHeapMebibytes) throws Exception {
+        repositoryId = repository;
+        architecture = "x86_64";
+        preparePacmanPackageQualification(mebibytes, maximumHeapMebibytes,
+            capacityMebibytes, "pacman-generated-over-capacity-" + mebibytes + "mib.txt");
+        registry.requireSigningMode(repositoryId, "disabled");
+    }
+
+    @When("a publisher attempts to stream the over-capacity Pacman qualification package")
+    public void streamsOverCapacityPacmanQualificationPackage() throws Exception {
+        long started = System.nanoTime();
+        publication = registry.request("POST", "/repository/" + repositoryId + "/packages",
+            source, LARGE_TRANSFER_TIMEOUT, "Content-Type", "application/octet-stream");
+        appendEvidence("publicationStatus", publication.statusCode());
+        appendEvidence("publicationMillis", elapsedMillis(started));
+    }
+
+    @When("a publisher streams the over-capacity Pacman qualification package without Content-Length")
+    public void streamsOverCapacityPacmanQualificationWithoutContentLength() throws Exception {
+        long started = System.nanoTime();
+        publication = registry.requestWithoutContentLength("POST",
+            "/repository/" + repositoryId + "/packages", source, LARGE_TRANSFER_TIMEOUT,
+            "Content-Type", "application/octet-stream");
+        appendEvidence("requestContentLength", "absent");
+        appendEvidence("publicationStatus", publication.statusCode());
+        appendEvidence("publicationMillis", elapsedMillis(started));
+    }
+
+    @Then("the generated-release route rejects the package with typed 413 before retaining or publishing it")
+    public void rejectsOverCapacityPacmanQualification() throws Exception {
+        status(publication, 413);
+        equal("PAYLOAD_TOO_LARGE", documents.readTree(publication.body()).path("error").asText(),
+            "generated-release capacity error");
+        String digestHex = expectedDigest.substring("sha256:".length());
+        if (Files.exists(registry.dataDirectory().resolve("blobs").resolve(digestHex))) {
+            throw new AssertionError("over-capacity package Blob was persisted");
+        }
+        if (Files.exists(registry.dataDirectory().resolve("release-candidates").resolve(digestHex + ".json"))) {
+            throw new AssertionError("over-capacity package candidate was persisted");
+        }
+        status(registry.request("GET", distributionPath(packageName)), 404);
+        status(registry.request("GET", "/" + repositoryId + "/os/" + architecture
+            + "/" + repositoryId + ".db"), 404);
+        appendEvidence("reportedError", "PAYLOAD_TOO_LARGE");
+    }
+
+    @When("a publisher streams the generated Pacman qualification package to the package-only route")
+    public void streamsGeneratedPacmanQualificationPackage() throws Exception {
+        long started = System.nanoTime();
+        publication = registry.request("POST", "/repository/" + repositoryId + "/packages",
+            source, LARGE_TRANSFER_TIMEOUT, "Content-Type", "application/octet-stream");
+        appendEvidence("publicationStatus", publication.statusCode());
+        appendEvidence("publicationMillis", elapsedMillis(started));
+    }
+
+    @Then("the Registry publishes the generated Pacman release with its computed digest and inspected identity")
+    public void publishesGeneratedPacmanQualificationPackage() throws Exception {
+        status(publication, 201);
+        String digestHex = expectedDigest.substring("sha256:".length());
+        Path candidateFile = registry.dataDirectory().resolve("release-candidates")
+            .resolve(digestHex + ".json");
+        if (!Files.isRegularFile(candidateFile)) {
+            throw new AssertionError("generated qualification release candidate was not retained");
+        }
+        var candidate = documents.readTree(candidateFile.toFile());
+        equal(expectedDigest, candidate.path("candidateId").asText(),
+            "generated qualification candidate digest");
+        equal("magrathea-large-qualification", candidate.path("packageName").asText(),
+            "generated qualification package name");
+        equal("1.0.0-1", candidate.path("packageVersion").asText(),
+            "generated qualification package version");
+        equal(architecture, candidate.path("architecture").asText(),
+            "generated qualification architecture");
+        equal("os/" + architecture + "/" + packageName, candidate.path("nativePath").asText(),
+            "generated qualification canonical path");
+        equal(qualifiedBytes, candidate.path("packageSize").asLong(),
+            "generated qualification candidate package size");
+        Path blob = registry.dataDirectory().resolve("blobs").resolve(digestHex);
+        if (!Files.isRegularFile(blob) || Files.size(blob) != qualifiedBytes) {
+            throw new AssertionError("generated qualification package Blob is absent or has wrong size");
+        }
+        appendEvidence("reportedDigest", candidate.path("candidateId").asText());
+        appendEvidence("servedArchiveBytes", qualifiedBytes);
+    }
+
+    @Then("the Registry serves the generated Pacman package bytes unchanged")
+    public void servesGeneratedPacmanQualificationPackage() throws Exception {
+        qualifyWhole(distributionPath(packageName), "pacman-generated-release");
+    }
+
+    @Then("the generated database and file listing index the large Pacman payload")
+    public void generatedMetadataIndexesLargePacmanPayload() throws Exception {
+        verifyGeneratedPacmanMetadata();
+    }
+
+    @Then("the signed Pacman package and generated repository metadata signatures verify")
+    public void signedPacmanPackageAndMetadataSignaturesVerify() throws Exception {
+        if (signingHome == null || signingFingerprint == null) {
+            throw new AssertionError("Signed Pacman qualification has no external GPG authority");
+        }
+        Path packageSignature = workDirectory.resolve("large-package.sig");
+        HttpResponse<Path> packageResponse = registry.download(distributionPath(packageName + ".sig"),
+            packageSignature, LARGE_TRANSFER_TIMEOUT);
+        requireStatus(packageResponse, 200);
+        verifyGpgSignature(packageSignature, source, "package");
+
+        String metadataBase = "/" + repositoryId + "/os/" + architecture + "/" + repositoryId;
+        for (String suffix : List.of(".db", ".files")) {
+            Path content = workDirectory.resolve("signed-metadata" + suffix);
+            Path signature = workDirectory.resolve("signed-metadata" + suffix + ".sig");
+            requireStatus(registry.download(metadataBase + suffix, content, LARGE_TRANSFER_TIMEOUT), 200);
+            requireStatus(registry.download(metadataBase + suffix + ".sig", signature,
+                LARGE_TRANSFER_TIMEOUT), 200);
+            verifyGpgSignature(signature, content, suffix);
+        }
+        appendEvidence("packageAndMetadataSignatures", "verified before/after restart");
+    }
+
+    @Then("the Registry serves the generated Pacman package range from byte {long} to the end unchanged")
+    public void servesGeneratedPacmanRange(long from) throws Exception {
+        rangeStart = from;
+        qualifyRange(distributionPath(packageName), "pacman-generated-before-restart", from);
+    }
+
+    @When("the Registry restarts over the generated Pacman release qualification data")
+    public void restartsGeneratedPacmanQualification() {
+        registry.restart();
+        registry.requireMounted(repositoryId);
+    }
+
+    @Then("after restart the Registry serves the generated Pacman package range from byte {long} unchanged")
+    public void servesGeneratedPacmanRangeAfterRestart(long from) throws Exception {
+        equal(rangeStart, from, "generated Pacman restart range start");
+        qualifyRange(distributionPath(packageName), "pacman-generated-after-restart", from);
+    }
+
+    @Then("the generated-release qualification leaves no transient package staging files")
+    public void generatedReleaseLeavesNoTransientFiles() throws Exception {
+        for (String directory : List.of("uploads", "inspections")) {
+            Path root = registry.dataDirectory().resolve(directory);
+            if (Files.exists(root)) {
+                try (var paths = Files.walk(root)) {
+                    long files = paths.filter(Files::isRegularFile).count();
+                    equal(0L, files, "transient files remaining under " + directory);
+                }
+            }
+        }
+        Path workspaceRoot = registry.dataDirectory().resolve("pacman-metadata-work");
+        if (Files.isDirectory(workspaceRoot)) {
+            try (var paths = Files.list(workspaceRoot)) {
+                if (paths.anyMatch(path -> path.getFileName().toString().startsWith("generation-"))) {
+                    throw new AssertionError("metadata generation workspace survived qualification");
+                }
+            }
+        }
     }
 
     @When("a publisher streams the qualification package {string} through the hosted artifact route")
@@ -236,6 +427,78 @@ public final class LargeContentQualificationSteps {
 
     private void prepareQualification(int mebibytes, int maximumHeapMebibytes,
             String evidenceName) throws Exception {
+        prepareQualificationContext(mebibytes, maximumHeapMebibytes, evidenceName,
+            2L * 1024 * MEBIBYTE);
+        source = workDirectory.resolve("source.bin");
+        long started = System.nanoTime();
+        expectedDigest = writeDeterministicContent(source, qualifiedBytes);
+        recordGeneratedContent(elapsedMillis(started));
+    }
+
+    private void preparePacmanPackageQualification(int mebibytes, int maximumHeapMebibytes)
+            throws Exception {
+        preparePacmanPackageQualification(mebibytes, maximumHeapMebibytes, 2 * 1024,
+            "pacman-generated-release-" + mebibytes + "mib.txt");
+    }
+
+    private void preparePacmanPackageQualification(int mebibytes, int maximumHeapMebibytes,
+            int uploadCapacityMebibytes, String evidenceName) throws Exception {
+        long uploadCapacityBytes = Math.multiplyExact((long) uploadCapacityMebibytes, MEBIBYTE);
+        prepareQualificationContext(mebibytes, maximumHeapMebibytes, evidenceName,
+            uploadCapacityBytes);
+        packageName = "magrathea-large-qualification-1.0.0-1-" + architecture + ".pkg.tar.zst";
+        source = workDirectory.resolve(packageName);
+        long payloadBytes = qualifiedBytes;
+        long started = System.nanoTime();
+        expectedDigest = writeDeterministicPacmanPackage(source, payloadBytes);
+        qualifiedBytes = Files.size(source);
+        appendEvidence("uncompressedPayloadBytes", payloadBytes);
+        recordGeneratedContent(elapsedMillis(started));
+    }
+
+    private void createLargeQualificationSigningAuthority() throws Exception {
+        signingHome = Files.createTempDirectory("registry-pacman-large-signing-");
+        Files.setPosixFilePermissions(signingHome,
+            java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        runGpg(signingHome, "--pinentry-mode", "loopback", "--passphrase", "",
+            "--quick-generate-key", "Magrathea Pacman Large Qualification <pacman-large@invalid>",
+            "ed25519", "sign", "0");
+        String keys = new String(runGpg(signingHome, "--with-colons", "--fingerprint",
+            "--list-secret-keys", "pacman-large@invalid"), StandardCharsets.UTF_8);
+        signingFingerprint = keys.lines().filter(line -> line.startsWith("fpr:"))
+            .map(line -> line.split(":", -1)).map(fields -> fields[9])
+            .findFirst().orElseThrow(() -> new AssertionError("GPG did not expose a signing fingerprint"));
+        registry.withProperty("registry.pacman.signing.gpg.home", signingHome.toString());
+        registry.withProperty("registry.pacman.signing.gpg.key-id", signingFingerprint);
+    }
+
+    private byte[] runGpg(Path home, String... arguments) throws Exception {
+        var command = new java.util.ArrayList<String>();
+        command.add("gpg");
+        command.add("--homedir");
+        command.add(home.toString());
+        command.add("--batch");
+        command.addAll(List.of(arguments));
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        byte[] output = process.getInputStream().readAllBytes();
+        if (!process.waitFor(15, TimeUnit.MINUTES)) {
+            process.destroyForcibly();
+            throw new AssertionError("GPG qualification command exceeded its timeout");
+        }
+        if (process.exitValue() != 0) {
+            throw new AssertionError("GPG qualification command failed with exit code "
+                + process.exitValue());
+        }
+        return output;
+    }
+
+    private void verifyGpgSignature(Path signature, Path content, String label) throws Exception {
+        runGpg(signingHome, "--verify", signature.toString(), content.toString());
+        appendEvidence(label + "Signature", "verified");
+    }
+
+    private void prepareQualificationContext(int mebibytes, int maximumHeapMebibytes,
+            String evidenceName, long uploadCapacityBytes) throws Exception {
         qualifiedBytes = Math.multiplyExact((long) mebibytes, MEBIBYTE);
         maximumHeapBytes = Runtime.getRuntime().maxMemory();
         long declaredMaximum = Math.multiplyExact((long) maximumHeapMebibytes, MEBIBYTE);
@@ -246,7 +509,7 @@ public final class LargeContentQualificationSteps {
         }
         evidenceFileName = evidenceName;
         registry.withProperty("spring.codec.max-in-memory-size", "1MB");
-        registry.withProperty("registry.upload.max-size", String.valueOf(2L * 1024 * MEBIBYTE));
+        registry.withProperty("registry.upload.max-size", String.valueOf(uploadCapacityBytes));
         registry.start();
         registry.requireMounted(repositoryId);
         qualificationStarted = true;
@@ -254,12 +517,12 @@ public final class LargeContentQualificationSteps {
         Path target = Path.of("target").toAbsolutePath();
         Files.createDirectories(target);
         workDirectory = Files.createTempDirectory(target, "large-content-qualification-");
-        source = workDirectory.resolve("source.bin");
-        long started = System.nanoTime();
-        expectedDigest = writeDeterministicContent(source, qualifiedBytes);
+    }
+
+    private void recordGeneratedContent(long generationMillis) throws Exception {
         appendEvidence("generatedBytes", qualifiedBytes);
         appendEvidence("generatedDigest", expectedDigest);
-        appendEvidence("generationMillis", elapsedMillis(started));
+        appendEvidence("generationMillis", generationMillis);
         appendEvidence("maximumHeapBytes", maximumHeapBytes);
         appendEvidence("javaVersion", System.getProperty("java.version"));
         appendEvidence("host", InetAddress.getLocalHost().getHostName());
@@ -315,6 +578,99 @@ public final class LargeContentQualificationSteps {
         appendEvidence(phase + "RangeDigest", servedRangeDigest);
         appendEvidence(phase + "RangeMillis", elapsedMillis(started));
         Files.delete(downloaded);
+    }
+
+    private String writeDeterministicPacmanPackage(Path path, long payloadBytes) throws Exception {
+        String pkgName = "magrathea-large-qualification";
+        String payloadPath = "usr/share/magrathea/large-qualification-payload.bin";
+        byte[] pkgInfo = ("pkgname = " + pkgName + "\n"
+            + "pkgbase = " + pkgName + "\n"
+            + "pkgver = 1.0.0-1\n"
+            + "pkgdesc = Large generated-release qualification payload\n"
+            + "url = https://invalid.example/\n"
+            + "builddate = 1792300000\n"
+            + "packager = Registry Qualification <qualification@invalid>\n"
+            + "size = " + payloadBytes + "\n"
+            + "arch = " + architecture + "\n"
+            + "license = MIT\n").getBytes(StandardCharsets.UTF_8);
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] block = new byte[HASH_BUFFER_BYTES];
+        Random random = new Random(0x5EED_1200_64L);
+        try (var fileOutput = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE);
+                var digestedOutput = new DigestOutputStream(fileOutput, digest);
+                var zstd = new ZstdOutputStream(digestedOutput).setLevel(1);
+                var archive = new TarArchiveOutputStream(zstd)) {
+            TarArchiveEntry metadata = new TarArchiveEntry(".PKGINFO");
+            metadata.setSize(pkgInfo.length);
+            metadata.setMode(0644);
+            metadata.setModTime(1792300000000L);
+            archive.putArchiveEntry(metadata);
+            archive.write(pkgInfo);
+            archive.closeArchiveEntry();
+
+            TarArchiveEntry payload = new TarArchiveEntry(payloadPath);
+            payload.setSize(payloadBytes);
+            payload.setMode(0644);
+            payload.setModTime(1792300000000L);
+            archive.putArchiveEntry(payload);
+            long remaining = payloadBytes;
+            while (remaining > 0) {
+                random.nextBytes(block);
+                int count = (int) Math.min(block.length, remaining);
+                archive.write(block, 0, count);
+                remaining -= count;
+            }
+            archive.closeArchiveEntry();
+        }
+        if (Files.size(path) < payloadBytes) {
+            throw new AssertionError("generated Pacman archive is smaller than its declared payload");
+        }
+        return "sha256:" + HexFormat.of().formatHex(digest.digest());
+    }
+
+    private void verifyGeneratedPacmanMetadata() throws Exception {
+        Path database = workDirectory.resolve("generated-release.db");
+        Path files = workDirectory.resolve("generated-release.files");
+        String basePath = "/" + repositoryId + "/os/" + architecture + "/" + repositoryId;
+        HttpResponse<Path> databaseResponse = registry.download(basePath + ".db", database,
+            LARGE_TRANSFER_TIMEOUT);
+        requireStatus(databaseResponse, 200);
+        HttpResponse<Path> filesResponse = registry.download(basePath + ".files", files,
+            LARGE_TRANSFER_TIMEOUT);
+        requireStatus(filesResponse, 200);
+        if (Files.size(database) == 0 || Files.size(files) == 0) {
+            throw new AssertionError("generated Pacman database or file listing is empty");
+        }
+        String packageBase = "magrathea-large-qualification-1.0.0-1";
+        String descriptor = new String(readTarGzipEntry(database,
+            packageBase + "/desc"), StandardCharsets.UTF_8);
+        if (!descriptor.contains("%FILENAME%\n" + packageName + "\n")
+                || !descriptor.contains("%ARCH%\n" + architecture + "\n")) {
+            throw new AssertionError("generated database does not index the inspected package identity: "
+                + descriptor);
+        }
+        String listing = new String(readTarGzipEntry(files,
+            packageBase + "/files"), StandardCharsets.UTF_8);
+        if (!listing.contains("usr/share/magrathea/large-qualification-payload.bin")) {
+            throw new AssertionError("generated file listing omits the large package payload path");
+        }
+        appendEvidence("generatedDatabaseBytes", Files.size(database));
+        appendEvidence("generatedFileListingBytes", Files.size(files));
+    }
+
+    private byte[] readTarGzipEntry(Path archiveFile, String expectedEntry) throws IOException {
+        try (InputStream file = Files.newInputStream(archiveFile);
+                GzipCompressorInputStream gzip = new GzipCompressorInputStream(file);
+                TarArchiveInputStream archive = new TarArchiveInputStream(gzip)) {
+            TarArchiveEntry entry;
+            while ((entry = archive.getNextEntry()) != null) {
+                if (entry.getName().equals(expectedEntry)) {
+                    return archive.readAllBytes();
+                }
+            }
+        }
+        throw new AssertionError("generated Pacman metadata omits " + expectedEntry);
     }
 
     private String writeDeterministicContent(Path path, long size) throws Exception {
@@ -424,17 +780,23 @@ public final class LargeContentQualificationSteps {
 
     @After
     public void cleanupQualification() throws Exception {
-        if (!qualificationStarted) {
-            return;
-        }
-        appendEvidence("completedAt", Instant.now());
-        Path evidenceDirectory = Path.of("target", "large-qualification-evidence").toAbsolutePath();
-        Files.createDirectories(evidenceDirectory);
-        Files.writeString(evidenceDirectory.resolve(evidenceFileName), evidence);
         try {
-            registry.close();
+            if (qualificationStarted) {
+                appendEvidence("completedAt", Instant.now());
+                Path evidenceDirectory = Path.of("target", "large-qualification-evidence").toAbsolutePath();
+                Files.createDirectories(evidenceDirectory);
+                Files.writeString(evidenceDirectory.resolve(evidenceFileName), evidence);
+            }
         } finally {
-            deleteRecursively(workDirectory);
+            try {
+                registry.close();
+            } finally {
+                try {
+                    deleteRecursively(workDirectory);
+                } finally {
+                    deleteRecursively(signingHome);
+                }
+            }
         }
     }
 

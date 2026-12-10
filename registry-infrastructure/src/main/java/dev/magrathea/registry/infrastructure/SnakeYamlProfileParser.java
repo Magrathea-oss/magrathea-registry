@@ -6,6 +6,7 @@ import dev.magrathea.registry.domain.Profile;
 import dev.magrathea.registry.domain.ProfileKind;
 import dev.magrathea.registry.domain.RepositoryKind;
 import dev.magrathea.registry.domain.Upstream;
+import dev.magrathea.registry.repositoryapplication.HostedPublicationMode;
 import dev.magrathea.registry.repositoryapplication.ProfileDocument;
 import dev.magrathea.registry.repositoryapplication.ProfileYamlParser;
 import dev.magrathea.registry.repositoryapplication.ProtocolBehavior;
@@ -138,7 +139,34 @@ public final class SnakeYamlProfileParser implements ProfileYamlParser {
         }
         String sidecarSuffix = requiredString(protocol, "checksum-sidecar-suffix");
         String metadataSuffix = requiredString(protocol, "metadata-suffix");
-        return new ProtocolBehavior(sidecarSuffix, metadataSuffix);
+        String configuredMode = optionalString(protocol, "publication-mode");
+        HostedPublicationMode mode = configuredMode == null ? HostedPublicationMode.DIRECT
+            : switch (configuredMode) {
+                case "direct" -> HostedPublicationMode.DIRECT;
+                case "package-only" -> HostedPublicationMode.PACKAGE_ONLY;
+                default -> throw new IllegalArgumentException(
+                    "unknown hosted publication mode '" + configuredMode + "'");
+            };
+        List<String> apiCapabilities = parseApiCapabilities(protocol.get("api-capabilities"));
+        return new ProtocolBehavior(sidecarSuffix, metadataSuffix, mode, apiCapabilities);
+    }
+
+    private List<String> parseApiCapabilities(Object value) {
+        if (value == null) {
+            return List.of();
+        }
+        if (!(value instanceof List<?> list)) {
+            throw new IllegalArgumentException("profile protocol field 'api-capabilities' must be a list");
+        }
+        List<String> capabilities = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof String capability) || capability.isBlank()) {
+                throw new IllegalArgumentException(
+                    "profile protocol 'api-capabilities' entries must be non-blank strings");
+            }
+            capabilities.add(capability);
+        }
+        return List.copyOf(capabilities);
     }
 
     private RepositorySigningPolicy parseSigningPolicy(Object value) {

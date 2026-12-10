@@ -1,0 +1,427 @@
+[
+  {
+    "kind": "executable-identity",
+    "jar": "/home/paperboy/workspace/projects/magrathea/registry/bootstrap-application/target/bootstrap-application-0.1.0-SNAPSHOT-executable.jar",
+    "jarSha256": "7be301a3021597215763031f50109f35d53117df4c881dabba83dc81d5b58b1a",
+    "sourceCommit": "a67e0b02fa0366e7506e8d9c5d262265c09ad362"
+  },
+  {
+    "label": "api-ping",
+    "method": "GET",
+    "path": "/v2/",
+    "status": 200,
+    "headers": {
+      "Docker-Distribution-Api-Version": "registry/2.0",
+      "content-length": "0",
+      "connection": "close"
+    },
+    "body": "",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "upload-enabled-on-unrelated-profile",
+    "method": "POST",
+    "path": "/v2/npm-releases/audit/blobs/uploads/",
+    "status": 202,
+    "headers": {
+      "Location": "/v2/npm-releases/audit/blobs/uploads/da683d21-3f66-42e3-8a8f-7ca5b2321ca5",
+      "content-length": "0",
+      "connection": "close"
+    },
+    "body": "",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "unknown-repository-upload",
+    "method": "POST",
+    "path": "/v2/does-not-exist/audit/blobs/uploads/",
+    "status": 500,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "164",
+      "connection": "close"
+    },
+    "body": "{\"timestamp\":\"2026-09-11T23:18:12.114+00:00\",\"path\":\"/v2/does-not-exist/audit/blobs/uploads/\",\"status\":500,\"error\":\"Internal Server Error\",\"requestId\":\"dd31557f-3\"}",
+    "bodyLength": 164,
+    "bodySha256": "22893b770a316a1587303aa50958718a1c6224878795355278040e53215b4a6a"
+  },
+  {
+    "label": "docker-tag",
+    "command": [
+      "docker",
+      "image",
+      "tag",
+      "localhost:18083/docker-releases/real-image:latest",
+      "localhost:35985/docker-releases/audit-image:latest"
+    ],
+    "exitCode": 0,
+    "log": "docker-tag.log"
+  },
+  {
+    "label": "docker-push",
+    "command": [
+      "docker",
+      "push",
+      "localhost:35985/docker-releases/audit-image:latest"
+    ],
+    "exitCode": 0,
+    "log": "docker-push.log"
+  },
+  {
+    "label": "docker-pull-by-tag-cached-blobs",
+    "command": [
+      "docker",
+      "pull",
+      "localhost:35985/docker-releases/audit-image:latest"
+    ],
+    "exitCode": 0,
+    "log": "docker-pull-by-tag-cached-blobs.log"
+  },
+  {
+    "label": "real-manifest-get",
+    "method": "GET",
+    "path": "/v2/docker-releases/audit-image/manifests/latest",
+    "status": 200,
+    "headers": {
+      "Docker-Content-Digest": "sha256:79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f",
+      "Content-Type": "application/vnd.oci.image.manifest.v1+json",
+      "Content-Length": "1022",
+      "connection": "close"
+    },
+    "body": "{\n  \"schemaVersion\": 2,\n  \"mediaType\": \"application/vnd.oci.image.manifest.v1+json\",\n  \"config\": {\n    \"mediaType\": \"application/vnd.oci.image.config.v1+json\",\n    \"digest\": \"sha256:d529dd0c6e5597ac7e4a3e2dea65c3fcc6173f4cae713c409265c1dd9914a11b\",\n    \"size\": 611\n  },\n  \"layers\": [\n    {\n      \"mediaType\": \"application/vnd.oci.image.layer.v1.tar+gzip\",\n      \"digest\": \"sha256:55afa1ecc21d2bb5e5045f32dafee56272ffd89860bac26f6c32123439af26a4\",\n      \"size\": 3846391\n    }\n  ],\n  \"annotations\": {\n    \"com.docker.official-images.bashbrew.arch\": \"amd64\",\n    \"org.opencontainers.image.base.name\": \"scratch\",\n    \"org.opencontainers.image.created\": \"2026-06-16T00:01:04Z\",\n    \"org.opencontainers.image.revision\": \"398ff0c866d27e9f46f53e48184fe36c674b8897\",\n    \"org.opencontainers.image.source\": \"https://github.com/alpinelinux/docker-alpine.git#398ff0c866d27e9f46f53e48184fe36c674b8897:x86_64\",\n    \"org.opencontainers.image.url\": \"https://hub.docker.com/_/alpine\",\n    \"org.opencontainers.image.version\": \"3.24.1\"\n  }\n}",
+    "bodyLength": 1022,
+    "bodySha256": "79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f"
+  },
+  {
+    "label": "manifest-mislabeled-as-text",
+    "method": "GET",
+    "path": "/v2/docker-releases/audit-image/manifests/latest",
+    "status": 200,
+    "headers": {
+      "Docker-Content-Digest": "sha256:79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f",
+      "Content-Type": "text/plain",
+      "Content-Length": "1022",
+      "connection": "close"
+    },
+    "body": "{\n  \"schemaVersion\": 2,\n  \"mediaType\": \"application/vnd.oci.image.manifest.v1+json\",\n  \"config\": {\n    \"mediaType\": \"application/vnd.oci.image.config.v1+json\",\n    \"digest\": \"sha256:d529dd0c6e5597ac7e4a3e2dea65c3fcc6173f4cae713c409265c1dd9914a11b\",\n    \"size\": 611\n  },\n  \"layers\": [\n    {\n      \"mediaType\": \"application/vnd.oci.image.layer.v1.tar+gzip\",\n      \"digest\": \"sha256:55afa1ecc21d2bb5e5045f32dafee56272ffd89860bac26f6c32123439af26a4\",\n      \"size\": 3846391\n    }\n  ],\n  \"annotations\": {\n    \"com.docker.official-images.bashbrew.arch\": \"amd64\",\n    \"org.opencontainers.image.base.name\": \"scratch\",\n    \"org.opencontainers.image.created\": \"2026-06-16T00:01:04Z\",\n    \"org.opencontainers.image.revision\": \"398ff0c866d27e9f46f53e48184fe36c674b8897\",\n    \"org.opencontainers.image.source\": \"https://github.com/alpinelinux/docker-alpine.git#398ff0c866d27e9f46f53e48184fe36c674b8897:x86_64\",\n    \"org.opencontainers.image.url\": \"https://hub.docker.com/_/alpine\",\n    \"org.opencontainers.image.version\": \"3.24.1\"\n  }\n}",
+    "bodyLength": 1022,
+    "bodySha256": "79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f"
+  },
+  {
+    "label": "manifest-reject-q-zero-ignored",
+    "method": "GET",
+    "path": "/v2/docker-releases/audit-image/manifests/latest",
+    "status": 200,
+    "headers": {
+      "Docker-Content-Digest": "sha256:79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f",
+      "Content-Type": "text/plain",
+      "Content-Length": "1022",
+      "connection": "close"
+    },
+    "body": "{\n  \"schemaVersion\": 2,\n  \"mediaType\": \"application/vnd.oci.image.manifest.v1+json\",\n  \"config\": {\n    \"mediaType\": \"application/vnd.oci.image.config.v1+json\",\n    \"digest\": \"sha256:d529dd0c6e5597ac7e4a3e2dea65c3fcc6173f4cae713c409265c1dd9914a11b\",\n    \"size\": 611\n  },\n  \"layers\": [\n    {\n      \"mediaType\": \"application/vnd.oci.image.layer.v1.tar+gzip\",\n      \"digest\": \"sha256:55afa1ecc21d2bb5e5045f32dafee56272ffd89860bac26f6c32123439af26a4\",\n      \"size\": 3846391\n    }\n  ],\n  \"annotations\": {\n    \"com.docker.official-images.bashbrew.arch\": \"amd64\",\n    \"org.opencontainers.image.base.name\": \"scratch\",\n    \"org.opencontainers.image.created\": \"2026-06-16T00:01:04Z\",\n    \"org.opencontainers.image.revision\": \"398ff0c866d27e9f46f53e48184fe36c674b8897\",\n    \"org.opencontainers.image.source\": \"https://github.com/alpinelinux/docker-alpine.git#398ff0c866d27e9f46f53e48184fe36c674b8897:x86_64\",\n    \"org.opencontainers.image.url\": \"https://hub.docker.com/_/alpine\",\n    \"org.opencontainers.image.version\": \"3.24.1\"\n  }\n}",
+    "bodyLength": 1022,
+    "bodySha256": "79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f"
+  },
+  {
+    "label": "manifest-head",
+    "method": "HEAD",
+    "path": "/v2/docker-releases/audit-image/manifests/latest",
+    "status": 200,
+    "headers": {
+      "transfer-encoding": "chunked",
+      "connection": "close"
+    },
+    "body": "",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "manifest-by-own-digest",
+    "method": "GET",
+    "path": "/v2/docker-releases/audit-image/manifests/sha256:79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f",
+    "status": 404,
+    "headers": {
+      "content-length": "0",
+      "connection": "close"
+    },
+    "body": "",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "docker-pull-by-digest",
+    "command": [
+      "docker",
+      "pull",
+      "localhost:35985/docker-releases/audit-image@sha256:79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f"
+    ],
+    "exitCode": 1,
+    "log": "docker-pull-by-digest.log"
+  },
+  {
+    "label": "tags-before-restart",
+    "method": "GET",
+    "path": "/v2/docker-releases/audit-image/tags/list",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "19",
+      "connection": "close"
+    },
+    "body": "{\"tags\":[\"latest\"]}",
+    "bodyLength": 19,
+    "bodySha256": "fb71d27d0d44dcd4571e6e8516c35644afae11f412cdf5aedf8a6c429d184f8b"
+  },
+  {
+    "label": "update-existing-tag",
+    "method": "PUT",
+    "path": "/v2/docker-releases/audit-image/manifests/latest",
+    "status": 500,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "174",
+      "connection": "close"
+    },
+    "body": "{\"timestamp\":\"2026-09-11T23:18:12.424+00:00\",\"path\":\"/v2/docker-releases/audit-image/manifests/latest\",\"status\":500,\"error\":\"Internal Server Error\",\"requestId\":\"511341f1-22\"}",
+    "bodyLength": 174,
+    "bodySha256": "1d534667df236e8d9e43b88cbb3c63640d824a6789e6149beb13d8a9c86809d5"
+  },
+  {
+    "label": "cross-repo-start-A",
+    "method": "POST",
+    "path": "/v2/docker-releases/source/blobs/uploads/",
+    "status": 202,
+    "headers": {
+      "Location": "/v2/docker-releases/source/blobs/uploads/b57afbab-056f-483f-acc6-dd2a7da6617f",
+      "content-length": "0",
+      "connection": "close"
+    },
+    "body": "",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "cross-repo-commit-via-B",
+    "method": "PUT",
+    "path": "/v2/oci-releases/other/blobs/uploads/b57afbab-056f-483f-acc6-dd2a7da6617f?digest=sha256:1f8770d3837cd11d39c5c909630bb7f8578cda76e7ebd64da7032a71ac5bf40f",
+    "status": 201,
+    "headers": {
+      "Docker-Content-Digest": "sha256:1f8770d3837cd11d39c5c909630bb7f8578cda76e7ebd64da7032a71ac5bf40f",
+      "content-length": "0",
+      "connection": "close"
+    },
+    "body": "",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "cross-repo-committed-in-A",
+    "method": "GET",
+    "path": "/v2/docker-releases/source/blobs/sha256:1f8770d3837cd11d39c5c909630bb7f8578cda76e7ebd64da7032a71ac5bf40f",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": "35",
+      "connection": "close"
+    },
+    "body": "audit-cross-repository-session-body",
+    "bodyLength": 35,
+    "bodySha256": "1f8770d3837cd11d39c5c909630bb7f8578cda76e7ebd64da7032a71ac5bf40f"
+  },
+  {
+    "label": "cross-repo-not-in-B",
+    "method": "GET",
+    "path": "/v2/oci-releases/other/blobs/sha256:1f8770d3837cd11d39c5c909630bb7f8578cda76e7ebd64da7032a71ac5bf40f",
+    "status": 404,
+    "headers": {
+      "content-length": "0",
+      "connection": "close"
+    },
+    "body": "",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "chunk-start",
+    "method": "POST",
+    "path": "/v2/docker-releases/chunked/blobs/uploads/",
+    "status": 202,
+    "headers": {
+      "Location": "/v2/docker-releases/chunked/blobs/uploads/10b1577c-c39e-45fd-bb44-b0cbd91242ac",
+      "content-length": "0",
+      "connection": "close"
+    },
+    "body": "",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "chunk-prefix",
+    "method": "PATCH",
+    "path": "/v2/docker-releases/chunked/blobs/uploads/10b1577c-c39e-45fd-bb44-b0cbd91242ac",
+    "status": 202,
+    "headers": {
+      "Range": "bytes=0-6",
+      "Location": "/v2/docker-releases/chunked/blobs/uploads/10b1577c-c39e-45fd-bb44-b0cbd91242ac",
+      "content-length": "0",
+      "connection": "close"
+    },
+    "body": "",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "chunk-final-suffix",
+    "method": "PUT",
+    "path": "/v2/docker-releases/chunked/blobs/uploads/10b1577c-c39e-45fd-bb44-b0cbd91242ac?digest=sha256:03910b61d6819a25b7ef9fabba71a75b59898c9ac2a4011707a0ffdf9a4b9598",
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "246",
+      "connection": "close"
+    },
+    "body": "{\"error\":\"DIGEST_MISMATCH\",\"message\":\"client-supplied digest sha256:03910b61d6819a25b7ef9fabba71a75b59898c9ac2a4011707a0ffdf9a4b9598 does not match Registry-computed digest sha256:3547cb112ac4489af2310c0626cdba6f3097a2ad5a3b42ddd3b59c76c7a079a3\"}",
+    "bodyLength": 246,
+    "bodySha256": "6a23e0790d073d9cb3f474781c4a590e14cf05c236d32c6c7bb2cda23d8c8a83"
+  },
+  {
+    "label": "chunk-retry-session-gone",
+    "method": "PUT",
+    "path": "/v2/docker-releases/chunked/blobs/uploads/10b1577c-c39e-45fd-bb44-b0cbd91242ac?digest=sha256:03910b61d6819a25b7ef9fabba71a75b59898c9ac2a4011707a0ffdf9a4b9598",
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "96",
+      "connection": "close"
+    },
+    "body": "{\"error\":\"INVALID_PATH\",\"message\":\"unknown upload session 10b1577c-c39e-45fd-bb44-b0cbd91242ac\"}",
+    "bodyLength": 96,
+    "bodySha256": "fdeb1a5080b24a9fd19e2f7e70064faa124af9ed50eec85631aba9d30260e5e9"
+  },
+  {
+    "label": "compile-unknown-protocol-fields",
+    "method": "POST",
+    "path": "/profiles/compile",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "282",
+      "connection": "close"
+    },
+    "body": "{\"profiles\":[{\"id\":\"audit-behavior\",\"kind\":\"abstract\",\"status\":\"VALIDATED_ABSTRACT\",\"repository\":null},{\"id\":\"audit-instance\",\"kind\":\"concrete\",\"status\":\"INSTANTIATED_REPOSITORY\",\"repository\":{\"id\":\"audit-instance\",\"kind\":\"hosted\",\"nativePath\":\"published-alias\",\"mountable\":true}}]}",
+    "bodyLength": 282,
+    "bodySha256": "4de31ed55f41bc213d4bd47930fa973801ca151538c378154a24a46114154cfd"
+  },
+  {
+    "label": "compile-duplicate-ids",
+    "method": "POST",
+    "path": "/profiles/compile",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "372",
+      "connection": "close"
+    },
+    "body": "{\"profiles\":[{\"id\":\"audit-behavior\",\"kind\":\"abstract\",\"status\":\"VALIDATED_ABSTRACT\",\"repository\":null},{\"id\":\"audit-behavior\",\"kind\":\"abstract\",\"status\":\"VALIDATED_ABSTRACT\",\"repository\":null},{\"id\":\"audit-instance\",\"kind\":\"concrete\",\"status\":\"INSTANTIATED_REPOSITORY\",\"repository\":{\"id\":\"audit-instance\",\"kind\":\"hosted\",\"nativePath\":\"published-alias\",\"mountable\":true}}]}",
+    "bodyLength": 372,
+    "bodySha256": "09cee83c2d1764e582bb0233dbe2336e7c5a29cab5f27142bcf15c1de3e4d22d"
+  },
+  {
+    "label": "compile-missing-parent-ignored",
+    "method": "POST",
+    "path": "/profiles/compile",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "282",
+      "connection": "close"
+    },
+    "body": "{\"profiles\":[{\"id\":\"audit-behavior\",\"kind\":\"abstract\",\"status\":\"VALIDATED_ABSTRACT\",\"repository\":null},{\"id\":\"audit-instance\",\"kind\":\"concrete\",\"status\":\"INSTANTIATED_REPOSITORY\",\"repository\":{\"id\":\"audit-instance\",\"kind\":\"hosted\",\"nativePath\":\"published-alias\",\"mountable\":true}}]}",
+    "bodyLength": 282,
+    "bodySha256": "4de31ed55f41bc213d4bd47930fa973801ca151538c378154a24a46114154cfd"
+  },
+  {
+    "label": "compile-incomplete-abstract",
+    "method": "POST",
+    "path": "/profiles/compile",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "104",
+      "connection": "close"
+    },
+    "body": "{\"profiles\":[{\"id\":\"empty-abstract\",\"kind\":\"abstract\",\"status\":\"VALIDATED_ABSTRACT\",\"repository\":null}]}",
+    "bodyLength": 104,
+    "bodySha256": "e3b42d3634a23e09c2b401c568698af203cc74854862498c4c29f15845dc1731"
+  },
+  {
+    "label": "compile-unsafe-id",
+    "method": "POST",
+    "path": "/profiles/compile",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "286",
+      "connection": "close"
+    },
+    "body": "{\"profiles\":[{\"id\":\"audit-behavior\",\"kind\":\"abstract\",\"status\":\"VALIDATED_ABSTRACT\",\"repository\":null},{\"id\":\"../audit-outside\",\"kind\":\"concrete\",\"status\":\"INSTANTIATED_REPOSITORY\",\"repository\":{\"id\":\"../audit-outside\",\"kind\":\"hosted\",\"nativePath\":\"published-alias\",\"mountable\":true}}]}",
+    "bodyLength": 286,
+    "bodySha256": "632319bb84bf7f751144161b72302ceadcab418d38fa1ee743180ca8856057be"
+  },
+  {
+    "label": "compiled-instance-is-not-mounted",
+    "method": "PUT",
+    "path": "/repository/audit-instance/probe.bin",
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "90",
+      "connection": "close"
+    },
+    "body": "{\"error\":\"REPOSITORY_NOT_FOUND\",\"message\":\"repository 'audit-instance' is not configured\"}",
+    "bodyLength": 90,
+    "bodySha256": "6f59bf30d7fd7f28db557abcf5cd8e5d89211140688c7ce1209ff9f9a47cae7f"
+  },
+  {
+    "label": "tags-after-restart",
+    "method": "GET",
+    "path": "/v2/docker-releases/audit-image/tags/list",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Content-Length": "11",
+      "connection": "close"
+    },
+    "body": "{\"tags\":[]}",
+    "bodyLength": 11,
+    "bodySha256": "b35b1ec1c0c72c4bbd16bd9d6c2cbcac8224272cd7e6ecf504a78f2c7e989b2a"
+  },
+  {
+    "label": "manifest-survives-restart",
+    "method": "GET",
+    "path": "/v2/docker-releases/audit-image/manifests/latest",
+    "status": 200,
+    "headers": {
+      "Docker-Content-Digest": "sha256:79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f",
+      "Content-Type": "application/vnd.oci.image.manifest.v1+json",
+      "Content-Length": "1022",
+      "connection": "close"
+    },
+    "body": "{\n  \"schemaVersion\": 2,\n  \"mediaType\": \"application/vnd.oci.image.manifest.v1+json\",\n  \"config\": {\n    \"mediaType\": \"application/vnd.oci.image.config.v1+json\",\n    \"digest\": \"sha256:d529dd0c6e5597ac7e4a3e2dea65c3fcc6173f4cae713c409265c1dd9914a11b\",\n    \"size\": 611\n  },\n  \"layers\": [\n    {\n      \"mediaType\": \"application/vnd.oci.image.layer.v1.tar+gzip\",\n      \"digest\": \"sha256:55afa1ecc21d2bb5e5045f32dafee56272ffd89860bac26f6c32123439af26a4\",\n      \"size\": 3846391\n    }\n  ],\n  \"annotations\": {\n    \"com.docker.official-images.bashbrew.arch\": \"amd64\",\n    \"org.opencontainers.image.base.name\": \"scratch\",\n    \"org.opencontainers.image.created\": \"2026-06-16T00:01:04Z\",\n    \"org.opencontainers.image.revision\": \"398ff0c866d27e9f46f53e48184fe36c674b8897\",\n    \"org.opencontainers.image.source\": \"https://github.com/alpinelinux/docker-alpine.git#398ff0c866d27e9f46f53e48184fe36c674b8897:x86_64\",\n    \"org.opencontainers.image.url\": \"https://hub.docker.com/_/alpine\",\n    \"org.opencontainers.image.version\": \"3.24.1\"\n  }\n}",
+    "bodyLength": 1022,
+    "bodySha256": "79ff19e9084a00eece421b2523fb93e22d730e2c0e525905de047e848e56d95f"
+  },
+  {
+    "label": "docker-remove-audit-tag",
+    "command": [
+      "docker",
+      "image",
+      "rm",
+      "localhost:35985/docker-releases/audit-image:latest"
+    ],
+    "exitCode": 0,
+    "log": "docker-remove-audit-tag.log"
+  }
+]

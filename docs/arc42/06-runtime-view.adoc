@@ -78,82 +78,101 @@ follow-up requirements. Existing hosted/proxy mounting, abstract-profile compila
 and Maven release acceptance behavior is required to be preserved by this correction;
 no new verification of those behaviors is claimed here.
 
-== 6.5 Incremental server-managed Pacman publication
+== 6.5 Server-managed Pacman publication
 
-The delivered fail-closed precursor to ADR 013 runs as follows:
+ADR 013's package-only publication path runs as follows:
 
-. `POST /repository/{repo}/packages` accepts one streamed package body without a publisher-chosen
-  Native Path and delegates it as independent `ByteBuffer` chunks.
-. The application verifies a hosted Repository, consumes its compiled `SERVER` policy, applies
-  `registry.upload.max-size`, and stages the package under an opaque id in `uploads/`.
-. `DigestCalculator.computeStreamed` reads the staged cold stream in bounded chunks and computes
-  the SHA-256 package Digest before any signing attempt.
-. `FilesystemPacmanPackageInspector` makes a temporary copy under `inspections/`, reads the
-  Zstandard tar archive through maintained libraries, bounds `.PKGINFO` at 1 MiB, and returns
-  package name, version, architecture and `os/{arch}/{canonical-filename}`. The HTTP
-  `Content-Disposition` filename is not an input. A malformed archive instead produces
-  `422 PACKAGE_INVALID` with the already-computed package Digest; corrupt Zstd, truncated,
-  oversized-`.PKGINFO` and unsafe-identity shapes are also rejected before any candidate is
-  retained.
-. `PacmanReleaseCandidateStore.reserve` acquires an exclusive package-identity reservation scoped
-  by concrete Repository id before lookup and holds it through Blob persistence and candidate
-  recording. The filesystem adapter combines a process-local gate with a filesystem lock. The
-  route scenario proves concurrent submissions within one Registry process serialize: an existing
-  candidate with the same Digest is reused without writing content; a different Digest fails with
-  `409 PACKAGE_CONFLICT` before the losing package is stored as a Blob. Separate Pacman Repositories
-  may retain the same package identity with different bytes because their identity indexes are
-  independently keyed. Otherwise the inspected valid package is replayed from `uploads/` through
-  `BlobStore.storeStreamed` and the reservation records its identity, size and candidate identifier
-  under `release-candidates/`. On startup, legacy unscoped identity indexes are migrated only when
-  `registry.pacman.legacy-candidate-repository-id` names their owning Repository: the scoped index
-  is written before the old index is removed. Startup refuses to proceed without that mapping and
-  leaves the candidate and legacy index intact. Cucumber scenarios exercise configured migration
-  and the missing-mapping failure. A malformed archive or unsafe shape produces `422 PACKAGE_INVALID`
-  before either store writes; no candidate is retained for invalid content.
-. The original staged cold stream is then offered to `PacmanPackageSigner`. With no explicit GPG
-  keyring and public key id, the default deployment wires `UnavailablePacmanPackageSigner`, which
-  returns a typed failure without signature bytes. When `registry.pacman.signing.gpg.home` and
-  `registry.pacman.signing.gpg.key-id` are configured, the filesystem adapter streams bounded
-  buffers to GnuPG, uses the external keyring, and returns only the public key id, its primary
-  fingerprint as key generation, and bounded detached-signature bytes. The composition root refuses
-  a keyring path inside `registry.data-dir`; GnuPG failure maps to the same typed signing failure
-  without returning its diagnostic output or key id. GnuPG processes have a configurable 15-minute
-  default deadline (`registry.pacman.signing.gpg.timeout`) to bound a stuck signer.
-. Asynchronous cleanup removes both transient files before the adapter answers
-  `503 SIGNING_UNAVAILABLE` with the inspected public identity, Registry-computed package
-  Digest and immutable release-candidate identifier, `422 PACKAGE_INVALID` for malformed
-  content or `409 PACKAGE_CONFLICT` for a retained identity with different bytes; a successful GPG
-  package signature still ends in typed `501 PUBLICATION_NOT_IMPLEMENTED` until release generation
-  and pointer switching exist. Existing published references remain unchanged and no unsigned
-  package or signature becomes visible.
-  The retained Blob and candidate document are not published through a Reference
-  or distribution route.
+. `POST /repository/{repo}/packages` accepts a streamed package body without a publisher-chosen
+  Native Path and delegates independent `ByteBuffer` chunks. Production Pacman profiles reject
+  direct Native Path writes to package-only release repositories.
+. The application resolves the mounted Repository and its effective signing policy (`SERVER` by
+  default, or explicit `DISABLED`), applies the upload limit and stages content under an opaque id
+  in `uploads/`.
+. `DigestCalculator` computes the package SHA-256 from the staged bytes. The filesystem inspector
+  spools a temporary copy under `inspections/`, reads the Zstandard tar archive with maintained
+  libraries, bounds `.PKGINFO` at 1 MiB and derives package identity and canonical Native Path. The
+  HTTP filename is not trusted. Malformed archives return `422 PACKAGE_INVALID` with the submitted
+  Digest and no retained candidate.
+. `PacmanReleaseCandidateStore.reserve` scopes the identity reservation to the Repository and
+  holds it through lookup, Blob persistence and candidate recording. Same-identity/different-byte
+  submissions return `409 PACKAGE_CONFLICT`; separate Repositories may retain the identity
+  independently. Legacy identity indexes migrate only when the configured
+  `registry.pacman.legacy-candidate-repository-id` names their owner. Cucumber covers in-process
+  candidate conflicts, restart retry and configured and fail-closed migration. A native probe also
+  submits different 2 MiB packages with the same `.PKGINFO` identity through two Registry processes:
+  one candidate and Blob win, the other request receives `409 PACKAGE_CONFLICT`, and the losing Blob
+  is absent. A native probe migrated six legacy indexes during two concurrent Registry startups with candidate documents and Blobs preserved; this passed three consecutive invocations. Cucumber also models restart after a valid scoped replacement is durable but before the legacy index is deleted; startup completes migration. A corrupt scoped replacement instead makes startup fail closed while preserving both indexes and the candidate, and migration succeeds after it is removed. Direct process-stop injection during migration and repair of a corrupt legacy index remain open.
+. The publication service loads the current immutable release and prepares the full next package
+  set. Under `SERVER`, the configured `PacmanSigningAuthority` signs package content and generated
+  metadata; missing keys, signing failures and signing-generation changes fail closed. Under
+  `DISABLED`, no package or metadata signatures are emitted. The `RepoAddPacmanRepositoryMetadataGenerator`
+  adapter stages and validates package streams, invokes `repo-add`, bounds the generated database
+  and file-list archives, and produces metadata for each configured client architecture. Temporary
+  generator workspaces are removed after success or failure.
+. All package, signature, database and file-list Blobs are stored before the immutable release-set
+  document is recorded. `FilesystemPacmanReleaseSetStore` compares the revision observed at
+  generation start and changes the internal current-release pointer only if that expected revision
+  still matches. Stale publication returns `409`; a failure before the switch leaves the prior
+  release visible. The internal pointer is not accessible through hosted artifact reads.
+. Transient upload, inspection and metadata-generation files are cleaned up. Successful publication
+  returns only after the pointer switch; the complete release is served from one resolved release
+  revision, including package and signature aliases for `any` under configured client architectures.
 
-A configured GnuPG package signer now exists, but a successful signature does not publish a
-release: the service deliberately returns `501 PUBLICATION_NOT_IMPLEMENTED` rather than claim
-success while metadata generation, metadata signing, immutable release-set validation and the
-conditional pointer switch remain absent. The remaining accepted runtime is:
+Focused acceptance scenarios verify signed and unsigned publication, native database and file-list
+metadata, package and metadata signatures, metadata-generation failure, stale-revision rejection,
+idempotent retry, key-rotation conflict, direct-write denial, restart/range reads, competing
+same-process publications, preservation of the prior release after signing failure, retention of
+previous immutable release assets, cancellation cleanup after an incomplete package body has been
+staged, cancellation while the package GPG signer is active after candidate creation, cancellation
+while generated-metadata signing is active, and cancellation while `repo-add` is active. These cases
+verify process termination where applicable, workspace cleanup,
+candidate retention at the correct publication stage and preservation of the prior current release. The native probe pauses two Registry processes sharing the data directory after metadata
+generation. `FilesystemReferenceStore` reserves private UUID-named staging directories with exclusive creation,
+then assigns a monotonically increasing committed session id under the per-Repository commit claim.
+One conditional pointer switch succeeds, the other returns `409`, both candidates remain retained,
+and only the winning package appears in Pacman's refreshed repository. Three consecutive native
+probe invocations passed both the pointer-switch race and the cross-process identity-reservation race. The reference store now stages under private UUID-named directories and assigns monotonically increasing committed session ids while holding the repository claim, rather than ordering by wall-clock time. Startup recovery takes an exclusive per-store OS lock only when no active Registry holds the corresponding process-lifetime shared lock; otherwise recovery is skipped, preventing one instance from deleting another's active staging. The implementation change has not yet been requalified by the native probe. Pacman 7.1 refreshed, verified and installed a Registry-generated
+signed `any` release after restart using both the normal `x86_64` alias and a client configured with
+`Architecture = aarch64`. A controlled request-straddling probe served the old database and the new
+signature across a pointer switch; Pacman rejected the mismatch rather than accepting the mixed
+state. A separate forced process stop after `repo-add` had generated metadata but before the
+publication pointer switch preserved the old database and removed the abandoned workspace at
+restart. The repeatable procedure is linked from ADR 013 and recorded in the compatibility appendix.
+The native Pacman probes use small fixtures. A separate large Cucumber qualification exercises
+this release-publication workflow with an unsigned package containing a 1200 MiB payload and a
+1,258,321,557-byte archive under a 64 MiB heap; it verifies generated metadata, byte-identical
+serving, deep ranges before and after restart, and cleanup. A companion scenario sends the archive
+against a 1024 MiB configured capacity and verifies typed `413` before staging, candidate, Blob or
+publication. Signed generated-release qualifications cover 128 MiB and 1200 MiB payloads under a
+64 MiB heap, and a 1536 MiB payload under a 64 MiB heap plus a 256 MiB direct-memory cap; all verify
+package and metadata signatures and restart ranges. The 1200 MiB archive is 1,258,321,557 bytes and
+the 1536 MiB archive is 1,610,651,157 bytes. An HTTP/1.1 chunked 16 MiB request without `Content-Length` against an 8 MiB
+capacity returns typed `413` before candidate or Blob retention. Separately, an isolated `.161` run published and byte-identically served one 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated database and file-list metadata; the new 16 GiB default, large-release restart and native installation are not qualified by that run. Signed publication above 1536 MiB and a stable client error response for underreported `Content-Length` remain unqualified. Cucumber also cancels after current-pointer reference staging and verifies startup recovery from a constructed uncommitted pointer session and orphan claim.
 
-. qualify remaining metadata architecture strings beyond the `x86_64` and `any` fixtures and
-  candidate lifecycle behavior;
-. create package and generated-metadata signatures for `SERVER`, or omit them for explicit
-  `DISABLED`;
-. generate and validate a complete immutable release-set candidate from the observed current
-  generation; and
-. change the current-release pointer by one expected-revision compare-and-set, preserving the old
-  generation on every earlier failure and returning a typed conflict for a competing switch.
+Other durable-write crash cut points, process-stop injection during legacy-index migration and repair of corrupt legacy indexes, cancellation
+during metadata-asset storage, an explicit rollback operation,
+garbage-collection policy, and release-wide re-signing after
+key rotation remain unqualified or unimplemented. The client-straddling probe establishes
+fail-closed signature verification, not a session-wide snapshot: clients must retry after a mismatch.
+An actual aarch64 Pacman binary/host is not qualified; the native Pacman 7.1 binary ran on x86_64
+with `Architecture = aarch64`. The current 6.1, 6.2 and 6.3 runtime views remain **planned** for
+their separate feature scopes. The 6.4 startup duplicate-rejection scenario has declared `@partial`
+status and pending fresh execution evidence. Section 6.5 is implementation-informed by the evidence
+above, not a complete go-live qualification.
 
-Real Pacman refresh, install, signature, crash and cross-generation request behavior must pass
-before this partial runtime can replace the current direct-publication setup.
+== 6.6 Registry V2 Upload Session staging and reclamation
 
-== 6.6 Status notes
+A Registry V2 upload session keeps its protocol state in the application process and its
+accepted bytes in a file under `uploads/`. `PATCH` and final `PUT` bodies stream into that
+file; the Registry computes and checks the final Digest before storing the immutable Blob
+and publishing its reference. Starting another session triggers idle reclamation. The
+filesystem adapter locks staged files while an append or read is in flight, so another
+Registry instance's sweeper skips those files. Startup cleanup takes an exclusive per-store
+OS lock and runs only when no live Registry holds the corresponding process-lifetime shared
+lock; recovery is deferred while any instance remains active.
 
-The three earlier runtime views (6.1, 6.2, 6.3) are **planned**: they are
-scenario-driven from Gherkin scenarios that are all still `@not-implemented`, and
-they will be updated as implementation evidence appears. This status note applies to
-those three views only. The 6.4 startup duplicate-rejection scenario already exists in
-link:../../features/repository-mounting.feature[repository-mounting.feature] with declared `@partial` status; its actual
-execution evidence is pending and must not be conflated with the three planned views
-above. Section 6.5 is implementation-informed for policy compilation, `x86_64` package identity
-inspection and the default unconfigured-authority failure path; its complete release runtime
-remains planned.
+The intended two-instance regression is executable as a Cucumber scenario, but has not yet
+been run against the current working tree. Its verification is pending. The behavior and
+capacity decisions are documented in [ADR 010](../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md)
+and [ADR 011](../adr/adr-011-streamed-upload-session-chunk-append.md); lifecycle evidence is
+recorded in the [compatibility appendix](appendix-compatibility.adoc).

@@ -7,6 +7,7 @@ import dev.magrathea.registry.application.PacmanDistributionService;
 import dev.magrathea.registry.application.RepositoryNotFoundException;
 import dev.magrathea.registry.application.UnsupportedRepositoryKindException;
 import dev.magrathea.registry.domain.NativePath;
+import dev.magrathea.registry.repositoryapplication.PacmanReleaseSetStoreException;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferFactory;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
@@ -94,7 +95,10 @@ public final class DistributionMirrorController {
                 .onErrorResume(RepositoryNotFoundException.class,
                     e -> Mono.just(notFound("REPOSITORY_NOT_FOUND", e.getMessage())))
                 .onErrorResume(UnsupportedRepositoryKindException.class,
-                    e -> Mono.just(notFound("UNSUPPORTED_REPOSITORY_KIND", e.getMessage())));
+                    e -> Mono.just(notFound("UNSUPPORTED_REPOSITORY_KIND", e.getMessage())))
+                .onErrorResume(PacmanReleaseSetStoreException.class,
+                    e -> Mono.just(error(HttpStatus.SERVICE_UNAVAILABLE,
+                        new StoreError("PUBLICATION_UNAVAILABLE", e.getMessage()))));
         }).onErrorResume(IllegalArgumentException.class,
             e -> Mono.just(invalidPath(e.getMessage())));
     }

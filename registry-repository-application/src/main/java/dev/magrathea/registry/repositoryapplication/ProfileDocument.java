@@ -16,8 +16,8 @@ import java.util.List;
  * <p>The registry-domain {@code Profile} record carries no inheritance
  * information, so the inheritance graph is carried here as an application contract
  * for acyclic-compilation validation. The {@link ProtocolBehavior} is the bundled
- * protocol rules (checksum sidecar and metadata suffixes) declared by an abstract
- * profile and selected by a concrete profile. A concrete profile may declare a
+ * protocol rules (document suffixes, hosted publication mode and API capabilities)
+ * declared by an abstract profile and selected by a concrete profile. A concrete profile may declare a
  * signing policy; omission is resolved to the fail-closed server default during
  * compilation. The {@link Upstream} and {@link Cache} are carried by a proxy profile;
  * hosted and group profiles carry {@code null} for both.</p>

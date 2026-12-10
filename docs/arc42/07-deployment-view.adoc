@@ -18,20 +18,21 @@ image::../architecture/c4/deployment.puml[Deployment: Single-Node MVP,align=cent
     Blob Store.
   * **Reference Store Volume** (local durable filesystem) — hosts the Durable Reference
     Store.
-  * **Transient Upload and Pacman Inspection Staging** — bounded request content is staged under
+  * **Transient Upload, Inspection and Metadata Staging** — bounded request content is staged under
     `uploads/`; the Pacman archive adapter makes a second compressed copy under `inspections/` for
-    blocking maintained readers. Both directories are inside the data volume and emptied on
-    restart. OCI sessions reclaim abandoned prefixes; the partial Pacman route removes its upload
-    and inspection files before returning a signing failure
+    blocking maintained readers. All staging directories are inside the data volume and cleaned after use; abandoned metadata
+    workspaces are recovered at startup. OCI sessions reclaim abandoned prefixes
     (link:../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[ADR 010]).
 * **Pacman signing authority boundary** — ADR 013 requires package and metadata signing by
-  default, with an explicit unsigned Repository opt-out. The executable currently wires only
-  `UnavailablePacmanPackageSigner`, which fails closed and holds no key. A real signing agent,
-  KMS or HSM deployment, including its authentication and rotation, is not implemented or
-  selected; private keys must remain behind that future adapter.
-* **Planned Pacman release state** — immutable release-set documents and the conditional
-  current-release pointer may share the durable storage deployment, but remain logically distinct
-  persistence patterns and are not implemented.
+  default, with an explicit unsigned Repository opt-out. The executable uses
+  `GpgPacmanSigningAuthority` when configured and otherwise wires
+  `UnavailablePacmanSigningAuthority`, which fails closed. The GnuPG keyring remains outside the
+  Registry data volume; KMS/HSM integration and deployment authentication/rotation procedures are
+  not implemented.
+* **Pacman release state** — `FilesystemPacmanReleaseSetStore` stores immutable release-set
+  documents and conditionally updates the internal current-release pointer in the durable data
+  volume. Package, signature, database and file-list Blobs are written before the pointer switch;
+  broader crash recovery, rollback, retention and garbage collection remain unqualified.
 
 == 7.2 Packaging
 
@@ -45,3 +46,198 @@ root.
 This deployment view is **planned** — it reflects the intended single-node database-free
 MVP, but deployment decisions are not final. It will be updated when deployment is
 confirmed or expanded (e.g. proxy/group or multi-node).
+
+== 7.4 Configuring a server-managed Pacman repository
+
+This guide describes the current bundled Pacman release Repository and its server-side
+requirements. It is deployment guidance, not a production security approval; the service
+has no built-in publisher authentication, and a Pacman endpoint must not be exposed to an
+untrusted network without a trusted authentication and TLS boundary.
+
+=== Select and package a Repository profile
+
+The bootstrap process scans every YAML resource in the JAR's `/profiles/` directory at
+startup and mounts every concrete profile. There is no runtime profile enable/disable
+setting and `/profiles/` is not a hot-reload directory. The bundled `pacman-releases`
+profile inherits the package-only behavior from the
+link:../../bootstrap-application/src/main/resources/profiles/pacman-hosted.yaml[`pacman-hosted`]
+profile; because it omits a signing mode, its effective policy is `SERVER`. For another
+Repository name, add a uniquely named concrete profile to the
+link:../../bootstrap-application/src/main/resources/profiles/[bundled profiles directory], inherit
+`pacman-hosted`, and rebuild the executable JAR. For example:
+
+[source,yaml]
+----
+id: pacman-stable
+kind: concrete
+repository-kind: hosted
+native-path: pacman-stable
+inherits:
+  - pacman-hosted
+----
+
+The bundled link:../../bootstrap-application/src/main/resources/profiles/pacman-unsigned.yaml[`pacman-unsigned`]
+profile is also concrete and is mounted by the current bootstrap. It explicitly disables
+signing. Remove that resource from the deployment build
+if the unsigned endpoint is not intended; do not rely on a runtime switch to hide it. Keep
+signed and unsigned repositories separate, and do not permit anonymous publication to
+either one.
+
+=== Install runtime tools and preserve data
+
+Run the executable with Java 21 and provide `repo-add` (from `pacman-contrib`) and `gpg`
+on `PATH`. The repository link:../../Dockerfile[Dockerfile] builds a Java 21 runtime image
+with those tools installed. A native-JAR deployment must install and maintain them itself.
+
+Set `registry.data-dir` to a writable, persistent local data volume. The volume contains
+immutable package and metadata Blobs, release-set documents, references, and temporary
+upload/inspection workspaces. Do not use an ephemeral container layer. Leave substantial
+free space beyond the per-request upload limit: package inspection makes a temporary second
+compressed copy, while prior immutable releases and candidates are retained; automatic
+release garbage collection is not implemented.
+
+The following Spring Boot properties govern the Pacman path. Command-line arguments can
+set them as `--property.name=value`; the equivalent Spring environment-variable form is
+also accepted.
+
+[cols="2,2,3",options="header"]
+|===
+|Property |Default |Use
+|`registry.data-dir` |`registry-data` |Persistent registry data root; must be writable and backed by durable storage.
+|`registry.upload.max-size` |`17179869184` (16 GiB) |Finite body limit shared by hosted uploads, Pacman publication, and Registry V2 uploads. Changing it affects all three.
+|`registry.pacman.supported-architectures` |`x86_64` |Comma-separated client architecture paths. Include each architecture that should receive `any` packages.
+|`registry.pacman.signing.gpg.home` |unset |External GnuPG home containing the signing key. Keep it outside `registry.data-dir` and outside the JAR/config files.
+|`registry.pacman.signing.gpg.key-id` |unset |Signing key ID or fingerprint. It is not a secret.
+|`registry.pacman.signing.gpg.executable` |`gpg` |GnuPG executable.
+|`registry.pacman.signing.gpg.timeout` |`PT15M` |Maximum signing-process duration.
+|`registry.pacman.repo-add.executable` |`repo-add` |Native Pacman metadata generator executable.
+|`registry.pacman.metadata.max-package-count` |`10000` |Maximum packages passed to metadata generation.
+|`registry.pacman.metadata.max-input-bytes` |`17179869184` (16 GiB) |Maximum aggregate metadata-generator input.
+|`registry.pacman.metadata.max-document-bytes` |`268435456` (256 MiB) |Maximum generated database or file-list document size.
+|`registry.pacman.metadata.timeout` |`PT15M` |Maximum `repo-add` process duration.
+|`registry.pacman.legacy-candidate-repository-id` |unset |Set only during an upgrade that contains old unscoped candidate indexes, and set it to their owning Repository ID so startup can migrate them safely.
+|===
+
+`spring.codec.max-in-memory-size` is not the Pacman upload limit: package bodies are
+streamed and bounded by `registry.upload.max-size`. The 16 GiB default is shared with
+other upload protocols; verify that this scope and the available disk capacity are suitable
+for the deployment.
+
+=== Configure signing and start the service
+
+For `SERVER` signing, provision a dedicated GnuPG home outside the registry data volume.
+Restrict filesystem access to the service and the key-management process. Do not place
+private-key material or passphrases in a profile, command line, image, log, Blob, or error
+response. The server fails closed: if the home or key is unavailable, publication returns
+`503 SIGNING_UNAVAILABLE`; it does not silently publish an unsigned release. `repo-add`
+must also be available or publication fails with `503 METADATA_GENERATION_UNAVAILABLE`.
+
+An example using the repository Docker image publishes the HTTP port only on loopback for
+a local reverse proxy, mounts persistent data separately from the GnuPG home, and passes
+configuration as Spring Boot arguments:
+
+[source,shell]
+----
+docker build -t magrathea-registry:local .
+docker volume create magrathea-pacman-data
+
+docker run --detach --name magrathea-registry \
+  --publish 127.0.0.1:8080:8080 \
+  --mount type=volume,src=magrathea-pacman-data,dst=/var/lib/magrathea-registry \
+  --mount type=bind,src=/srv/registry-secrets/pacman-gpg,dst=/run/secrets/pacman-gpg \
+  magrathea-registry:local \
+  --registry.data-dir=/var/lib/magrathea-registry \
+  --registry.pacman.supported-architectures=x86_64,aarch64 \
+  --registry.pacman.signing.gpg.home=/run/secrets/pacman-gpg \
+  --registry.pacman.signing.gpg.key-id=REPLACE_WITH_KEY_FINGERPRINT
+----
+
+Replace the example key path and fingerprint with provisioned values. Ensure the mounted
+GnuPG home is readable by the service process. Terminate TLS and authenticate publishers at
+a trusted reverse proxy; the application itself does not authenticate the package-upload
+route. Configure the gateway so only authenticated publishers can `POST` to
+`/repository/{repository}/packages`, while Pacman clients receive only the distribution reads
+they need. If the proxy is in another container, put both containers on a private network and
+publish no unauthenticated host port.
+
+After startup, check the application log for `pacman-releases` in the mounted Repository
+list. A missing signing configuration does not prevent startup, but signed publication will
+fail closed until the GnuPG authority is configured.
+
+=== Publish and consume packages
+
+Submit one Arch package archive per request. The Registry reads package identity from
+`.PKGINFO`; the HTTP filename and a publisher-selected repository path do not determine its
+identity. Do not upload repository databases, file lists, signatures, or other metadata: the
+server creates and signs those assets, then switches the current release only after the full
+set is ready.
+
+[source,shell]
+----
+curl --fail-with-body --request POST \
+  --header 'Content-Type: application/octet-stream' \
+  --data-binary '@./package-1.2.3-1-x86_64.pkg.tar.zst' \
+  'https://packages.example.org/repository/pacman-releases/packages'
+----
+
+A complete publication returns `201 Created`. `413` means the request exceeds the configured
+upload limit; `422 PACKAGE_INVALID` means the archive or `.PKGINFO` is invalid; `409 PACKAGE_CONFLICT`
+means a different archive already owns the same package name, version and architecture. A
+`409 PUBLICATION_CONFLICT` indicates a concurrent publication changed the current release, while
+`409 SIGNING_GENERATION_CHANGED` indicates the signing configuration changed during publication.
+Signing or metadata-generation failures return `503` and do not make a partial release current.
+The default maximum is 16 GiB per upload request, not a promise that the data
+volume can store that many concurrent or retained objects.
+
+Distribute the signing public key to clients over a separately authenticated channel, verify
+its fingerprint, then add and locally trust it in the client's Pacman keyring. For example,
+export only the public key from the server's GnuPG home:
+
+[source,shell]
+----
+gpg --homedir /srv/registry-secrets/pacman-gpg \
+  --armor --export REPLACE_WITH_KEY_FINGERPRINT > pacman-registry-signing.asc
+----
+
+On an Arch client, add the exported public key and locally trust the verified fingerprint:
+
+[source,shell]
+----
+sudo pacman-key --add pacman-registry-signing.asc
+sudo pacman-key --lsign-key REPLACE_WITH_VERIFIED_FINGERPRINT
+----
+
+Add this repository section to `/etc/pacman.conf`; Pacman expands `$arch` for the client:
+
+[source,ini]
+----
+[pacman-releases]
+Server = https://packages.example.org/pacman-releases/os/$arch
+SigLevel = Required
+----
+
+The server's configured architecture list must include the client's architecture path;
+`x86_64` is the default. An `any` package keeps canonical identity under `os/any`, while the
+server serves it through each configured client-architecture path. After adding the signing
+key and repository, refresh the database and file list, then install normally:
+
+[source,shell]
+----
+sudo pacman -Syy
+sudo pacman -Fy
+pacman -Sl pacman-releases
+sudo pacman -S package-name
+----
+
+An explicitly unsigned Repository is available only through the separate
+`pacman-unsigned` profile. Use it only in an isolated environment and configure the client's
+signature policy for that repository deliberately; never weaken the machine-wide policy to
+accommodate it. The normal production profile is signed and fails closed.
+
+Pacman fetches a database, its detached signature, and package assets in separate HTTP
+requests. The server does not provide a session-wide snapshot: if a publication switch occurs
+between those requests, signature verification fails and Pacman must retry the database
+refresh. Protect the publication endpoint accordingly, and review
+link:../adr/adr-013-server-managed-pacman-release-publication.md[ADR 013] and the
+link:appendix-compatibility.adoc[repository compatibility appendix] before treating the
+service as production-qualified.

@@ -48,7 +48,7 @@ public final class HostedArtifactService {
     private final long maxUploadSize;
 
     /** The upload capacity a hosted publication carries when none is configured. */
-    public static final long DEFAULT_MAX_UPLOAD_SIZE = 4L * 1024 * 1024 * 1024;
+    public static final long DEFAULT_MAX_UPLOAD_SIZE = 16L * 1024 * 1024 * 1024;
 
     public HostedArtifactService(RepositoryRegistry registry, BlobStore blobStore,
             ReferenceStore referenceStore, DigestCalculator digestCalculator,
@@ -174,6 +174,11 @@ public final class HostedArtifactService {
                 new String(docs.metadataContent(), StandardCharsets.UTF_8))));
     }
 
+    /** Validates that a Repository exists and is hosted before an alternate hosted read path is used. */
+    public Mono<Void> requireHostedRepository(String repositoryId) {
+        return Mono.fromRunnable(() -> requireHosted(repositoryId));
+    }
+
     /**
      * Reads the document addressed by {@code path}: resolves the Native Path to
      * its Digest then fetches the immutable Blob.
@@ -186,6 +191,9 @@ public final class HostedArtifactService {
     public Mono<byte[]> read(String repositoryId, NativePath path) {
         return Mono.defer(() -> {
             requireHosted(repositoryId);
+            if (isInternalReleasePointer(path)) {
+                return Mono.empty();
+            }
             return referenceStore.resolve(repositoryId, path)
                 .flatMap(blobStore::read);
         });
@@ -205,6 +213,9 @@ public final class HostedArtifactService {
     public Mono<HostedArtifactReadResult> readResolved(String repositoryId, NativePath path) {
         return Mono.defer(() -> {
             requireHosted(repositoryId);
+            if (isInternalReleasePointer(path)) {
+                return Mono.empty();
+            }
             return referenceStore.resolve(repositoryId, path)
                 .flatMap(digest -> blobStore.size(digest)
                     .flatMap(size -> blobStore.read(digest)
@@ -226,6 +237,9 @@ public final class HostedArtifactService {
     public Mono<HostedArtifactStreamMetadata> readStreamMetadata(String repositoryId, NativePath path) {
         return Mono.defer(() -> {
             requireHosted(repositoryId);
+            if (isInternalReleasePointer(path)) {
+                return Mono.empty();
+            }
             return referenceStore.resolve(repositoryId, path)
                 .flatMap(digest -> blobStore.size(digest)
                     .map(size -> new HostedArtifactStreamMetadata(digest, size)));
@@ -247,6 +261,9 @@ public final class HostedArtifactService {
     public Flux<ByteBuffer> readStream(String repositoryId, NativePath path, long offset, long length) {
         return Mono.defer(() -> {
             requireHosted(repositoryId);
+            if (isInternalReleasePointer(path)) {
+                return Mono.<Flux<ByteBuffer>>empty();
+            }
             return referenceStore.resolve(repositoryId, path)
                 .flatMap(digest -> Mono.just(blobStore.readStream(digest, offset, length)));
         }).flatMapMany(flux -> flux);
@@ -288,11 +305,18 @@ public final class HostedArtifactService {
      */
     public Mono<Boolean> isRegistryOwnedPath(String repositoryId, NativePath path) {
         return Mono.defer(() -> {
+            if (path.segments().equals(List.of("pacman", "current-release.json"))) {
+                return Mono.just(true);
+            }
             Repository repository = registry.find(repositoryId).orElse(null);
             if (repository == null) {
                 return Mono.just(false);
             }
             ProtocolBehavior protocol = repository.protocol();
+            if (protocol.publicationMode()
+                    == dev.magrathea.registry.repositoryapplication.HostedPublicationMode.PACKAGE_ONLY) {
+                return Mono.just(true);
+            }
             return Mono.just(endsWithSuffix(path, protocol.checksumSidecarSuffix())
                 || endsWithSuffix(path, protocol.metadataSuffix()));
         });
@@ -311,6 +335,10 @@ public final class HostedArtifactService {
         return digestCalculator.compute(content)
             .flatMap(digest -> blobStore.store(digest, content)
                 .map(ignored -> new StoredContent(digest, content)));
+    }
+
+    private boolean isInternalReleasePointer(NativePath path) {
+        return path.segments().equals(List.of("pacman", "current-release.json"));
     }
 
     private NativePath appendSuffix(NativePath path, String suffix) {

@@ -1,16 +1,24 @@
 package dev.magrathea.registry.repositoryapplication;
 
+import java.util.HashSet;
+import java.util.List;
+
 /**
- * Profile-carried protocol behavior for a bundled abstract profile
- * (REQ-PRO-001, REQ-MVN-001).
- *
- * <p>Protocol behavior is carried by YAML profiles, never hard-coded in
- * application code. An abstract profile declares the wire suffixes that
- * identify Registry-owned documents: the checksum sidecar suffix and the
- * artifact-level metadata suffix. A concrete repository inherits and selects
- * this bundled behavior; it cannot add or replace protocol rules.</p>
+ * Profile-carried behavior selected by a Concrete Repository: generic document
+ * suffixes, hosted publication mode, and the executable protocol API capabilities
+ * the mounted Repository exposes.
  */
-public record ProtocolBehavior(String checksumSidecarSuffix, String metadataSuffix) {
+public record ProtocolBehavior(String checksumSidecarSuffix, String metadataSuffix,
+        HostedPublicationMode publicationMode, List<String> apiCapabilities) {
+
+    public ProtocolBehavior(String checksumSidecarSuffix, String metadataSuffix) {
+        this(checksumSidecarSuffix, metadataSuffix, HostedPublicationMode.DIRECT, List.of());
+    }
+
+    public ProtocolBehavior(String checksumSidecarSuffix, String metadataSuffix,
+            HostedPublicationMode publicationMode) {
+        this(checksumSidecarSuffix, metadataSuffix, publicationMode, List.of());
+    }
 
     public ProtocolBehavior {
         if (checksumSidecarSuffix == null || checksumSidecarSuffix.isBlank()) {
@@ -18,6 +26,16 @@ public record ProtocolBehavior(String checksumSidecarSuffix, String metadataSuff
         }
         if (metadataSuffix == null || metadataSuffix.isBlank()) {
             throw new IllegalArgumentException("metadata suffix must not be blank");
+        }
+        if (publicationMode == null) {
+            throw new IllegalArgumentException("publication mode must not be null");
+        }
+        apiCapabilities = apiCapabilities == null ? List.of() : List.copyOf(apiCapabilities);
+        if (apiCapabilities.stream().anyMatch(capability -> capability == null || capability.isBlank())) {
+            throw new IllegalArgumentException("API capabilities must not contain a blank name");
+        }
+        if (new HashSet<>(apiCapabilities).size() != apiCapabilities.size()) {
+            throw new IllegalArgumentException("API capabilities must not contain duplicates");
         }
     }
 }

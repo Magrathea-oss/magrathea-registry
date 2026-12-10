@@ -10,12 +10,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * Bounds a streamed request body by the declared upload capacity (REQ-PAC-001,
  * REQ-OCI-001).
  *
- * <p>The hosted write paths accept a content stream whose length is not known before
- * the body arrives: a hosted publication PUT, the final body of a Registry V2 Upload
- * Session commit and the chunk body of a Registry V2 Upload Session PATCH. None of them
- * may accumulate bytes in memory, and none may let content beyond the declared capacity
- * reach the staging store. This helper wraps the stream so the emission that crosses the
- * budget errors and cancels the upstream read, which keeps the staged bytes inside the
+ * <p>Hosted publication PUTs, Pacman package-only publication and Registry V2 Upload
+ * Session commit/PATCH requests accept content whose full length may not be known before
+ * the body arrives. None may accumulate the request in memory or let content beyond the
+ * declared capacity reach staging. This helper wraps each stream so the emission that
+ * crosses the budget errors and cancels the upstream read, keeping staged bytes within
  * capacity without pre-reading the body.</p>
  *
  * <p>Package-private and stateless apart from the per-subscription counter: the budget

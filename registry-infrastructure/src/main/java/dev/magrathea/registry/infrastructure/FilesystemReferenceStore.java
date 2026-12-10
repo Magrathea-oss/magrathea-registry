@@ -10,8 +10,12 @@ import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -19,8 +23,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
 import java.util.function.Predicate;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Infrastructure adapter implementing the {@link ReferenceStore} port as a
@@ -30,18 +38,18 @@ import java.util.stream.Stream;
  * configurable data directory ({@code registry-data}/references/{repository}).
  * Publication is all-or-nothing even across process termination, using a
  * commit-marker design consistent with the baseline "transient upload
- * sessions": every reference of the set is first staged into a per-session
- * staging directory, then the whole set is committed with a single atomic
- * claim — a commit marker file created with {@code Files.createFile}
- * (CREATE_NEW). A reader only serves a reference set when its commit marker is
+ * sessions": every reference of the set is first staged into a private
+ * staging directory, then the whole set is committed by forcing its files and
+ * creating one commit-marker file. A reader only serves a reference set when its commit marker is
  * present, so a partially staged set (e.g. artifact staged but checksum sidecar
  * or A-level metadata not yet) is never observable, and a termination between
  * staging and commit leaves no visible partial state. A recovery pass removes
  * any staged/partial set that has no commit marker.</p>
  *
  * <p>Publication is conditional and single-writer safe. Writers serialize on a
- * per-repository commit claim ({@code commits/claim}, CREATE_NEW) so that
- * concurrent writers cannot both commit different content to the same Native
+ * per-repository OS file lock ({@code commits/claim}); process termination releases
+ * the lock without depending on startup cleanup. Concurrent writers cannot both commit
+ * different content to the same Native
  * Path (no last-wins): a publication is rejected with
  * {@link ReferenceExistsException} (409 Conflict) when the latest committed
  * session already binds a staged Native Path to a different Digest, and
@@ -49,110 +57,121 @@ import java.util.stream.Stream;
  * (a no-op success). The blocking filesystem calls are isolated on a dedicated
  * scheduler.</p>
  */
-public final class FilesystemReferenceStore implements ReferenceStore {
+public final class FilesystemReferenceStore implements ReferenceStore, AutoCloseable {
 
     private static final String COMMIT_SUFFIX = ".commit";
     private static final String CLAIM_FILE = "claim";
+    private static final String PENDING_PREFIX = "pending-";
     private static final int MAX_CLAIM_ATTEMPTS = 64;
     private static final long CLAIM_BACKOFF_MILLIS = 2L;
-    private static final AtomicLong SESSION_SEQUENCE = new AtomicLong();
+    private static final ConcurrentHashMap<Path, ReentrantLock> PROCESS_CLAIMS = new ConcurrentHashMap<>();
 
     private final Path referencesDir;
+    private final FilesystemStartupGuard.Lease startupLease;
 
     public FilesystemReferenceStore(Path dataDir) {
-        this.referencesDir = Objects.requireNonNull(dataDir, "dataDir").resolve("references");
-        recoverBlocking();
+        Path root = Objects.requireNonNull(dataDir, "dataDir").toAbsolutePath().normalize();
+        this.referencesDir = root.resolve("references");
+        try {
+            this.startupLease = FilesystemStartupGuard.recover(root, "references", this::recoverBlocking);
+        } catch (IOException failure) {
+            throw new java.io.UncheckedIOException("unable to recover the filesystem Reference store", failure);
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        startupLease.close();
     }
 
     @Override
     public Mono<Void> publish(String repositoryId, List<ReferenceEntry> entries) {
+        AtomicBoolean cancelled = new AtomicBoolean();
         return Mono.fromCallable(() -> {
-            publishBlocking(repositoryId, entries, Map.of());
+            publishBlocking(repositoryId, entries, Map.of(), cancelled::get);
             return (Void) null;
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).doOnCancel(() -> cancelled.set(true)).subscribeOn(Schedulers.boundedElastic());
     }
 
     @Override
     public Mono<Void> publishConditional(String repositoryId, List<ReferenceEntry> entries,
             NativePath conditionalPath, Optional<Digest> expectedRevision) {
         List<ReferenceEntry> publication = List.copyOf(entries);
+        AtomicBoolean cancelled = new AtomicBoolean();
         return Mono.fromCallable(() -> {
             if (publication.stream().noneMatch(entry -> entry.path().equals(conditionalPath))) {
                 throw new IllegalArgumentException("The conditional path must belong to the publication");
             }
-            publishBlocking(repositoryId, publication, Map.of(conditionalPath, expectedRevision));
+            publishBlocking(repositoryId, publication, Map.of(conditionalPath, expectedRevision), cancelled::get);
             return (Void) null;
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).doOnCancel(() -> cancelled.set(true)).subscribeOn(Schedulers.boundedElastic());
     }
 
     private void publishBlocking(String repositoryId, List<ReferenceEntry> entries,
-            Map<NativePath, Optional<Digest>> expectedRevisions) throws IOException {
+            Map<NativePath, Optional<Digest>> expectedRevisions, BooleanSupplier cancelled) throws IOException {
         // Writers serialize on a per-repository commit claim so a conditional
         // check always runs against a stable latest committed set (no last-wins).
+        ensureRepositoryDirectories(repositoryId);
         for (int attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
-            long sessionId = nextSessionId();
-            Path sessionDir = stagedDir(repositoryId, sessionId);
-            Path commitMarker = commitMarker(repositoryId, sessionId);
-            Files.createDirectories(sessionDir.getParent());
-            Files.createDirectories(sessionDir);
-            Files.createDirectories(commitMarker.getParent());
-            boolean claimed = false;
+            if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                return;
+            }
+            Path sessionDir = reservePendingSessionDir(repositoryId);
+            Path commitMarker = null;
+            RepositoryClaim claim = null;
+            boolean committed = false;
             try {
-                // Stage every reference of the set into the session staging dir.
-                // No staged file is visible yet: a reader serves a set only when
-                // its commit marker exists.
+                // Stage every reference in a private directory. The committed numeric
+                // sequence is assigned later, under the repository commit claim.
                 for (ReferenceEntry entry : entries) {
+                    failIfCancelled(cancelled);
                     Path target = resolveSafely(sessionDir, entry.path());
                     Files.createDirectories(target.getParent());
                     Files.write(target, entry.digest().hex().getBytes(StandardCharsets.UTF_8));
+                    FilesystemDurability.forceFile(target);
+                    FilesystemDurability.forceDirectoryTree(target.getParent(), sessionDir);
                 }
-                if (!acquireClaim(repositoryId)) {
-                    // Another writer holds the commit claim; it will release it
-                    // after committing. Retry the whole publication so the
-                    // conditional check below always runs under the claim.
+                failIfCancelled(cancelled);
+                claim = acquireClaim(repositoryId);
+                if (claim == null) {
                     deleteRecursively(sessionDir);
                     if (attempt + 1 < MAX_CLAIM_ATTEMPTS) {
                         backoff();
                     }
                     continue;
                 }
-                claimed = true;
-                boolean hasNewEntries;
                 try {
-                    // Conditional single-writer check: reject (409) if any
-                    // committed session already binds a staged Native Path to a
-                    // different Digest; returns true only when at least one
-                    // staged entry still has no committed binding (a new
-                    // reference that must become visible).
-                    hasNewEntries = checkConditional(repositoryId, entries, expectedRevisions);
+                    boolean hasNewEntries = checkConditional(repositoryId, entries, expectedRevisions);
+                    failIfCancelled(cancelled);
                     if (hasNewEntries) {
-                        // Single atomic claim: CREATE_NEW commit marker. Once
-                        // it exists the whole staged set is visible; a reader
-                        // serves it only when the marker is present, so a
-                        // partial staged set is never observable.
+                        long sessionId = nextCommittedSessionId(repositoryId);
+                        Path committedDir = stagedDir(repositoryId, sessionId);
+                        Files.move(sessionDir, committedDir, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                        sessionDir = committedDir;
+                        FilesystemDurability.forceDirectory(sessionDir.getParent());
+                        commitMarker = commitMarker(repositoryId, sessionId);
                         Files.createFile(commitMarker);
+                        // The marker is the visibility boundary; from this point on
+                        // cancellation must not interrupt its durability boundary.
+                        committed = true;
+                        FilesystemDurability.forceFileUninterruptibly(commitMarker);
+                        FilesystemDurability.forceDirectoryUninterruptibly(commitMarker.getParent());
                     } else {
-                        // True idempotent no-op: every staged entry already
-                        // binds an identical Digest in a committed session.
-                        // Creating another committed session/commit marker
-                        // would be a redundant publication; the stored
-                        // reference must not change. Remove this transient
-                        // staging set (it has no marker, so it was never
-                        // observable to readers).
                         deleteRecursively(sessionDir);
                     }
                 } finally {
-                    // Release the commit claim so the next writer can proceed.
-                    Files.deleteIfExists(claimFile(repositoryId));
+                    claim.close();
                 }
                 return;
             } catch (IOException | RuntimeException failure) {
-                // A staged set without a commit marker is never visible; remove it
-                // (no orphan artifact/sidecar) and drop any marker we created.
-                deleteRecursively(sessionDir);
-                Files.deleteIfExists(commitMarker);
-                if (claimed) {
-                    Files.deleteIfExists(claimFile(repositoryId));
+                if (!committed) {
+                    deleteRecursively(sessionDir);
+                    if (commitMarker != null) {
+                        Files.deleteIfExists(commitMarker);
+                    }
+                    if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                        return;
+                    }
                 }
                 throw failure;
             }
@@ -160,6 +179,12 @@ public final class FilesystemReferenceStore implements ReferenceStore {
         // The commit claim stayed contended for too long; report the publication
         // as stale (409) rather than committing alongside another writer.
         throw stale(entries.get(0).path());
+    }
+
+    private void failIfCancelled(BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("reference publication cancelled before commit");
+        }
     }
 
     private void backoff() {
@@ -171,15 +196,42 @@ public final class FilesystemReferenceStore implements ReferenceStore {
     }
 
     /**
-     * Acquires the per-repository commit claim with CREATE_NEW; returns
-     * {@code true} only when this writer wins the single atomic claim.
+     * Acquires a persistent per-Repository lock file. The OS lock, unlike mere file
+     * existence, is released automatically if its owning process terminates, allowing
+     * another already-running Registry instance to continue after a peer crash.
      */
-    private boolean acquireClaim(String repositoryId) throws IOException {
+    private RepositoryClaim acquireClaim(String repositoryId) throws IOException {
+        Path lockPath = claimFile(repositoryId).toAbsolutePath().normalize();
+        ReentrantLock local = PROCESS_CLAIMS.computeIfAbsent(lockPath, ignored -> new ReentrantLock());
+        if (!local.tryLock()) {
+            return null;
+        }
+        FileChannel channel = null;
         try {
-            Files.createFile(claimFile(repositoryId));
-            return true;
-        } catch (java.nio.file.FileAlreadyExistsException contended) {
-            return false;
+            channel = FileChannel.open(lockPath, StandardOpenOption.CREATE,
+                StandardOpenOption.READ, StandardOpenOption.WRITE);
+            FileLock lock;
+            try {
+                lock = channel.tryLock();
+            } catch (OverlappingFileLockException alreadyClaimedInProcess) {
+                lock = null;
+            }
+            if (lock == null) {
+                channel.close();
+                local.unlock();
+                return null;
+            }
+            return new RepositoryClaim(local, channel, lock);
+        } catch (IOException | RuntimeException failure) {
+            if (channel != null) {
+                try {
+                    channel.close();
+                } catch (IOException closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+            }
+            local.unlock();
+            throw failure;
         }
     }
 
@@ -243,10 +295,11 @@ public final class FilesystemReferenceStore implements ReferenceStore {
     private boolean removeBlocking(String repositoryId, NativePath path) throws IOException {
         // The per-repository claim lives under commits/, which a repository with
         // no committed session does not have yet; create it so a removal can
-        // serialize on the same claim as publication.
+        // serialize on the same OS lock as publication.
         Files.createDirectories(claimFile(repositoryId).getParent());
         for (int attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
-            if (!acquireClaim(repositoryId)) {
+            RepositoryClaim claim = acquireClaim(repositoryId);
+            if (claim == null) {
                 if (attempt + 1 < MAX_CLAIM_ATTEMPTS) {
                     backoff();
                 }
@@ -263,11 +316,52 @@ public final class FilesystemReferenceStore implements ReferenceStore {
                     }
                 }
             } finally {
-                Files.deleteIfExists(claimFile(repositoryId));
+                claim.close();
             }
             return removed;
         }
         throw contendedRemoval(path);
+    }
+
+    private static final class RepositoryClaim implements AutoCloseable {
+        private final ReentrantLock processLock;
+        private final FileChannel channel;
+        private final FileLock fileLock;
+        private boolean closed;
+
+        private RepositoryClaim(ReentrantLock processLock, FileChannel channel, FileLock fileLock) {
+            this.processLock = processLock;
+            this.channel = channel;
+            this.fileLock = fileLock;
+        }
+
+        @Override
+        public synchronized void close() throws IOException {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            IOException failure = null;
+            try {
+                fileLock.release();
+            } catch (IOException releaseFailure) {
+                failure = releaseFailure;
+            }
+            try {
+                channel.close();
+            } catch (IOException closeFailure) {
+                if (failure == null) {
+                    failure = closeFailure;
+                } else {
+                    failure.addSuppressed(closeFailure);
+                }
+            } finally {
+                processLock.unlock();
+            }
+            if (failure != null) {
+                throw failure;
+            }
+        }
     }
 
     private ReferenceExistsException contendedRemoval(NativePath path) {
@@ -373,7 +467,7 @@ public final class FilesystemReferenceStore implements ReferenceStore {
      * marker, drops any orphan commit marker whose staged set is absent, and
      * removes an orphan commit claim left by a terminated writer.
      */
-    private void recoverBlocking() {
+    private void recoverBlocking() throws IOException {
         if (!Files.isDirectory(referencesDir)) {
             return;
         }
@@ -382,8 +476,6 @@ public final class FilesystemReferenceStore implements ReferenceStore {
             for (Path repoDir : repoDirs) {
                 recoverRepository(repoDir);
             }
-        } catch (IOException e) {
-            // Recovery is best-effort; a failure must not take the store down.
         }
     }
 
@@ -393,9 +485,14 @@ public final class FilesystemReferenceStore implements ReferenceStore {
             try (Stream<Path> sessions = Files.list(stagingDir)) {
                 List<Path> sessionDirs = sessions.filter(Files::isDirectory).toList();
                 for (Path sessionDir : sessionDirs) {
-                    long id = parseSessionId(sessionDir.getFileName().toString());
-                    if (!Files.exists(commitMarker(repoDir, id))) {
+                    String name = sessionDir.getFileName().toString();
+                    if (name.startsWith(PENDING_PREFIX)) {
                         deleteRecursively(sessionDir);
+                    } else if (name.matches("[0-9]+")) {
+                        long id = Long.parseLong(name);
+                        if (!Files.exists(commitMarker(repoDir, id))) {
+                            deleteRecursively(sessionDir);
+                        }
                     }
                 }
             }
@@ -412,8 +509,8 @@ public final class FilesystemReferenceStore implements ReferenceStore {
                             Files.deleteIfExists(marker);
                         }
                     } else if (name.equals(CLAIM_FILE)) {
-                        // An orphan claim means a writer terminated mid-commit;
-                        // its staged set has no marker and is removed above.
+                        // Startup recovery runs only while holding the exclusive
+                        // store lock, so no live Registry instance can own this claim.
                         Files.deleteIfExists(marker);
                     }
                 }
@@ -421,15 +518,63 @@ public final class FilesystemReferenceStore implements ReferenceStore {
         }
     }
 
+    /** Reserves a private staging directory; ordering is assigned only at commit time. */
+    private Path reservePendingSessionDir(String repositoryId) throws IOException {
+        Path stagingRoot = referencesDir.resolve(repositoryId).resolve("staging");
+        Files.createDirectories(stagingRoot);
+        FilesystemDurability.forceDirectoryTree(stagingRoot, referencesDir);
+        FilesystemDurability.forceDirectory(referencesDir.getParent());
+        for (int attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
+            Path candidate = stagingRoot.resolve(PENDING_PREFIX + java.util.UUID.randomUUID());
+            try {
+                Files.createDirectory(candidate);
+                FilesystemDurability.forceDirectory(stagingRoot);
+                return candidate;
+            } catch (java.nio.file.FileAlreadyExistsException collision) {
+                // UUID collision: choose another private staging directory.
+            }
+        }
+        throw new IOException("unable to reserve a unique reference publication session");
+    }
+
+    private void ensureRepositoryDirectories(String repositoryId) throws IOException {
+        Path commitsDir = referencesDir.resolve(repositoryId).resolve("commits");
+        Files.createDirectories(commitsDir);
+        FilesystemDurability.forceDirectoryTree(commitsDir, referencesDir);
+        FilesystemDurability.forceDirectory(referencesDir.getParent());
+    }
+
     /**
-     * Generates a monotonically increasing, unique session id: the current time
-     * shifted left plus a per-process sequence to disambiguate concurrent
-     * writers in the same millisecond.
+     * The per-repository claim serializes this allocation with every other commit.
+     * Therefore marker ids reflect commit order and remain monotonic if the wall clock
+     * moves backwards.
      */
-    private long nextSessionId() {
-        long millis = System.currentTimeMillis();
-        long seq = SESSION_SEQUENCE.getAndIncrement() & 0xFFF;
-        return (millis << 12) | seq;
+    private long nextCommittedSessionId(String repositoryId) throws IOException {
+        Path stagingRoot = referencesDir.resolve(repositoryId).resolve("staging");
+        if (Files.isDirectory(stagingRoot)) {
+            try (Stream<Path> sessions = Files.list(stagingRoot)) {
+                for (Path session : sessions.filter(Files::isDirectory).toList()) {
+                    String name = session.getFileName().toString();
+                    if (name.matches("[0-9]+")) {
+                        long id = Long.parseLong(name);
+                        if (!Files.exists(commitMarker(repositoryId, id))) {
+                            // A peer may have stopped after moving its private staging
+                            // directory into sequence position but before creating the
+                            // commit marker. The Repository claim makes this cleanup safe.
+                            deleteRecursively(session);
+                        }
+                    }
+                }
+            }
+        }
+        long maximum = -1L;
+        for (long id : committedSessionsDescending(repositoryId)) {
+            maximum = Math.max(maximum, id);
+        }
+        if (maximum == Long.MAX_VALUE) {
+            throw new IOException("reference publication sequence is exhausted");
+        }
+        return maximum + 1L;
     }
 
     private long parseSessionId(String name) {

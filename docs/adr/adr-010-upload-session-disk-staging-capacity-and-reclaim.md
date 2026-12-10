@@ -48,7 +48,7 @@ capacity, and reclaimed when abandoned.
   A digest mismatch rolls the staged file back to the accepted prefix, so the session
   stays resumable — the same retry semantics as before this decision.
 - Capacity is the same declared policy number as hosted publication,
-  `registry.upload.max-size` (shipped default 4 GiB), and is enforced on the staged byte
+  `registry.upload.max-size` (shipped default 16 GiB), and is enforced on the staged byte
   count, not on request memory. A PATCH that would push the accumulated size past the
   capacity discards the session and answers `413 PAYLOAD_TOO_LARGE`; a streamed final body
   that crosses the capacity cancels the upstream read at the crossing emission, discards
@@ -56,11 +56,15 @@ capacity, and reclaimed when abandoned.
 - Abandoned sessions are reclaimed. `registry.upload.session-idle-timeout` (shipped
   default 15 minutes) bounds how long staged bytes may live without being touched;
   `RegistryV2UploadSessionStore.start(...)` sweeps the staging directory against that
-  window, so a new session reclaims the bytes of abandoned ones, and the `uploads/`
-  directory is emptied when the store is constructed, because sessions do not survive a
-  restart and no published content lives there. A session whose staged bytes are gone is
-  unknown to `GET`, `PATCH`, `PUT` and `DELETE`, which is how the protocol reports a
-  session that can no longer be resumed.
+  window, so a new session reclaims the bytes of abandoned ones. The filesystem adapter
+  takes an OS file lock while appending, reading, truncating or discarding a staged
+  resource, and the sweep skips a resource whose lock is held by an in-flight operation
+  in another Registry instance. Startup cleanup empties `uploads/` only while holding an
+  exclusive per-store OS lock; a second instance joins the lifetime lock rather than
+  deleting a live peer's staging. Recovery is therefore deferred while any instance
+  remains active. A session whose staged bytes are gone is unknown to `GET`, `PATCH`,
+  `PUT` and `DELETE`, which is how the protocol reports a session that can no longer be
+  resumed.
 - The PATCH chunk append still arrives as a buffered request body under the codec limit.
   Its accepted bytes are written to the staged file instead of to a per-session
   `byte[]`, so a session no longer accumulates content in the heap, but the per-request
@@ -87,7 +91,9 @@ capacity, and reclaimed when abandoned.
 - The sweep is amortized on session start rather than scheduled, so a process that
   receives no new session never reclaims its abandoned staging during that idle period.
   A periodic background sweeper would need lifecycle subscription code that this
-  decision does not introduce; restart remains the fallback bound.
+  decision does not introduce. Startup recovery is coordinated across processes and runs
+  only when no Registry holds the lifetime lock; stale files left by a crash may therefore
+  remain until the last live instance closes or a later isolated startup.
 
 ## Alternatives Considered
 
@@ -115,7 +121,9 @@ capacity, and reclaimed when abandoned.
 - Scenario `Reclaim staging left by an abandoned Upload Session` stages a chunk with a
   1 ms idle timeout, starts a second session, and asserts the staged file is gone, the
   abandoned session answers `404` to `GET`, `PATCH`, `PUT` and `DELETE`, and its content
-  was never published.
+  was never published. The working tree also adds a two-instance in-flight write scenario
+  that is intended to prove the sweep skips a locked staged file; it has not yet been run
+  against the current build.
 - Both scenarios failed first for the missing behavior (`expected HTTP 201, got 413` from
   the codec limit; `expected HTTP 404, got 204` for the abandoned session) and pass after
   it: 66 Registry V2 scenarios, 100 tests total (`10` JavaSpec + `90` Cucumber).

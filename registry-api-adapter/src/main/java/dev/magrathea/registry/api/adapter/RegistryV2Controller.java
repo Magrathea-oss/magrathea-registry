@@ -3,6 +3,10 @@ package dev.magrathea.registry.api.adapter;
 import dev.magrathea.registry.application.ArtifactTooLargeException;
 import dev.magrathea.registry.application.RegistryV2DigestMismatchException;
 import dev.magrathea.registry.application.RegistryV2InvalidManifestException;
+import dev.magrathea.registry.application.RegistryV2ManifestTooLargeException;
+import dev.magrathea.registry.application.RepositoryNotFoundException;
+import dev.magrathea.registry.application.UnsupportedRepositoryKindException;
+import dev.magrathea.registry.application.UnsupportedRepositoryProtocolException;
 import dev.magrathea.registry.application.ManifestDescriptor;
 import dev.magrathea.registry.domain.Digest;
 import dev.magrathea.registry.repositoryapplication.ReferenceExistsException;
@@ -31,6 +35,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import reactor.core.publisher.Flux;
@@ -52,12 +57,16 @@ public final class RegistryV2Controller {
     private static final String LOCATION_HEADER = "Location";
     private static final String RANGE_HEADER = "Range";
     private static final String UPLOAD_UUID_HEADER = "Docker-Upload-UUID";
-    private static final ObjectMapper MANIFEST_DOCUMENTS = new ObjectMapper();
+    private static final ObjectMapper MANIFEST_DOCUMENTS = new ObjectMapper()
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private final RegistryV2Service service;
     private final long maxManifestSize;
 
     public RegistryV2Controller(RegistryV2Service service, long maxManifestSize) {
+        if (maxManifestSize < 0 || maxManifestSize > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("manifest document bound must be between 0 and Integer.MAX_VALUE");
+        }
         this.service = service;
         this.maxManifestSize = maxManifestSize;
     }
@@ -93,9 +102,13 @@ public final class RegistryV2Controller {
                     .defaultIfEmpty(empty(HttpStatus.NOT_FOUND));
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
-                return service.readManifestWithMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
+                return service.readManifestWithMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1),
+                        maxManifestSize)
                     .map(result -> manifestGet(result, accept))
-                    .defaultIfEmpty(empty(HttpStatus.NOT_FOUND));
+                    .defaultIfEmpty(empty(HttpStatus.NOT_FOUND))
+                    .onErrorResume(RegistryV2ManifestTooLargeException.class,
+                        failure -> Mono.just(error(HttpStatus.PAYLOAD_TOO_LARGE,
+                            new StoreError("PAYLOAD_TOO_LARGE", failure.getMessage()))));
             }
             if (tail.size() == 3 && tail.get(0).equals("blobs") && tail.get(1).equals("uploads")) {
                 return service.uploadOffset(parsed.repositoryId(), parsed.imagePath(), tail.get(2))
@@ -436,9 +449,13 @@ public final class RegistryV2Controller {
                     .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
             }
             if (tail.size() == 2 && tail.get(0).equals("manifests")) {
-                return service.readManifestWithMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1))
+                return service.readManifestWithMetadata(parsed.repositoryId(), parsed.imagePath(), tail.get(1),
+                        maxManifestSize)
                     .map(result -> manifestHead(result, accept))
-                    .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+                    .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build())
+                    .onErrorResume(RegistryV2ManifestTooLargeException.class, failure -> Mono.just(
+                        ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                            .<Object>body(new StoreError("PAYLOAD_TOO_LARGE", failure.getMessage()))));
             }
             return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
         }).onErrorResume(IllegalArgumentException.class,
@@ -462,6 +479,16 @@ public final class RegistryV2Controller {
     public ResponseEntity<ProtocolErrors> staleManifest(ReferenceExistsException failure) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(new ProtocolErrors(List.of(new ProtocolError("MANIFEST_INVALID", failure.getMessage()))));
+    }
+
+    @org.springframework.web.bind.annotation.ExceptionHandler({
+        RepositoryNotFoundException.class, UnsupportedRepositoryKindException.class,
+        UnsupportedRepositoryProtocolException.class
+    })
+    public ResponseEntity<ProtocolErrors> unknownRepository(RuntimeException failure) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(new ProtocolErrors(List.of(new ProtocolError(
+                "NAME_UNKNOWN", "repository name not known to registry"))));
     }
 
     private ResponseEntity<Object> invalidRange(UploadRangeException failure, NameAndTail parsed) {
@@ -520,7 +547,7 @@ public final class RegistryV2Controller {
      */
     private ManifestReferences manifestReferences(byte[] manifestBytes) {
         if (manifestBytes.length == 0) {
-            return new ManifestReferences(List.of(), List.of());
+            throw new RegistryV2InvalidManifestException("Manifest document is empty");
         }
         JsonNode document;
         try {
@@ -528,30 +555,60 @@ public final class RegistryV2Controller {
         } catch (IOException malformed) {
             throw new RegistryV2InvalidManifestException("Manifest document is not valid JSON");
         }
-        List<ManifestDescriptor> blobs = new ArrayList<>();
-        JsonNode config = document.path("config");
-        if (config.path("digest").isTextual()) {
-            blobs.add(descriptor(config, "Blob"));
+        if (document == null || !document.isObject()
+                || !document.path("schemaVersion").isIntegralNumber()
+                || !document.path("schemaVersion").canConvertToInt()
+                || document.path("schemaVersion").intValue() != 2
+                || !document.path("mediaType").isTextual()
+                || document.path("mediaType").asText().isBlank()) {
+            throw new RegistryV2InvalidManifestException(
+                "Manifest document must be an object with schemaVersion 2");
         }
-        for (JsonNode layer : document.path("layers")) {
-            if (layer.path("digest").isTextual()) {
+
+        List<ManifestDescriptor> blobs = new ArrayList<>();
+        List<ManifestDescriptor> children = new ArrayList<>();
+        JsonNode config = document.get("config");
+        JsonNode layers = document.get("layers");
+        JsonNode manifests = document.get("manifests");
+        if (config != null || layers != null) {
+            if (config == null || !config.isObject() || layers == null || !layers.isArray() || manifests != null) {
+                throw new RegistryV2InvalidManifestException(
+                    "Image Manifest must declare a config descriptor and a layers array");
+            }
+            blobs.add(descriptor(config, "Blob"));
+            for (JsonNode layer : layers) {
                 blobs.add(descriptor(layer, "Blob"));
             }
-        }
-        List<ManifestDescriptor> children = new ArrayList<>();
-        for (JsonNode child : document.path("manifests")) {
-            if (child.path("digest").isTextual()) {
+        } else if (manifests != null) {
+            if (!manifests.isArray()) {
+                throw new RegistryV2InvalidManifestException("Image Index manifests must be an array");
+            }
+            for (JsonNode child : manifests) {
                 children.add(descriptor(child, "Manifest"));
             }
+        } else {
+            throw new RegistryV2InvalidManifestException(
+                "Manifest document must declare image descriptors or index manifests");
         }
         return new ManifestReferences(List.copyOf(blobs), List.copyOf(children));
     }
 
     private ManifestDescriptor descriptor(JsonNode node, String kind) {
+        if (node == null || !node.isObject() || !node.path("mediaType").isTextual()
+                || node.path("mediaType").asText().isBlank() || !node.path("digest").isTextual()
+                || !node.path("size").isIntegralNumber() || !node.path("size").canConvertToLong()
+                || node.path("size").asLong() < 0) {
+            throw new RegistryV2InvalidManifestException("Manifest contains an invalid " + kind + " descriptor");
+        }
         Digest digest = descriptorDigest(node.path("digest").asText(), kind);
-        Optional<Long> size = node.path("size").isIntegralNumber()
-            ? Optional.of(node.path("size").asLong()) : Optional.empty();
-        return new ManifestDescriptor(digest, size);
+        String mediaType;
+        try {
+            mediaType = MediaType.parseMediaType(node.path("mediaType").asText()).toString();
+        } catch (IllegalArgumentException malformed) {
+            throw new RegistryV2InvalidManifestException(
+                "Manifest contains an invalid " + kind + " descriptor media type");
+        }
+        return new ManifestDescriptor(digest, mediaType, Optional.of(node.path("size").asLong()));
     }
 
     private Digest descriptorDigest(String digest, String kind) {

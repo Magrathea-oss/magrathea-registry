@@ -1,7 +1,7 @@
 package dev.magrathea.registry.infrastructure;
 
 import dev.magrathea.registry.repositoryapplication.PacmanDetachedSignature;
-import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
+import dev.magrathea.registry.repositoryapplication.PacmanSigningAuthority;
 import dev.magrathea.registry.repositoryapplication.PacmanSigningUnavailableException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -23,10 +23,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * GnuPG-backed Pacman package signer. The keyring remains at the configured external
- * path; neither private-key material nor passphrases cross this adapter boundary.
+ * GnuPG-backed Pacman detached-signature authority for package and repository metadata content.
+ * The keyring remains at the configured external path; neither private-key material nor
+ * passphrases cross this adapter boundary.
  */
-public final class GpgPacmanPackageSigner implements PacmanPackageSigner {
+public final class GpgPacmanSigningAuthority implements PacmanSigningAuthority {
 
     private static final int SIGNATURE_LIMIT = 1024 * 1024;
     private static final int DIAGNOSTIC_LIMIT = 1024 * 1024;
@@ -38,11 +39,11 @@ public final class GpgPacmanPackageSigner implements PacmanPackageSigner {
     private final String keyId;
     private final Duration processTimeout;
 
-    public GpgPacmanPackageSigner(String executable, Path home, String keyId) {
+    public GpgPacmanSigningAuthority(String executable, Path home, String keyId) {
         this(executable, home, keyId, DEFAULT_PROCESS_TIMEOUT);
     }
 
-    public GpgPacmanPackageSigner(String executable, Path home, String keyId,
+    public GpgPacmanSigningAuthority(String executable, Path home, String keyId,
             Duration processTimeout) {
         if (executable == null || executable.isBlank()) {
             throw new IllegalArgumentException("GPG executable must not be blank");
@@ -60,15 +61,15 @@ public final class GpgPacmanPackageSigner implements PacmanPackageSigner {
     }
 
     @Override
-    public Mono<PacmanDetachedSignature> signPackage(String repositoryId,
-            Flux<ByteBuffer> packageContent) {
-        Objects.requireNonNull(packageContent, "packageContent");
+    public Mono<PacmanDetachedSignature> signDetached(String repositoryId,
+            Flux<ByteBuffer> content) {
+        Objects.requireNonNull(content, "content");
         if (repositoryId == null || repositoryId.isBlank()) {
             return Mono.error(new IllegalArgumentException("repositoryId must not be blank"));
         }
         return Mono.fromCallable(this::resolveKeyGeneration)
             .subscribeOn(Schedulers.boundedElastic())
-            .flatMap(generation -> signWithGpg(repositoryId, generation, packageContent))
+            .flatMap(generation -> signWithGpg(repositoryId, generation, content))
             .onErrorMap(UncheckedIOException.class,
                 failure -> new PacmanSigningUnavailableException(repositoryId))
             .onErrorMap(IOException.class,

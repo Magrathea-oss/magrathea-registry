@@ -1,0 +1,9 @@
+id: registry-v2-group-behavior
+kind: abstract
+repository-kind: group
+protocol:
+  checksum-sidecar-suffix: .sha256
+  metadata-suffix: .metadata
+  # Deliberately enabled to verify Registry V2 still rejects non-hosted kinds.
+  api-capabilities:
+    - registry-v2

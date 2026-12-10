@@ -6,7 +6,7 @@ import org.junit.platform.suite.api.SelectClasspathResource;
 import org.junit.platform.suite.api.Suite;
 
 /**
- * Explicit resource-intensive qualification runner for the hosted Pacman route.
+ * Explicit resource-intensive qualification runner for the hosted and generated-release Pacman routes.
  *
  * <p>The class name deliberately does not match the ordinary Surefire includes. Run it
  * explicitly with {@code -Dtest=PacmanLargeQualificationCucumber}; the normal Pacman runner

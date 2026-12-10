@@ -1,0 +1,28 @@
+{
+  "runId": "registry-startup-mount-20260912",
+  "baseline": "work/registry-startup-mount-20260912/initial-requirements.json",
+  "requirementId": "REQ-PRO-002",
+  "selectedScope": "Duplicate Repository names rejected during actual bootstrap through the canonical mount boundary",
+  "status": "IN_PROGRESS",
+  "productionChanges": false,
+  "gates": {
+    "initialRequirements": "RECORDED",
+    "testCompileBaseline": "PASS",
+    "narrowMountingBaseline": "PASS: 4 passed, 2 deferred group scenarios skipped",
+    "domainAdmission": "ADMITTED; byte-identical receipt recovered under this run root",
+    "earlyArchitecture": "Receipt recovered; delegation exited 143 after side effects, not a completed handoff; bounded artifact validation pending",
+    "gherkinReceipt": "PENDING",
+    "effectiveGlueInventory": "PENDING",
+    "red": "PENDING",
+    "green": "PENDING",
+    "lateArchitecture": "PENDING",
+    "independentRequirementsReview": "PENDING"
+  },
+  "toolingBlockers": [
+    "Coordinator attempts to execute the installed contract validator and BDD analyzer were rejected by the runtime filesystem-discovery guard. No tool was bypassed, copied or replaced. The analyzer/contract gates are not claimed as passed."
+  ],
+  "artifactRelocations": "work/registry-startup-mount-20260912/evidence-relocation.json",
+  "historicalPathPolicy": "Temporary paths inside imported immutable inputs are origin citations only. Resolve retained artifacts through evidence-relocation.json; future delegation inputs and outputs use project-local paths.",
+  "resumeInstruction": "Read this run state and canonical baseline, validate the recovered early architecture output, obtain one fresh Gherkin receipt and actual effective-glue inventory, then admit one Story slice. Do not infer a successful child handoff from a recovered file or bypass blocked gates.",
+  "datasetMode": "NONE"
+}

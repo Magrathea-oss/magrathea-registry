@@ -1,15 +1,12 @@
 = Appendix — Executable Requirements Catalogue
 
 *Status: STALE INVENTORY — declared as debt R9 in
-link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. This appendix was
-generated from the Gherkin feature files at the EARLY reconciliation; the current feature files
-hold 10 files and 99 scenarios, with the status split 14 `@implemented-and-validated`, 66
-`@partial`, 18 `@not-implemented`, and 1 `@config-only`. Sections A.1 to A.5, the declarations
-in A.6, and the
-totals in A.7 still describe that earlier 36-scenario state, except the current additions
-recorded in A.8; they are historical evidence and
-must not be read as the current inventory or the current declared statuses. Current observed
-validation evidence is recorded in
+link:11-risks-and-technical-debt.adoc[11-risks-and-technical-debt.adoc]. Sections A.1–A.8 are
+historical and do not provide a regenerated current catalogue. The current feature files contain
+10 files and 125 scenario declarations, with 22 `@implemented-and-validated`, 87 `@partial`, 15
+`@not-implemented`, and 1 `@config-only`; section A.9 records the current reconciliation and
+observed validation evidence. Sections A.1–A.7 retain the EARLY 36-scenario state, and A.8 records
+the first later additions. Current native and integration evidence is also recorded in
 link:appendix-compatibility.adoc[appendix-compatibility.adoc] section B.2. Owner: arc42.*
 *Feature root: `features/`. Catalogue lineage: `MAGRT-REG-BASELINE-V0.1-20260819`.*
 
@@ -418,11 +415,11 @@ the current inventory is stated in the status banner of this appendix.
 |out-of-scope |Successful-startup acceptance and the Docker/native-client backlog are not covered by this startup duplicate-rejection delivery. |`bdd-java-planner` for separate future slices; keep existing declared statuses until pinned semantic evidence exists.
 |===
 
-== A.8 Current additions after the EARLY reconciliation
+== A.8 First additions after the EARLY reconciliation (historical)
 
-The catalogue, diagram, mapping, listing and reconciliation tables above describe the EARLY
-reconciliation and are declared stale (R9). Requirements created afterwards are recorded here
-with their current declared status, until the appendix is regenerated.
+This section records the initial post-reconciliation additions and implementation state. It is
+superseded by the current inventory and evidence in A.9. The catalogue, diagram, mapping, listing
+and reconciliation tables above remain stale (R9).
 
 [cols="2,3,3,2",options="header"]
 |===
@@ -491,12 +488,147 @@ Repository signing policy` likewise extends the pre-reconciliation `REQ-PRO-001`
 validate only the compiled effective `server` default and explicit `disabled` mode. It is counted
 as one `@config-only` scenario in the banner and is not signing or publication evidence.
 
-The current BDD project analyzer reports 299 Java step definitions and no ambiguity. The installed
-`validate-bdd-documentation.py` exits 1 with 89 duplicate-ID findings because 99 scenarios intentionally
-reuse ten parent `@REQ-*` identifiers for behavior facets of the same requirement; it reports no missing
-feature paths, stale summary counts or mutable C4 descriptions. The repository convention in
-link:08-crosscutting-concepts.adoc[08-crosscutting-concepts.adoc] permits that reuse, so the validator's
-scenario-global uniqueness check remains a tooling discrepancy rather than a reason to invent new
-requirements or break existing scenario identities. ARC42 maintains this catalogue from Gherkin and
-records observed validation separately. Documentation reconciliation alone neither completes a
-requirement nor promotes a Gherkin implementation-status tag.
+At the time this historical A.8 snapshot was written, the BDD analyzer reported 299 Java step
+definitions, and the documentation validator found 89 repeated parent requirement IDs across 99
+scenarios. The current analyzer and validator observations are recorded in A.9. The repository
+convention in link:08-crosscutting-concepts.adoc[08-crosscutting-concepts.adoc] permits reuse of a
+parent requirement ID across behavior scenarios; the validator's scenario-global uniqueness check
+remains a tooling discrepancy rather than a reason to invent requirements. Documentation
+reconciliation alone neither completes a requirement nor promotes a Gherkin implementation-status
+tag.
+
+== A.9 Current Gherkin inventory and validation evidence
+
+*Observed 2026-10-18.* The feature source contains 10 files, 121 scenario declarations and 10
+parent requirement IDs. The declared status totals are 22 `@implemented-and-validated`, 83
+`@partial`, 15 `@not-implemented` and 1 `@config-only`. These are Gherkin declarations, not a
+substitute for the execution and native-client evidence recorded below or in the
+link:appendix-compatibility.adoc[compatibility appendix].
+
+[cols="2,3,1,4",options="header"]
+|===
+|Requirement ID |Feature |Scenarios |Declared status split
+|`REQ-ARCH-001` |link:../../features/reactive-guard.feature[reactive-guard.feature] |2 |2 `@not-implemented`
+|`REQ-CAS-001` |link:../../features/cas-blobstore.feature[cas-blobstore.feature] |3 |3 `@not-implemented`
+|`REQ-HF-001` |link:../../features/huggingface-hosted.feature[huggingface-hosted.feature] |2 |2 `@partial`
+|`REQ-MVN-001` |link:../../features/maven-hosted.feature[maven-hosted.feature] |7 |6 `@implemented-and-validated`, 1 `@partial`
+|`REQ-MVN-002` |link:../../features/maven-snapshot.feature[maven-snapshot.feature] |4 |4 `@not-implemented`
+|`REQ-OCI-001` |link:../../features/docker-registry-v2.feature[docker-registry-v2.feature] |44 |44 `@partial`
+|`REQ-PAC-001` |link:../../features/pacman-hosted.feature[pacman-hosted.feature] |47 |8 `@implemented-and-validated`, 39 `@partial`
+|`REQ-PRO-001` |link:../../features/profile-compilation.feature[profile-compilation.feature] |5 |4 `@implemented-and-validated`, 1 `@config-only`
+|`REQ-PRO-002` |link:../../features/repository-mounting.feature[repository-mounting.feature] |7 |4 `@implemented-and-validated`, 1 `@partial`, 2 `@not-implemented`
+|`REQ-REF-001` |link:../../features/atomic-reference.feature[atomic-reference.feature] |4 |4 `@not-implemented`
+|===
+
+The read-only Story BDD analyzer passes with 376 Java step definitions, eight runners, no
+expression duplicates and no runner ambiguities. The `validate-bdd-documentation.py` run exits 1 with
+116 duplicate-ID findings: scenarios reuse their feature's parent `@REQ-*` identifier. It reports no
+other findings (no missing feature paths, stale summary counts or mutable C4 descriptions). This
+validator rule conflicts with the repository's documented parent-requirement mapping convention;
+record it as a stale tooling discrepancy rather than changing requirement identities solely to
+silence it. The earlier 89 findings and 299-step count in A.8 refer only to its 99-scenario snapshot.
+
+The focused offline `PacmanHostedCucumberIT` run passes 47 tests (0 failures, 0 errors, 7 skipped).
+The full offline Maven `verify` passes 10 JavaSpec tests and 160 Cucumber test cases (0 failures, 0
+errors, 11 skipped); it targets Java 21 and ran on a Java 25.0.3 host. `RegistryV2CucumberIT` runs
+91 test cases (0 failures, 0 errors, 2 skipped). The explicit large-qualification runner passes its seven selected scenarios
+under a 64 MiB maximum heap and 256 MiB direct-memory bound (46 discovered, 0 failures, 39 tag-filtered skips). On 2026-10-18,
+the link:../../acceptance-tests/scripts/native-pacman-generated-release.sh[native Pacman generated-release probe]
+passed against the packaged JAR (SHA-256
+`6bce66cc777f99e54a752d83a57867384c363b4252af969f1f3869db122ea6f4`) and Pacman 7.1.0. It
+verified a Registry-generated signed release after restart, database and file-list refresh, package
+installation through `os/x86_64` and a client configured as `aarch64`, package/signature alias
+bytes, and ranged metadata. Pacman rejected a forced database/signature generation mismatch. A
+process stop after `repo-add` output but before pointer publication preserved the prior database and
+removed the abandoned workspace on restart. Two Registry processes sharing one data directory were
+barrier-released after metadata generation: one conditional pointer switch succeeded, the other
+returned `409`, both package candidates and Blobs remained, and Pacman's refreshed database listed
+only the winner. Three consecutive native probe invocations also raced different 2 MiB packages with
+the same `.PKGINFO` identity across separate Registry processes: one returned `201`, one returned
+`409 PACKAGE_CONFLICT`, and only the winning candidate and Blob remained and were served after restart. A concurrent-startup
+probe also migrated six unscoped identity indexes with candidate documents and Blobs preserved across
+two Registry processes; the pointer-switch, identity-reservation and migration races passed three
+consecutive invocations. A 2026-10-19 rerun after the monotonic-sequence and process-lifetime OS-lock
+changes passed the same native probe once; see the [compatibility appendix](appendix-compatibility.adoc)
+for its current evidence and the remaining durability limitation.
+Cucumber cancels an incomplete package-only request after staging begins, one publication while the
+package GPG signer is active, another while generated-metadata signing is active, a fourth while
+`repo-add` is active, and a fifth while current-pointer reference staging is blocked. The GPG cases verify signer-process termination; the metadata-generation case
+verifies subprocess termination and workspace cleanup. Candidate retention follows the stage, and the current release remains unchanged. The native Pacman evidence remains small-fixture. A separate large Cucumber
+scenario qualifies the generated-release route with a 1200 MiB uncompressed payload in explicit
+unsigned mode under a 64 MiB heap; it checks the 1,258,321,557-byte archive, generated metadata,
+byte-identical serving, deep ranges before and after restart, and cleanup. A second large scenario
+submits the same archive above a configured 1024 MiB limit and observes typed `413` before staging,
+candidate, Blob or distribution-path creation. A signed generated-release scenario also publishes a
+128 MiB payload under a 64 MiB heap, verifies the package and both generated-metadata signatures,
+and checks byte-identical serving plus deep ranges before and after restart. A second signed
+qualification publishes a 1200 MiB uncompressed payload (1,258,321,557-byte archive) under the same
+heap, verifies package/database/file-list signatures, exact bytes and deep ranges across restart. A
+third signed qualification publishes a 1536 MiB uncompressed payload (1,610,651,157-byte archive)
+with a 64 MiB heap and 256 MiB direct-memory bound, and verifies package/database/file-list signatures,
+exact bytes and deep ranges across restart. An HTTP/1.1 chunked 16 MiB request without `Content-Length` receives typed `413` against an 8 MiB
+configured capacity before candidate or Blob retention. A raw HTTP/1.1 request declares one byte for an over-capacity generated package body; the connection closes without an HTTP response, and no full or partial candidate, Blob, staging file or release remains. A second request sends one byte but declares the package's over-capacity length and receives typed `413`. The underreported case is fail-closed, but a stable client error response remains unqualified. A supplementary isolated `.161` run published and byte-identically served one 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated database and file-list metadata; this does not qualify the new 16 GiB default, large-release restart or native installation. Signed publication above 1536 MiB and other lifecycle cut points remain unqualified.
+
+=== A.9.1 Pacman rule-to-evidence audit
+
+The following matrix maps every Rule and the additional lifecycle and security criteria in
+link:../../features/pacman-hosted.feature[pacman-hosted.feature] to executable scenario coverage and
+observed evidence. Ordinary Pacman Cucumber scenarios run
+through `PacmanHostedCucumberIT`; the hosted-route and package-only generated-release 1200 MiB
+scenarios run through the separate large-qualification runner. The
+`@partial` tag remains authoritative where a scenario covers only one facet of the broader Rule. The repeatable
+link:../../acceptance-tests/scripts/native-pacman-generated-release.sh[native Pacman probe] adds
+Pacman 7.1 observations and controlled lifecycle probes described in
+link:appendix-compatibility.adoc[compatibility appendix], section B.2.2.
+
+[cols="1,3,4",options="header"]
+|===
+|Rule |Scenario evidence |Observed evidence and remaining qualification
+|Distribution layout and package reads |`Serve a published repository database, its signature and its file listing`; `Serve a published package and its detached signature`; `Serve an architecture-any package from the client architecture directory` |Cucumber confirms exact response bytes and 404s. Pacman 7.1 refreshes, lists and installs a signed Registry-generated `any` package through `os/x86_64` and through a client configured as `aarch64`; an actual aarch64 host/binary is not tested.
+|Canonical `any` identity and client aliases |`Generate native database and file-list metadata for architecture-any packages`; `Serve an architecture-any package from the client architecture directory`; `Index an architecture-any package for every configured client architecture` |Cucumber verifies configured `x86_64` and `aarch64` metadata and aliases. Native Pacman verifies both aliases with the same canonical `os/any` package; other client architectures are not claimed.
+|Byte-identical serving |Database, package and architecture-any serving scenarios above |Cucumber byte comparisons and native package/signature comparisons pass for small fixtures.
+|Range responses |`Serve a byte range of a published repository database`; `Resume a generated current-release database after Registry restart`; `Qualify a 1200 MiB package-only generated release under bounded memory`; `Qualify a signed package-only generated release under bounded memory`; `Qualify a signed 1200 MiB package-only generated release under bounded memory`; `Qualify a signed 1536 MiB package-only generated release under bounded memory` |Cucumber checks inclusive ranges, invalid and unsatisfiable ranges, and restart reads. Native `curl` receives `206` with exact database bytes. Large unsigned and 128 MiB, 1200 MiB and 1536 MiB signed package-only qualifications verify deep package ranges before and after restart; all signed cases also verify package, database and file-list signatures. The 1536 MiB scenario uses `-Xmx64m` and `-XX:MaxDirectMemorySize=256m`; its archive is 1,610,651,157 bytes.
+|Streaming beyond the in-memory request limit |`Publish a package beyond the in-memory body limit within a declared capacity limit`; `Qualify a 1200 MiB package on the streamed hosted route`; `Qualify a 1200 MiB package-only generated release under bounded memory`; `Qualify a signed package-only generated release under bounded memory`; `Qualify a signed 1200 MiB package-only generated release under bounded memory`; `Qualify a signed 1536 MiB package-only generated release under bounded memory`; `Reject an over-capacity package before generated-release staging`; `Reject an over-capacity package without Content-Length`; `Reject package requests whose Content-Length does not match the body` |The 2 MiB streamed hosted request passes. The unsigned generated-release scenario accepts a package with a 1200 MiB uncompressed payload (1,258,321,557 archive bytes) under a 64 MiB heap; signed scenarios accept 128 MiB, 1200 MiB and 1536 MiB payloads (134,222,357, 1,258,321,557 and 1,610,651,157 archive bytes), verify package/database/file-list signatures, exact bytes and restart ranges. The 1536 MiB case uses a 256 MiB direct-memory cap alongside the 64 MiB heap. A separate large request verifies typed `413` at a configured 1024 MiB capacity before staging or candidate creation. A chunked HTTP/1.1 request omits `Content-Length` and submits 16 MiB against an 8 MiB limit; it receives typed `413` with no retained candidate, Blob or distribution asset. A raw HTTP/1.1 request declares one byte for an over-capacity generated package body; the server closes the connection without an HTTP response, and no full or partial candidate, Blob, staging file or release is retained. A second request sends one byte but declares the package's over-capacity length and receives typed `413`. The underreported case is fail-closed, but a stable client error response remains unqualified. A supplementary isolated `.161` run published and byte-identically served one 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated database and file-list metadata; this does not qualify the new 16 GiB default, large-release restart or native installation. Signed publication above 1536 MiB remains unqualified.
+|Declared upload capacity |`Publish a package beyond the in-memory body limit within a declared capacity limit`; `Qualify a 1200 MiB package-only generated release under bounded memory`; `Qualify a signed package-only generated release under bounded memory`; `Qualify a signed 1200 MiB package-only generated release under bounded memory`; `Qualify a signed 1536 MiB package-only generated release under bounded memory`; `Reject an over-capacity package before generated-release staging`; `Reject an over-capacity package without Content-Length`; `Reject package requests whose Content-Length does not match the body` |The hosted route accepts 2 MiB and rejects an over-capacity request with typed `413` without publication. The unsigned generated-release route completes at 1,258,321,557 archive bytes; signed releases complete at 134,222,357, 1,258,321,557 and 1,610,651,157 archive bytes under a 64 MiB heap, with the 1536 MiB case also using a 256 MiB direct-memory cap. Against a 1024 MiB configured capacity, the unsigned archive receives typed `413` before candidate, Blob, staging or distribution-path creation. A chunked HTTP/1.1 request streams 16 MiB without `Content-Length` against an 8 MiB capacity and receives typed `413` before retaining or publishing it. A raw HTTP/1.1 request declares one byte for an over-capacity generated package body; the server closes the connection without an HTTP response, and no full or partial candidate, Blob, staging file or release is retained. A second request sends one byte but declares the package's over-capacity length and receives typed `413`. The underreported case is fail-closed, but a stable client error response remains unqualified. A supplementary isolated `.161` run published and byte-identically served one 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated database and file-list metadata; this does not qualify the new 16 GiB default, large-release restart or native installation. Signed publication above 1536 MiB remains unqualified.
+|Package-only publication and Registry-owned paths |`Publish a complete release with the default server signing policy`; `Publish a complete unsigned release only when explicitly configured`; `Reject direct Native Path writes to a package-only Pacman Repository` |Cucumber and the native probe publish only package bodies; direct metadata-path writes return typed `403`. No write authority is added to the remote service.
+|Identity and Native Path derive from `.PKGINFO` |`Derive canonical package identity from submitted content`; `Derive canonical Native Path for an architecture any package` |Cucumber submits unrelated HTTP filenames and asserts `.PKGINFO` identity, canonical `os/x86_64` / `os/any` paths and package digests. Only the recorded fixture shapes and architecture strings are qualified.
+|Registry-computed package Digest |The two identity-derivation scenarios, malformed-package scenarios and `Qualify a 1200 MiB package-only generated release under bounded memory` |Responses expose the Registry digest computed from staged bytes before signer invocation; exact fixture hashes are asserted. The large qualification verifies a 1,258,321,557-byte package archive against the retained candidate and served bytes under a 64 MiB heap. Large malformed bodies and storage amplification beyond this measured case remain unqualified.
+|Malformed package rejection |`Reject malformed package content before signing or publication`; `Reject malformed Pacman package shapes before signing or publication` |Missing `.PKGINFO`, corrupt Zstd, truncation, oversized metadata and unsafe identity return typed `422` with the submitted Digest and no visible output. Other malformed archive shapes and large malformed bodies are not covered.
+|Candidate retention after later failure |`Retain an immutable package release candidate after signing failure`; `Do not expose a candidate when native metadata generation is unavailable` |Cucumber verifies candidate and Blob retention after signing and metadata-generation failures, cancellation during package and generated-metadata signing, restart retry, invisibility from distribution paths and stage cleanup. The native pre-pointer crash also retains the old current release; candidate expiry is not implemented.
+|Legacy candidate-index migration |`Migrate a legacy unscoped package identity index before retry` |Cucumber verifies configured Repository ownership, migration of the identity index and preservation of the retained candidate across restart. A native probe also starts two Registry processes concurrently with six unscoped indexes; all migrate to scoped indexes with candidate documents and Blobs preserved in three consecutive runs. Cucumber models a restart after the scoped replacement is durable but before the legacy index is deleted: both valid indexes coexist, startup completes migration, and the legacy index is removed. It also injects a corrupt scoped replacement, verifies startup fails closed while preserving both indexes and the candidate, then removes the corrupt replacement and verifies migration succeeds. Direct process-stop injection during migration and repair of a corrupt legacy index remain unqualified.
+|Explicit migration ownership |`Require an explicit Repository mapping for legacy candidate indexes` |Cucumber verifies startup fails closed without `registry.pacman.legacy-candidate-repository-id` and leaves the unscoped index and candidate intact.
+|Canonical identity conflicts |`Reject a second package content under one canonical identity`; `Package identity conflicts are scoped to a repository`; `Concurrent package submissions preserve one candidate per canonical identity` |Cucumber verifies typed `409`, repository scoping and one retained candidate under same-identity concurrency. The native cross-process identity-reservation race also confirms the losing candidate and Blob are absent after one process wins.
+|Default signing and explicit unsigned mode |`Publish a complete release with the default server signing policy`; `Publish a complete unsigned release only when explicitly configured` |Cucumber verifies the effective `SERVER` default, signed package/metadata, explicit `DISABLED` behavior, and cancellation while package or generated-metadata GPG signing is active. Pacman 7.1 verifies and installs a Registry-generated signed release; native unsigned installation is not required by the probe.
+|Fail-closed signing and key rotation |`Refuse a GPG keyring inside the Registry data directory`; `Fail closed when the configured GPG key is unavailable`; `Reject package-only publication when no server signing authority is configured`; `Require an explicit operation when the configured server key has rotated`; `Preserve the current release when a later signing attempt fails after restart` |Cucumber verifies startup refusal for an internal keyring, typed signing failures without key identifiers, explicit key-generation conflict and preservation of the current release. A deliberate release-wide re-signing command is not implemented.
+|Immutable complete release and conditional switch |`Publish a complete release with the default server signing policy`; `Concurrent server-managed publications keep the current release complete`; `Retain the previous immutable release and assets after publication` |Cucumber verifies complete assets, expected-revision conflict, same-process concurrent outcomes containing every accepted package, and retained previous-set assets. The native two-process barrier probe yields one `201`, one `409`, retains both candidates and exposes only the winner. Only the pre-pointer `repo-add` crash cut point is injected; other durable-write cut points and an explicit rollback operation remain open.
+|Corrupt current release-set documents fail closed |`Fail closed when the current immutable release document is corrupt` |Cucumber overwrites the current release-set Blob with corrupt bytes, restarts the Registry and verifies package, database and file-list reads return typed `503 PUBLICATION_UNAVAILABLE`; the candidate remains retained. This validates serving fail-closed behavior for the corrupted immutable document, not repair or reclamation.
+|Cross-generation database/signature consistency |Native request-straddling probe described in the link:appendix-compatibility.adoc[compatibility appendix], section B.2.2 |A serialized proxy serves the old database and then publishes a new release before forwarding the signature request; Pacman 7.1 rejects the mismatched signature. This is fail-closed evidence only: no session-wide snapshot exists, so clients must retry.
+|Unpublished paths return 404 |Distribution, candidate-failure and conflict scenarios above |Cucumber verifies absent package/database paths and hidden candidates; the native process-race probe verifies that the losing package is absent from Pacman's refreshed index.
+|Unmounted Repositories return 404 |`Serve a published repository database, its signature and its file listing` |The scenario asserts an unmounted Repository returns `404`, not a server error.
+|Cancellation cleans incomplete ingestion |`Cancel an incomplete package-only upload and clean its staging` |Cucumber cancels after the server stages the first 128 bytes, observes request-body cancellation, and verifies no staged file, candidate, package path or current-release change.
+|Cancellation during package and generated-metadata signing |`Cancel package-only publication while GPG signing is active`; `Cancel package-only publication while generated metadata is being signed` |Cucumber cancels once while the package GPG executable is paused after candidate/Blob persistence and once while generated-metadata signing is active after package signing and `repo-add`; both cases verify signer termination, retained candidate, no visible package/signature, clean staging and an unchanged current release.
+|Cancellation during generated metadata Blob storage |`Cancel publication while generated metadata is being stored as an immutable Blob` |Cucumber uses a controlled `repo-add` executable that emits sparse 250 MiB metadata archives; it cancels after the Blob-store temporary file has received bytes but before that asset finishes. The in-flight `blob-*.tmp`, request staging and metadata workspace are removed; the package candidate/Blob remains, the prior pointer/database is unchanged and the new package remains invisible. This qualifies cancellation cleanup, not native archive validity or reclamation of any metadata Blob committed before cancellation.
+|Cancellation during current-pointer switching |`Cancel publication while the atomic current-pointer switch is staged` |Cucumber holds the local reference commit claim, watches for a new staged reference session, cancels the publication at that pointer-switch boundary, and verifies the uncommitted session is removed, the candidate retained, and the previous revision and database remain current.
+|Crash recovery of current-pointer staging |`Recover an uncommitted current-pointer reference session after Registry restart` |Cucumber constructs the persisted crash state (a staged current-pointer reference without its commit marker plus an orphan commit claim), restarts the Registry and verifies startup recovery removes both without changing the committed revision or database. This validates recovery from that state, not a process-kill injection at the filesystem write boundary.
+|Recovery of partial streamed Blob storage |`Recover a partial immutable Blob write after Registry restart` |Cucumber constructs an abandoned `blobs/blob-*.tmp` file, restarts the Registry and verifies startup removes it while preserving the current revision, database, package Blob and candidate. This validates recovery from that persisted state; it does not inject a process stop during the actual write.
+|Cancellation during native metadata generation |`Cancel publication during native metadata generation and recover its workspace` |Cucumber cancels after candidate creation while a controlled `repo-add` process is paused. It verifies the subprocess exits, the workspace and upload staging are removed, the candidate and Blob remain, the package is unpublished, and the prior revision/database stay unchanged.
+|===
+
+The native probe binds test processes to loopback, uses a temporary signing key and removes its
+client and server data on exit. The service remains unauthenticated and is not deployed or enabled
+for auto-start; security acceptance, publisher authorization and TLS are still required before any
+go-live claim (see link:11-risks-and-technical-debt.adoc[chapter 11, R13]).
+
+[cols="1,4,3",options="header"]
+|===
+|Status |Gap / impact |Owner / next review point
+|actionable |One pre-pointer crash/recovery point, same-process publication plus barrier-controlled cross-process pointer-switch and identity-reservation races, each repeated successfully three times, previous-set asset retention, and cancellation during incomplete ingestion, package/metadata signing, `repo-add` generation and generated metadata Blob storage are qualified; other durable-write crash points, process-stop injection during migration and repair of corrupt legacy indexes, explicit rollback and garbage collection remain open; pointer-switch cancellation and startup removal of a constructed partial Blob temp are covered, while process-stop injection during the actual Blob write is not; restart recovery from the state with both valid indexes and the corrupt-scoped-replacement preservation-and-retry case are covered. |story-driven / arc42 under link:../adr/adr-013-server-managed-pacman-release-publication.md[ADR 013]
+|actionable |The package-only generated-release path is qualified in explicit unsigned mode at 1200 MiB uncompressed payload (1,258,321,557 archive bytes) and in signed mode at 128 MiB (134,222,357 archive bytes), 1200 MiB (1,258,321,557 archive bytes) and 1536 MiB (1,610,651,157 archive bytes) under a 64 MiB Java heap. All signed cases verify package, database and file-list signatures plus restart ranges; the 1536 MiB case also uses a 256 MiB direct-memory cap. A 1024 MiB configured limit returns typed `413` before staging for the 1200 MiB unsigned archive; a chunked 16 MiB request without `Content-Length` returns typed `413` against an 8 MiB capacity. A mismatched-length probe verifies fail-closed no-retention: an over-capacity body declared as one byte is connection-closed without an HTTP response, while a one-byte body declared over capacity receives typed `413`. The underreported case's stable client error response, signed publication above 1536 MiB and large-release restart/native installation remain unqualified. A supplementary isolated `.161` run published and byte-identically served one 7,820,346,553-byte unsigned archive under an explicit 10 GiB capacity and generated its database and file-list metadata; this does not qualify the new 16 GiB shipped default, which still requires verification against the built implementation. |story-driven; extend resource-intensive qualification
+|actionable |Pacman 7.1 on x86_64 is configured both as `x86_64` and `aarch64` and installs the `any` package through each alias; an actual aarch64 host/binary remains unqualified. |story-driven / arc42
+|stale |A.1–A.8 remain the historical catalogue and must be regenerated with the current Gherkin inventory; R9 tracks this work. |arc42 / bdd-java-planner
+|stale |The installed documentation validator globally rejects repeated parent `@REQ-*` tags despite the repository's existing many-scenarios-to-one-requirement convention. |Tooling maintainer / bdd-java-planner; no requirement IDs were changed
+|===
+
+No remote-service network or startup configuration changed: the existing service remains
+LAN-only, anonymous over HTTP and disabled from automatic startup. This loopback qualification does
+not authorize broader exposure or change that operational posture.

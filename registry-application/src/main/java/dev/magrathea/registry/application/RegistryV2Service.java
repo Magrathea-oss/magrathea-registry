@@ -24,8 +24,8 @@ import java.util.Optional;
  * (REQ-OCI-001). Uploads use transient sessions, content uses the shared immutable
  * CAS, and visibility is resolved through Repository/image-scoped references.
  * Manifest representations and tag pages use those published references, not
- * a separate in-memory visibility index. Protocol capability selection by
- * bundled profiles is not implemented by this facade.
+ * a separate in-memory visibility index. The V2 API is available only when the
+ * compiled Repository protocol behavior declares the corresponding capability.
  *
  * <p>Reactive cardinality is preserved: {@code Mono<T>} for 0..1 and {@code
  * Flux<T>} for 0..N. No {@code block()}/{@code subscribe()} appears in any
@@ -34,11 +34,14 @@ import java.util.Optional;
  */
 public final class RegistryV2Service {
 
+    /** Protocol capability required by the Registry V2 routes. */
+    public static final String API_CAPABILITY = "registry-v2";
+
     /** Protocol version advertised by the Registry V2 API version check. */
     public static final String API_VERSION = "registry/2.0";
 
-    /** Default declared upload capacity of an Upload Session: 4 GiB. */
-    private static final long DEFAULT_MAX_UPLOAD_SIZE = 4L * 1024 * 1024 * 1024;
+    /** Default declared upload capacity of an Upload Session: 16 GiB. */
+    private static final long DEFAULT_MAX_UPLOAD_SIZE = 16L * 1024 * 1024 * 1024;
 
     private final RepositoryRegistry registry;
     private final BlobStore blobStore;
@@ -245,7 +248,7 @@ public final class RegistryV2Service {
             .then();
     }
 
-    /** Bounded catalog page projection over the mounted Repository ids; no persistence read. */
+    /** Bounded catalog page projection over Repositories with Registry V2 capability. */
     public record CatalogPage(List<String> repositories, boolean hasMore) {
         public CatalogPage {
             repositories = List.copyOf(repositories);
@@ -253,9 +256,9 @@ public final class RegistryV2Service {
     }
 
     /**
-     * Lists the mounted repositories in lexical order, bounded to one page. The
-     * catalog reflects the mounted Repository set, not only repositories that
-     * already hold content.
+     * Lists hosted Repositories declaring the Registry V2 API capability in
+     * lexical order, bounded to one page. The catalog reflects the enabled V2
+     * Repository set, not only repositories that already hold content.
      *
      * @param size  the requested page size, 1..1000
      * @param after the last repository id of the previous page, empty for the first page
@@ -266,7 +269,12 @@ public final class RegistryV2Service {
             if (size < 1 || size > 1000) {
                 throw new IllegalArgumentException("Catalog page size must be between 1 and 1000");
             }
-            List<String> mounted = registry.ids();
+            List<String> mounted = registry.ids().stream()
+                .filter(id -> registry.find(id)
+                    .map(repository -> repository.kind() instanceof RepositoryKind.Hosted
+                        && repository.protocol().apiCapabilities().contains(API_CAPABILITY))
+                    .orElse(false))
+                .toList();
             int from = 0;
             if (!after.isEmpty()) {
                 int index = Collections.binarySearch(mounted, after);
@@ -392,7 +400,8 @@ public final class RegistryV2Service {
      * published for the same Repository and image path, so a published Manifest
      * never dangles: an image descriptor must resolve as a published Blob and an
      * index descriptor must resolve as a published child Manifest. A declared
-     * descriptor size must also match the stored content length. Visibility is
+     * descriptor size must match stored content length, and a child Manifest's media
+     * type must match its persisted representation when available. Visibility is
      * resolved through the published references, never through a separate index,
      * and the check runs before any content is stored or published: a rejected
      * Manifest leaves no trace.
@@ -403,23 +412,42 @@ public final class RegistryV2Service {
     private Mono<Void> requirePublishedDescriptors(String repositoryId, String imagePath,
             List<ManifestDescriptor> referencedBlobs, List<ManifestDescriptor> referencedManifests) {
         return Flux.fromIterable(referencedBlobs)
-            .concatMap(descriptor -> requirePublishedDescriptor(repositoryId, descriptor, "Blob",
+            .concatMap(descriptor -> requirePublishedDescriptor(repositoryId, imagePath, descriptor, "Blob",
                 blobPath(imagePath, descriptor.digest().hex())))
             .thenMany(Flux.fromIterable(referencedManifests)
-                .concatMap(descriptor -> requirePublishedDescriptor(repositoryId, descriptor, "Manifest",
+                .concatMap(descriptor -> requirePublishedDescriptor(repositoryId, imagePath, descriptor, "Manifest",
                     manifestPath(imagePath, "sha256:" + descriptor.digest().hex()))))
             .then();
     }
 
-    private Mono<Void> requirePublishedDescriptor(String repositoryId, ManifestDescriptor descriptor,
-            String kind, NativePath address) {
+    private Mono<Void> requirePublishedDescriptor(String repositoryId, String imagePath,
+            ManifestDescriptor descriptor, String kind, NativePath address) {
         String digest = "sha256:" + descriptor.digest().hex();
         return referenceStore.resolve(repositoryId, address)
             .switchIfEmpty(Mono.error(new RegistryV2InvalidManifestException(
                 "Manifest references an unpublished " + kind + ": " + digest)))
-            .flatMap(stored -> descriptor.declaredSize()
-                .map(declared -> requireDeclaredSize(stored, declared, kind, digest))
-                .orElse(Mono.empty()))
+            .flatMap(stored -> {
+                Mono<Void> sizeCheck = descriptor.declaredSize()
+                    .map(declared -> requireDeclaredSize(stored, declared, kind, digest))
+                    .orElse(Mono.empty());
+                if (!kind.equals("Manifest")) {
+                    return sizeCheck;
+                }
+                return sizeCheck.then(requireDeclaredMediaType(repositoryId, imagePath, stored,
+                    descriptor.mediaType(), digest));
+            })
+            .then();
+    }
+
+    private Mono<Void> requireDeclaredMediaType(String repositoryId, String imagePath, Digest stored,
+            String declared, String digest) {
+        return referenceStore.resolve(repositoryId, manifestTypePath(imagePath, stored))
+            .flatMap(typeDigest -> blobStore.read(typeDigest)
+                .switchIfEmpty(Mono.error(new IllegalStateException("Published Manifest media type is missing")))
+                .map(bytes -> new String(bytes, StandardCharsets.UTF_8))
+                .flatMap(actual -> actual.equals(declared) ? Mono.<Void>empty()
+                    : Mono.error(new RegistryV2InvalidManifestException("Manifest declares a child Manifest media type of "
+                        + declared + " for " + digest + ", but the stored media type is " + actual))))
             .then();
     }
 
@@ -483,16 +511,27 @@ public final class RegistryV2Service {
         });
     }
 
-    public Mono<ManifestReadResult> readManifestWithMetadata(String repositoryId, String imagePath, String ref) {
+    public Mono<ManifestReadResult> readManifestWithMetadata(String repositoryId, String imagePath,
+            String ref, long maximumSize) {
+        if (maximumSize < 0) {
+            return Mono.error(new IllegalArgumentException("manifest document bound must not be negative"));
+        }
         return manifestDigest(repositoryId, imagePath, ref)
-            .flatMap(digest -> blobStore.read(digest)
-                .flatMap(bytes -> referenceStore.resolve(repositoryId, manifestTypePath(imagePath, digest))
-                    .flatMap(typeDigest -> blobStore.read(typeDigest)
-                        .switchIfEmpty(Mono.error(new IllegalStateException("Published Manifest media type is missing"))))
-                    .map(typeBytes -> new String(typeBytes, StandardCharsets.UTF_8))
-                    // Legacy references did not persist a media type and defaulted to JSON.
-                    .defaultIfEmpty("application/json")
-                    .map(mediaType -> new ManifestReadResult(digest, mediaType, bytes))));
+            .flatMap(digest -> blobStore.size(digest)
+                .flatMap(size -> {
+                    if (size > maximumSize) {
+                        return Mono.error(new RegistryV2ManifestTooLargeException(size, maximumSize));
+                    }
+                    return blobStore.read(digest)
+                        .flatMap(bytes -> referenceStore.resolve(repositoryId, manifestTypePath(imagePath, digest))
+                            .flatMap(typeDigest -> blobStore.read(typeDigest)
+                                .switchIfEmpty(Mono.error(new IllegalStateException(
+                                    "Published Manifest media type is missing"))))
+                            .map(typeBytes -> new String(typeBytes, StandardCharsets.UTF_8))
+                            // Legacy references did not persist a media type and defaulted to JSON.
+                            .defaultIfEmpty("application/json")
+                            .map(mediaType -> new ManifestReadResult(digest, mediaType, bytes)));
+                }));
     }
 
     private NativePath manifestTypePath(String imagePath, Digest digest) {
@@ -564,6 +603,9 @@ public final class RegistryV2Service {
             .orElseThrow(() -> new RepositoryNotFoundException(repositoryId));
         if (!(repository.kind() instanceof RepositoryKind.Hosted)) {
             throw new UnsupportedRepositoryKindException(repositoryId, repository.kind());
+        }
+        if (!repository.protocol().apiCapabilities().contains(API_CAPABILITY)) {
+            throw new UnsupportedRepositoryProtocolException(repositoryId, API_CAPABILITY);
         }
     }
 

@@ -1,0 +1,6 @@
+id: pacman-transitional
+kind: concrete
+repository-kind: hosted
+native-path: pacman-transitional
+inherits:
+  - pacman-transitional-hosted

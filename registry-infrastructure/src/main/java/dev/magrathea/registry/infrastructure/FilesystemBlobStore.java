@@ -32,16 +32,27 @@ import java.util.stream.Stream;
  * address. The blocking filesystem calls are isolated on a dedicated
  * scheduler.</p>
  */
-public final class FilesystemBlobStore implements BlobStore {
+public final class FilesystemBlobStore implements BlobStore, AutoCloseable {
 
     /** Streaming read chunk size: bounded per-emission, never the whole Blob. */
     static final int STREAM_CHUNK_SIZE = ChunkedFileStreams.CHUNK_SIZE;
 
     private final Path blobsDir;
+    private final FilesystemStartupGuard.Lease startupLease;
 
     public FilesystemBlobStore(Path dataDir) {
-        this.blobsDir = Objects.requireNonNull(dataDir, "dataDir").resolve("blobs");
-        recoverBlocking();
+        Path root = Objects.requireNonNull(dataDir, "dataDir").toAbsolutePath().normalize();
+        this.blobsDir = root.resolve("blobs");
+        try {
+            this.startupLease = FilesystemStartupGuard.recover(root, "blobs", this::recoverBlocking);
+        } catch (IOException failure) {
+            throw new java.io.UncheckedIOException("unable to recover the filesystem Blob store", failure);
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        startupLease.close();
     }
 
     @Override
@@ -55,9 +66,12 @@ public final class FilesystemBlobStore implements BlobStore {
     private void writeBlocking(Digest digest, byte[] bytes) throws IOException {
         Path target = resolveBlob(digest);
         Files.createDirectories(target.getParent());
+        FilesystemDurability.forceDirectory(target.getParent());
+        FilesystemDurability.forceDirectory(target.getParent().getParent());
         Path temp = Files.createTempFile(target.getParent(), "blob-", ".tmp");
         try {
             Files.write(temp, bytes);
+            FilesystemDurability.forceFile(temp);
             if (Files.exists(target)) {
                 // Content-addressed dedup: identical content whose Digest already
                 // exists returns the existing Blob; an existing Digest address is
@@ -72,6 +86,7 @@ public final class FilesystemBlobStore implements BlobStore {
             // corruption.
             try {
                 Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
+                FilesystemDurability.forceDirectory(target.getParent());
             } catch (java.nio.file.FileAlreadyExistsException concurrent) {
                 Files.deleteIfExists(temp);
             }
@@ -117,6 +132,8 @@ public final class FilesystemBlobStore implements BlobStore {
 
     private Stage openStage() throws IOException {
         Files.createDirectories(blobsDir);
+        FilesystemDurability.forceDirectory(blobsDir.getParent());
+        FilesystemDurability.forceDirectory(blobsDir);
         Path temp = Files.createTempFile(blobsDir, "blob-", ".tmp");
         return new Stage(temp,
             Files.newOutputStream(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING),
@@ -141,6 +158,7 @@ public final class FilesystemBlobStore implements BlobStore {
 
     private Digest commitStage(Stage stage) throws IOException {
         stage.out.close();
+        FilesystemDurability.forceFile(stage.temp);
         Digest digest = Sha256Digest.digestOf(stage.digest.digest());
         Path target = resolveBlob(digest);
         if (Files.exists(target)) {
@@ -151,6 +169,7 @@ public final class FilesystemBlobStore implements BlobStore {
         }
         try {
             Files.move(stage.temp, target, StandardCopyOption.ATOMIC_MOVE);
+            FilesystemDurability.forceDirectory(target.getParent());
         } catch (java.nio.file.FileAlreadyExistsException concurrent) {
             Files.deleteIfExists(stage.temp);
         }
@@ -215,7 +234,7 @@ public final class FilesystemBlobStore implements BlobStore {
      * terminated write. A temp file is never served by its Digest address, so
      * this is hygiene only; it must not remove a committed Blob.
      */
-    private void recoverBlocking() {
+    private void recoverBlocking() throws IOException {
         if (!Files.isDirectory(blobsDir)) {
             return;
         }
@@ -226,8 +245,6 @@ public final class FilesystemBlobStore implements BlobStore {
             for (Path temp : temps) {
                 Files.deleteIfExists(temp);
             }
-        } catch (IOException e) {
-            // Recovery is best-effort; a failure must not take the store down.
         }
     }
 

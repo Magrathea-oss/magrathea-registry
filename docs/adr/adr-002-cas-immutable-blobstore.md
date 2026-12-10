@@ -63,5 +63,10 @@ transactional outbox; it is a write-once content store.
 
 ## Implementation Status
 
-Planned / not-implemented. All `REQ-CAS-001` Gherkin scenarios are tagged
-`@not-implemented`.
+The filesystem adapter forces staged Blob contents before atomic publication and forces the
+containing directory after the rename. The same mechanism is used for streamed writes. Startup
+cleanup is coordinated by a shared process-lifetime OS lock; a new Registry instance only recovers
+stale temporary files when no other instance is using that store. The remaining `REQ-CAS-001`
+behavioral scenarios are still tagged `@not-implemented`; power-loss durability has not been
+qualified on the deployment filesystems, so this implementation is not yet production-readiness
+evidence.

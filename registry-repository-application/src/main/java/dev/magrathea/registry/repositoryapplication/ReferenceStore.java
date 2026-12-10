@@ -37,7 +37,9 @@ public interface ReferenceStore {
      * session the publication is rejected and none of the references become
      * visible. Concurrent writers of identical content all succeed; a
      * publication whose staged content differs from the latest committed
-     * revision is rejected.</p>
+     * revision is rejected. A cancellation observed before the commit marker is
+     * created removes the uncommitted staging session; marker creation is the
+     * point of no return and a committed publication is not rolled back.</p>
      *
      * @param repositoryId the repository id (the reference store partition)
      * @param entries      the references to publish, in order

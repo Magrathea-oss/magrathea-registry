@@ -5,6 +5,7 @@ import reactor.core.publisher.Mono;
 
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.Set;
 
 /**
  * Application port for transiently staging streamed upload content (REQ-OCI-001,
@@ -19,7 +20,7 @@ import java.time.Duration;
  * lifecycle of each opaque staged resource stay with the application.</p>
  *
  * <p>Staged content is transient. It is not a published Blob, it is addressed by the
- * opaque session id rather than by content, and {@link #sweep(Duration)} reclaims the
+ * opaque session id rather than by content, and {@link #sweep(Duration, Set)} reclaims the
  * staged bytes of sessions that were abandoned. A staged resource that no longer exists
  * is reported by {@link StagedUploadNotFoundException}, which is how the application
  * learns that a session it still knows about has already lost its content.</p>
@@ -77,10 +78,14 @@ public interface UploadStaging {
     Flux<ByteBuffer> content(String sessionId);
 
     /**
-     * Reclaims the staged bytes of sessions that have not been touched within
-     * {@code idle}, so an abandoned Upload Session does not accumulate content.
+     * Reclaims staged resources that have not been touched within {@code idle},
+     * excluding sessions currently claimed by an in-flight operation. Returns the
+     * identifiers actually reclaimed so the application can discard their in-memory
+     * protocol state as well as their staged bytes.
      *
      * @param idle the idle window a staged resource must exceed to be reclaimed
+     * @param protectedSessions session ids that must not be swept
+     * @return the ids whose staged resources were reclaimed
      */
-    void sweep(Duration idle);
+    Set<String> sweep(Duration idle, Set<String> protectedSessions);
 }

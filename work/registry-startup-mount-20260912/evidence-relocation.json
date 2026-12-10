@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "reason": "User requires durable project-local workflow evidence, not temporary storage",
+  "entries": [
+    {
+      "origin": "/tmp/registry-integrity-20260912/initial-requirements.json",
+      "path": "work/registry-startup-mount-20260912/input/initial-requirements-original.json",
+      "sha256": "823003c4ece7635a0e133190af2da9013db18c7a6aad63a4d177ba4cef39ea46",
+      "bytes": 4270
+    },
+    {
+      "origin": "/tmp/registry-integrity-20260912/domain-admission.md",
+      "path": "work/registry-startup-mount-20260912/domain-admission.md",
+      "sha256": "3c58a73a8dffeb32ebe5bb50e1ed18ee488485ee8eab4185b7041f91541a5576",
+      "bytes": 4554
+    },
+    {
+      "origin": "/tmp/registry-integrity-20260912/architecture-early.md",
+      "path": "work/registry-startup-mount-20260912/architecture-early.md",
+      "sha256": "84c858c0488789005716a6cbbdc7d1730089baf70ec6a643dea16d9d1ebf1067",
+      "bytes": 7122
+    },
+    {
+      "origin": "/tmp/registry-integrity-20260912/baseline-test-compile.log",
+      "path": "work/registry-startup-mount-20260912/evidence/baseline-test-compile.txt",
+      "sha256": "5fadd780f96bfe320535cc15720a8648247c2704444c8461b35888b5181bd0d0",
+      "bytes": 9674
+    },
+    {
+      "origin": "/tmp/registry-integrity-20260912/baseline-mounting.log",
+      "path": "work/registry-startup-mount-20260912/evidence/baseline-mounting.txt",
+      "sha256": "e9b0050a87436d37597adac9727c16a9a6f68259eaa187d1f4d84073beb2d346",
+      "bytes": 10945
+    },
+    {
+      "origin": "/tmp/magrathea-registry-audit-UoC2kL/AUDIT.md",
+      "path": "work/registry-startup-mount-20260912/input/audit/AUDIT.md",
+      "sha256": "3eb704094337dcef1a699de52b45401e10bd2a1bfddceb2bfa504fc4d8d04f0f",
+      "bytes": 22827
+    },
+    {
+      "origin": "/tmp/magrathea-registry-audit-UoC2kL/audit-receipt.json",
+      "path": "work/registry-startup-mount-20260912/input/audit/audit-receipt.json",
+      "sha256": "c3c502fec4064efdf9ff5cc21d2da46e3b543621cde1f9c36eb00d98141348bf",
+      "bytes": 447
+    },
+    {
+      "origin": "/tmp/magrathea-registry-audit-UoC2kL/mount-results.json",
+      "path": "work/registry-startup-mount-20260912/input/audit/mount-results.json",
+      "sha256": "0d88d4474c23c017040cbd07afcfd73038060f50543a6a7de3421f968782a8af",
+      "bytes": 3644
+    },
+    {
+      "origin": "/tmp/magrathea-registry-audit-UoC2kL/mount_probe.py",
+      "path": "work/registry-startup-mount-20260912/input/audit/mount_probe.py",
+      "sha256": "9d4f6a921dadd7519534ff51f48eeb4836ef49fa552a9643aeee9fc30953528b",
+      "bytes": 3956
+    },
+    {
+      "origin": "/tmp/magrathea-registry-audit-UoC2kL/mount-app.log",
+      "path": "work/registry-startup-mount-20260912/input/audit/mount-app.txt",
+      "sha256": "95567f3a2bde9bbe84031f9d2692f61a5049b2962fb34c4fc400273e2eb83a25",
+      "bytes": 44123
+    },
+    {
+      "origin": "/tmp/magrathea-registry-audit-UoC2kL/runtime-results.json",
+      "path": "work/registry-startup-mount-20260912/input/audit/runtime-results.json",
+      "sha256": "251e99848f7108fd0b30499359cde7cb0141aaeee773b7fdc7cc42780a0f266f",
+      "bytes": 19771
+    }
+  ],
+  "authorityBoundary": "Byte-identical recovery of existing inputs and producer outputs, not new verification or reviewer approval"
+}

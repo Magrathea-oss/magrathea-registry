@@ -1,7 +1,7 @@
 package dev.magrathea.registry.infrastructure;
 
 import dev.magrathea.registry.repositoryapplication.PacmanDetachedSignature;
-import dev.magrathea.registry.repositoryapplication.PacmanPackageSigner;
+import dev.magrathea.registry.repositoryapplication.PacmanSigningAuthority;
 import dev.magrathea.registry.repositoryapplication.PacmanSigningUnavailableException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -12,17 +12,17 @@ import java.util.Objects;
 /**
  * Fail-closed adapter used when no signing-agent, KMS or HSM integration is configured.
  *
- * <p>It never consumes package content, creates signature bytes or falls back to an
- * unsigned result. The typed failure lets the inbound adapter report temporary signing
- * unavailability without exposing key details.</p>
+ * <p>It never consumes content, creates signature bytes or falls back to an unsigned result.
+ * The typed failure lets the inbound adapter report temporary signing unavailability without
+ * exposing key details.</p>
  */
-public final class UnavailablePacmanPackageSigner implements PacmanPackageSigner {
+public final class UnavailablePacmanSigningAuthority implements PacmanSigningAuthority {
 
     @Override
-    public Mono<PacmanDetachedSignature> signPackage(String repositoryId,
-            Flux<ByteBuffer> packageContent) {
+    public Mono<PacmanDetachedSignature> signDetached(String repositoryId,
+            Flux<ByteBuffer> content) {
         Objects.requireNonNull(repositoryId, "repositoryId");
-        Objects.requireNonNull(packageContent, "packageContent");
+        Objects.requireNonNull(content, "content");
         return Mono.error(new PacmanSigningUnavailableException(repositoryId));
     }
 }

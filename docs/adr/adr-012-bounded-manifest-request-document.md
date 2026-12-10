@@ -58,19 +58,25 @@ body arrives, and the document stays materialized below that bound.
   `Reject a Manifest document beyond the declared document bound` keeps both halves: a 1 MiB
   document publishes and is served byte-identically under a 4 MiB bound, and an 8 MiB document
   is rejected with the typed error and publishes no reference.
-- The bound is configuration, not a constant. `Reject a Manifest document while its body is
-  still arriving` starts the Registry with a lowered declared bound, and a stored Manifest
-  larger than that lowered bound is still served, which separates the request bound from
-  anything that was already published.
+- The bound is configuration, not a constant. It applies on read as well as write: Registry V2
+  GET and HEAD first resolve the immutable Blob size and reject a representation above the current
+  bound with typed `413 PAYLOAD_TOO_LARGE` before calling the byte-array read. This also closes the
+  Native Path bypass, where a large document could otherwise be published through the generic
+  hosted route and later materialized by the V2 Manifest read. A scenario publishes a 2 MiB
+  document through that route under a 1 MiB V2 bound and verifies typed rejection for both GET and
+  HEAD.
 
 ## Consequences
 
-- A Manifest document beyond the declared bound cannot be published even when it is
-  well-formed, and a rejection publishes nothing: no Tag reference is created and no content
-  is stored. Operators who need to publish a large manifest or a multi-platform index raise
-  `registry.manifest.max-size` deliberately, as they already raise the upload capacity.
-- Peak request memory on this route is the declared bound plus one inbound buffer, instead of
-  whatever the client chose to send. The recorded contrast is direct: the same route held
+- A Manifest document beyond the declared bound cannot be published through Registry V2 even when
+  it is well-formed, and a rejection publishes nothing: no Tag reference is created and no content
+  is stored. If generic hosted Native Path publication creates an oversized document at a V2
+  Manifest address, V2 GET and HEAD reject it before loading the content. Operators who need a
+  larger representation raise `registry.manifest.max-size` deliberately, as they already raise the
+  upload capacity.
+- Peak request memory on the V2 write route is the declared bound plus one inbound buffer; peak
+  stored-document read memory is bounded by the same configured maximum, instead of whatever a
+  generic hosted route previously published. The recorded contrast is direct: the same route held
   781552 kB of peak resident set for a 150 MB body before this decision, and rejects that body
   at the bound afterwards.
 - The correction to the documentation is part of this decision. `spring.codec.max-in-memory-size`
@@ -83,8 +89,9 @@ body arrives, and the document stays materialized below that bound.
   rejection is a parser limit, it arrives as `400` rather than `413`, and nothing relies on it
   as a size control.
 - Request-path materialization stops being an open gap. The later 1200 MiB qualification closes
-  R10's stated 1.1 GiB-or-larger bracket, and ADR 013 resolves R11's publication-model choice
-  while its server-managed Pacman implementation remains absent. The Manifest document is
+  R10's stated 1.1 GiB-or-larger bracket. ADR 013's server-managed Pacman publication is implemented
+  for tested release fixtures; release-level crash, concurrency and lifecycle qualification remains
+  open under R11. The Manifest document is
   bounded, and both its rejection and its enforcement point are asserted by `@partial` scenarios
   in the Registry V2 feature. A later ownership slice additionally asserts that cancellation
   drops no pooled-buffer release error; this closed R14 after an honest RED captured the former
