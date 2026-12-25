@@ -1,0 +1,14 @@
+[[section-context-and-scope]]
+== Context and Scope
+See detailed context in link:../03-system-scope-and-context.adoc[legacy Chapter 3].
+
+[cols="2,3,3,2",options="header"]
+|===
+|Partner |Input |Output |Protocol
+|Maven clients |Release artifact uploads/downloads |Artifacts, metadata, checksums |HTTP/HTTPS
+|OCI / Docker clients |Upload sessions, layers, manifests |Blobs, manifests, digests |OCI Registry V2
+|Pacman 7.1 clients |Package submission / sync requests |Signed DB, file-list, packages |HTTP/HTTPS
+|Filesystem |Immutable blobs & candidate sets |Atomic reference updates |Local filesystem
+|===
+
+NOTE: TODO (PDF export): export C4 System Context diagram to `docs/c4/images/` and embed here.

@@ -1,0 +1,9 @@
+[[section-deployment-view]]
+== Deployment View
+See detailed deployment notes in link:../07-deployment-view.adoc[legacy Chapter 7].
+
+Single-JAR database-free deployment targeting Java 21 with a local data
+directory storing immutable blobs, pending staging directories, and atomic
+reference pointers.
+
+NOTE: TODO (PDF export): embed C4 deployment diagram here.

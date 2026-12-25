@@ -1,0 +1,7 @@
+[[section-architecture-constraints]]
+== Architecture Constraints
+See detailed baseline constraints in link:../02-architecture-constraints.adoc[legacy Chapter 2].
+
+* Java 21 (`--release 21`) with Spring Reactive (non-blocking I/O).
+* Database-free MVP storage backed by content-addressed blobs and atomic references.
+* Architecture documentation follows modular AsciiDoc arc42 (`docs/arc42/arc42-template.adoc`).

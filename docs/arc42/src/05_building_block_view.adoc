@@ -1,0 +1,9 @@
+[[section-building-block-view]]
+== Building Block View
+See detailed decomposition in link:../05-building-block-view.adoc[legacy Chapter 5].
+
+Core protocol-neutral kernel isolates repository profiles, CAS blob storage,
+reference management, and atomic publication from protocol adapters (Maven,
+Registry V2/OCI, Pacman).
+
+NOTE: TODO (PDF export): export C4 Container/Component diagrams to `docs/c4/images/` and embed here.

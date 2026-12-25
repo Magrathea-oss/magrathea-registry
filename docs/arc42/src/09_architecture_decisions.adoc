@@ -1,0 +1,60 @@
+[[section-design-decisions]]
+== Architecture Decisions
+
+[cols="1,5,3",options="header"]
+|===
+|ADR |Title |Status
+
+|link:../../adr/adr-001-package-manager-agnostic-kernel.md[001]
+|Package-manager-agnostic kernel via signed YAML profiles
+|Accepted
+
+|link:../../adr/adr-002-cas-immutable-blobstore.md[002]
+|CAS immutable blobstore
+|Accepted
+
+|link:../../adr/adr-003-deterministic-reference-keys.md[003]
+|Deterministic reference keys
+|Accepted
+
+|link:../../adr/adr-004-atomic-publication-conditional-revision.md[004]
+|Atomic publication with conditional revision updates
+|Accepted
+
+|link:../../adr/adr-005-mvp-database-free.md[005]
+|MVP database-free
+|Accepted
+
+|link:../../adr/adr-006-snapshotstate-aggregate.md[006]
+|SnapshotState aggregate shape
+|Open
+
+|link:../../adr/adr-007-javaspec-rc6-pinning-and-validator-helper-removal.md[007]
+|One immutable JavaSpec version, and no validator copies in a consumer project
+|Accepted and applied (2026-08-29)
+
+|link:../../adr/adr-008-snapshotversion-training-capture-unavailable.md[008]
+|SnapshotVersion training capture was unavailable
+|Closed and superseded
+
+|link:../../adr/adr-009-streamed-hosted-publication-on-disk-staging.md[009]
+|Streamed hosted publication with on-disk staging and a declared upload capacity
+|Accepted and applied (2026-09-21)
+
+|link:../../adr/adr-010-upload-session-disk-staging-capacity-and-reclaim.md[010]
+|Upload Session content staged on disk under a declared capacity, with idle reclaim
+|Accepted, partially superseded by ADR 011 (supersedes the in-memory staging clause of
+
+|link:../../adr/adr-011-streamed-upload-session-chunk-append.md[011]
+|Streamed Upload Session chunk append with range verification after arrival
+|Accepted (supersedes the buffered `PATCH` clause of ADR 010)
+
+|link:../../adr/adr-012-bounded-manifest-request-document.md[012]
+|Bounded Registry V2 Manifest request document
+|Accepted (closes the request-path materialization that ADR 011, compatibility appendix
+
+|link:../../adr/adr-013-server-managed-pacman-release-publication.md[013]
+|Server-managed Pacman release publication with default, optional signing
+|Accepted on 2026-09-27 by explicit user decision
+
+|===

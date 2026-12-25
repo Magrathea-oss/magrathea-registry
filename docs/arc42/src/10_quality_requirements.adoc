@@ -1,0 +1,17 @@
+[[section-quality-scenarios]]
+== Quality Requirements
+
+=== Quality Tree
+Structured along https://iso25000.com/index.php/en/iso-25000-standards/iso-25010[ISO/IEC 25010]
+(Reliability, Performance efficiency, Functional suitability, Security).
+
+=== Quality Scenarios
+[cols="2,3,3,2",options="header"]
+|===
+|Category |Stimulus & Environment |Expected Response |Measure
+|Reliability |Process stops after `repo-add` before pointer switch. |Active pointer remains intact; pending candidate retained safely. |0 partial/corrupt releases visible.
+|Reliability |Two Registry instances race on one pointer switch. |One succeeds; the other receives conflict; both candidates retained. |100% linearizable conditional switch.
+|Performance |Large Pacman release qualification runs under capped heap/direct memory. |Completes streaming without OOM. |64 MiB max heap / 256 MiB direct memory.
+|===
+
+Detailed scenarios retained in link:../10-quality-requirements.adoc[legacy Chapter 10].

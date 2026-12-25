@@ -1,0 +1,13 @@
+[[section-glossary]]
+== Glossary
+
+[cols="2,5",options="header"]
+|===
+|Term |Definition
+|CAS |Content-Addressed Storage identifying immutable blobs by cryptographic digest.
+|OCI / Registry V2 |Open Container Initiative Distribution Specification for container images and artifacts.
+|Pointer switch |Conditional atomic update advancing the active release reference to an immutable candidate set.
+|Repository profile |Signed YAML configuration binding a repository to its protocol adapter and signing policy.
+|===
+
+Full legacy glossary retained in link:../12-glossary.adoc[legacy Chapter 12].
