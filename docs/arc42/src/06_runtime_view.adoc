@@ -6,4 +6,11 @@ Critical flows: hosted Maven release publication, streamed OCI upload sessions,
 and Pacman 7.1 atomic signed release publication with concurrent-process conflict
 rejection.
 
-NOTE: TODO (PDF export): embed C4 dynamic diagrams here.
+.Atomic Reference Publication (`AtomicReferencePublication`)
+image::../../architecture/c4/images/AtomicReferencePublication.png[Atomic Reference Publication Runtime Flow,width=640]
+
+.CAS Blob Upload and Deduplication (`CasBlobUploadDedup`)
+image::../../architecture/c4/images/CasBlobUploadDedup.png[CAS Blob Upload and Deduplication Runtime Flow,width=640]
+
+.Snapshot Staging and Metadata-as-Commit (`SnapshotStagingMetadataAsCommit`)
+image::../../architecture/c4/images/SnapshotStagingMetadataAsCommit.png[Snapshot Staging and Metadata-as-Commit Runtime Flow,width=640]

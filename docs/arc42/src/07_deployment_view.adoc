@@ -6,4 +6,5 @@ Single-JAR database-free deployment targeting Java 21 with a local data
 directory storing immutable blobs, pending staging directories, and atomic
 reference pointers.
 
-NOTE: TODO (PDF export): embed C4 deployment diagram here.
+.Single-Node Deployment (`SingleNodeDeployment`)
+image::../../architecture/c4/images/SingleNodeDeployment.png[Single-Node Deployment for Magrathea Registry,width=640]
