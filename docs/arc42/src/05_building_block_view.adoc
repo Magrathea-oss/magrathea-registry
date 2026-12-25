@@ -6,4 +6,8 @@ Core protocol-neutral kernel isolates repository profiles, CAS blob storage,
 reference management, and atomic publication from protocol adapters (Maven,
 Registry V2/OCI, Pacman).
 
-NOTE: TODO (PDF export): export C4 Container/Component diagrams to `docs/c4/images/` and embed here.
+.C4 Containers (`Containers`)
+image::../../architecture/c4/images/Containers.png[C4 Containers for Magrathea Registry,width=600]
+
+.Registry Domain Components (`RegistryDomainComponents`)
+image::../../architecture/c4/images/RegistryDomainComponents.png[C4 Registry Domain Components,width=640]

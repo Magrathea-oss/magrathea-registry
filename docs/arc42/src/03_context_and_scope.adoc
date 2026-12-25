@@ -11,4 +11,5 @@ See detailed context in link:../03-system-scope-and-context.adoc[legacy Chapter 
 |Filesystem |Immutable blobs & candidate sets |Atomic reference updates |Local filesystem
 |===
 
-NOTE: TODO (PDF export): export C4 System Context diagram to `docs/c4/images/` and embed here.
+.C4 System Context (`SystemContext`)
+image::../../architecture/c4/images/SystemContext.png[C4 System Context for Magrathea Registry,width=640]
