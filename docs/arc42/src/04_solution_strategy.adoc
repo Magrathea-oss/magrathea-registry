@@ -1,0 +1,8 @@
+[[section-solution-strategy]]
+== Solution Strategy
+See detailed strategy in link:../04-solution-strategy.adoc[legacy Chapter 4].
+
+* **CAS immutable blobstore** (link:../../adr/adr-002-cas-immutable-blobstore.md[ADR 002]) and deterministic keys (link:../../adr/adr-003-deterministic-reference-keys.md[ADR 003]).
+* **Atomic publication** with conditional revision updates (link:../../adr/adr-004-atomic-publication-conditional-revision.md[ADR 004]).
+* **Streamed disk staging** for hosted publications, uploads, and bounded manifests (ADR 009–012).
+* **Server-managed Pacman release publication** with optional signing (link:../../adr/adr-013-server-managed-pacman-release-publication.md[ADR 013]).

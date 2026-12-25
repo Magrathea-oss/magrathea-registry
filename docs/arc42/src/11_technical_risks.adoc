@@ -1,0 +1,4 @@
+[[section-technical-risks]]
+== Risks and Technical Debt
+See the complete risk register in link:../11-risks-and-technical-debt.adoc[legacy Chapter 11].
+Key open areas: Maven SNAPSHOT support (`@not-implemented`), full OCI validation (`@partial`), proxy/group repositories, and repeated parent `@REQ-*` IDs reported by the doc validator.

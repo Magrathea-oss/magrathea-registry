@@ -1,0 +1,30 @@
+[[section-introduction-and-goals]]
+== Introduction and Goals
+
+=== Requirements Overview
+**Magrathea Registry** is a package-manager-agnostic artifact registry built on
+Spring Reactive and Java 21 with a database-free MVP core. Protocol behavior
+(Maven, OCI/Registry V2, Pacman 7.1) is supplied by adapters selected through
+repository profiles.
+
+Detailed baseline content is retained in link:../01-introduction-and-goals.adoc[legacy Chapter 1].
+Executable requirements live in link:../appendix-requirements.adoc[Appendix A].
+
+=== Quality Goals
+[cols="1,3,3",options="header"]
+|===
+|Priority |Quality Goal |Description
+|1 |Atomicity & immutability |Content-addressed immutable blobs and conditional atomic pointer switches.
+|2 |Protocol neutrality |Core engine stays independent of Maven, OCI, or Pacman specifics.
+|3 |Bounded streaming |Streamed uploads and manifests with bounded memory and explicit capacity limits.
+|4 |Honest qualification |Unimplemented or partial routes remain explicitly tagged and fail closed.
+|===
+
+=== Stakeholders
+[cols="2,4",options="header"]
+|===
+|Role |Expectations
+|Package publishers & CI |Deterministic publication, integrity verification, and signed Pacman releases.
+|Operators |Simple database-free MVP operation, crash safety, and clear capacity bounds.
+|Maintainers |Clean hexagonal core, versioned ADRs, and modular AsciiDoc documentation.
+|===

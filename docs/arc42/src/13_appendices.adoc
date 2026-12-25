@@ -1,0 +1,14 @@
+[[section-appendices]]
+== Appendices
+
+Supporting documents outside the 12 core arc42 sections are indexed here. The
+link:../../usermanual/index.adoc[User Manual] is the sole exception, linked
+directly from link:../../../README.md[README.md].
+
+[cols="1,3,5",options="header"]
+|===
+|Appendix |Document |Purpose
+|Appendix A |link:../appendix-requirements.adoc[Executable Requirements] |Gherkin inventory and status counts.
+|Appendix B |link:../appendix-compatibility.adoc[Compatibility Matrix] |Protocol compatibility and qualification limits.
+|Appendix C |link:../01-introduction-and-goals.adoc[Legacy Baseline Chapters] |Detailed original chapters (`01`–`12`) retained pending further condensation.
+|===

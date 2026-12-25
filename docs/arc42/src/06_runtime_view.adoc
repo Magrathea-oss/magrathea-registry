@@ -1,0 +1,9 @@
+[[section-runtime-view]]
+== Runtime View
+See detailed sequences in link:../06-runtime-view.adoc[legacy Chapter 6].
+
+Critical flows: hosted Maven release publication, streamed OCI upload sessions,
+and Pacman 7.1 atomic signed release publication with concurrent-process conflict
+rejection.
+
+NOTE: TODO (PDF export): embed C4 dynamic diagrams here.

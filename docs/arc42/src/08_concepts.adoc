@@ -1,0 +1,6 @@
+[[section-concepts]]
+== Cross-cutting Concepts
+See detailed concepts in link:../08-crosscutting-concepts.adoc[legacy Chapter 8].
+
+Covers immutable CAS storage, crash-safe staging/reclaim, bounded memory caps,
+package signing policies, and BDD/Cucumber verification.

@@ -1,0 +1,27 @@
+= Magrathea Registry — User Manual
+:doctype: article
+:toc: left
+:icons: font
+:sectlinks:
+:imagesdir: images
+
+End-user guide for operating **Magrathea Registry** (Maven releases, OCI
+Registry V2, and signed Pacman 7.1 publication). For architecture, see
+link:../arc42/arc42-template.adoc[arc42 Architecture Documentation].
+
+== Quick Start
+
+Run offline Maven verification and package the executable JAR:
+
+[source,sh]
+----
+./mvnw verify
+----
+
+== Supported Workflows
+
+* **Maven hosted releases** — publish and fetch immutable release artifacts (SNAPSHOT deployment is not yet implemented).
+* **OCI / Registry V2** — streamed upload sessions and bounded manifests (`@partial` qualification).
+* **Pacman 7.1** — package-only submission, `.PKGINFO` inspection, default server signing, `repo-add`, and atomic release pointer switching.
+
+NOTE: TODO (Screenshot): capture real terminal/client outputs (`images/01-pacman-release.png`, `images/02-oci-push.png`) from a running Registry instance.
